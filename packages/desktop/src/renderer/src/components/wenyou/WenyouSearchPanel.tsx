@@ -252,35 +252,39 @@ export function WenyouSearchPanel() {
 			return;
 		}
 		if (hit.category === "session") {
-			const sessionsStore = useSessionsStore.getState();
-			const env = cwd ? environmentEntityRef(cwd).environment : LOCAL_ENVIRONMENT;
-			const scopedSessionId = hit.sessionId ? environmentEntityKey(env, hit.sessionId) : null;
-			const alreadyOpen = scopedSessionId
-				? sessionsStore.sessions?.find(
-						(s) => s.sessionId === scopedSessionId || s.sessionId === hit.sessionId,
-					)
-				: undefined;
-			if (alreadyOpen) {
-				sessionsStore.switchSession(alreadyOpen.sessionId);
-				if (alreadyOpen.sessionFile) {
-					useSessionWorkspaceStore.getState().addMember(
-						{ file: alreadyOpen.sessionFile, sessionId: alreadyOpen.sessionId },
-						{ activate: true },
-					);
+			try {
+				const sessionsStore = useSessionsStore.getState();
+				const env = cwd ? environmentEntityRef(cwd).environment : LOCAL_ENVIRONMENT;
+				const scopedSessionId = hit.sessionId ? environmentEntityKey(env, hit.sessionId) : null;
+				const alreadyOpen = scopedSessionId
+					? sessionsStore.sessions?.find(
+							(s) => s.sessionId === scopedSessionId || s.sessionId === hit.sessionId,
+						)
+					: undefined;
+				if (alreadyOpen) {
+					sessionsStore.switchSession(alreadyOpen.sessionId);
+					if (alreadyOpen.sessionFile) {
+						useSessionWorkspaceStore.getState().addMember(
+							{ file: alreadyOpen.sessionFile, sessionId: alreadyOpen.sessionId },
+							{ activate: true },
+						);
+					}
+					return;
 				}
-				return;
-			}
-			if (hit.sessionFile) {
-				const targetFile = hit.sessionFile.startsWith("percho-env-v1:")
-					? hit.sessionFile
-					: environmentEntityKey(env, hit.sessionFile);
-				const result = await sessionsStore.openFromHistory(targetFile);
-				if (result?.ok && result.meta?.sessionFile) {
-					useSessionWorkspaceStore.getState().addMember(
-						{ file: result.meta.sessionFile, sessionId: result.meta.sessionId },
-						{ activate: result.latest },
-					);
+				if (hit.sessionFile) {
+					const targetFile = hit.sessionFile.startsWith("percho-env-v1:")
+						? hit.sessionFile
+						: environmentEntityKey(env, hit.sessionFile);
+					const result = await sessionsStore.openFromHistory(targetFile);
+					if (result?.ok && result.meta?.sessionFile) {
+						useSessionWorkspaceStore.getState().addMember(
+							{ file: result.meta.sessionFile, sessionId: result.meta.sessionId },
+							{ activate: result.latest },
+						);
+					}
 				}
+			} catch (err) {
+				setSearchError(err instanceof Error ? err.message : String(err));
 			}
 		}
 	};

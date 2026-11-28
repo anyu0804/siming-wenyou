@@ -183,7 +183,7 @@ describe("D10 consumer and mutation responsibilities", () => {
 		for (const [mock, enabled] of [
 			[api.getChannelWatchConfig, full || category === "general"],
 			[api.listProviders, full || category === "models"],
-			[api.getModelPrefs, full || category === "models"],
+			[api.getModelPrefs, full || category === "models" || category === "general"],
 			[api.listSubagents, full || category === "models"],
 			[api.getLoadedResources, full || category === "skills" || category === "extensions"],
 			[api.lanGetStatus, false],

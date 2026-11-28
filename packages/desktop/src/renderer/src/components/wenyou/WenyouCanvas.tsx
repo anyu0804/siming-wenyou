@@ -298,8 +298,18 @@ export function WenyouCanvas() {
 	useEffect(() => {
 		if (!open || !cwd || !overview?.initialized) return;
 		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.defaultPrevented || event.isComposing) return;
+			const openModals = document.querySelectorAll('[role="dialog"][aria-modal="true"]');
+			for (const modal of openModals) {
+				if (!asideRef.current?.contains(modal)) return;
+			}
 			const live = useWenyouCanvasStore.getState();
-			if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+			if (
+				(event.ctrlKey || event.metaKey) &&
+				!event.altKey &&
+				!event.shiftKey &&
+				event.key.toLowerCase() === "k"
+			) {
 				event.preventDefault();
 				if (live.searchModeOpen) live.closeSearch();
 				else live.openSearch("");

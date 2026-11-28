@@ -38,7 +38,7 @@ const execMocks = vi.hoisted(() => ({
 	>(),
 	wenyouGetOverview: vi.fn<(args: { cwd: string }) => Promise<WenyouWorkspaceOverview>>(),
 	wenyouPullQq: vi.fn<
-		(args: { cwd: string; groupId?: string; since?: string; until?: string }) => Promise<WenyouPullQqResult>
+		(args: { cwd: string; groupId?: string; since?: string; until?: string; skipNtqq?: boolean }) => Promise<WenyouPullQqResult>
 	>(),
 	wenyouGetLocalStats: vi.fn<
 		(args: { cwd: string; since?: string; until?: string }) => Promise<WenyouLocalWorldStats>
@@ -365,6 +365,7 @@ describe("CreateWorldDialog", () => {
 		});
 		expect(execMocks.wenyouPullQq).toHaveBeenCalledWith({
 			cwd: "C:\\mock\\.wenyou-pro\\worlds\\顺唐文游主群",
+			skipNtqq: true,
 		});
 		expect(execMocks.wenyouBuildBootstrapDigest).toHaveBeenCalledWith({
 			cwd: "C:\\mock\\.wenyou-pro\\worlds\\顺唐文游主群",
@@ -435,6 +436,7 @@ describe("CreateWorldDialog", () => {
 		expect(execMocks.wenyouPullQq).toHaveBeenCalledWith({
 			cwd: "C:\\mock\\.wenyou-pro\\worlds\\顺唐文游主群",
 			since: "2026-04-05",
+			skipNtqq: true,
 		});
 		expect(execMocks.wenyouGetLocalStats).toHaveBeenCalledWith({
 			cwd: "C:\\mock\\.wenyou-pro\\worlds\\顺唐文游主群",
@@ -563,6 +565,9 @@ describe("CreateWorldDialog", () => {
 			bindings: [{ groupId: "1129584655", groupName: "1129584655", role: "main" }],
 		});
 		expect(piMocks.wenyouNtqqSyncCampaign).not.toHaveBeenCalled();
+		expect(execMocks.wenyouPullQq).toHaveBeenCalledWith({
+			cwd: expect.any(String),
+		});
 		expect(sessionsState.createSession).not.toHaveBeenCalled();
 		expect(execMocks.prompt).not.toHaveBeenCalled();
 		expect(draftMocks.updateDraft).toHaveBeenCalledTimes(1);
@@ -681,6 +686,9 @@ describe("CreateWorldDialog", () => {
 			"/Users/fixture-mac/.wenyou-pro/worlds/岭南商路",
 		);
 		expect(piMocks.wenyouNtqqSyncCampaign).not.toHaveBeenCalled();
+		expect(execMocks.wenyouPullQq).toHaveBeenCalledWith({
+			cwd: expect.any(String),
+		});
 		expect(sessionsState.createSession).not.toHaveBeenCalled();
 		expect(execMocks.prompt).not.toHaveBeenCalled();
 		expect(useWenyouCanvasStore.getState().createWorldDialogOpen).toBe(false);
@@ -754,6 +762,31 @@ describe("CreateWorldDialog", () => {
 		});
 		const savedBinding = piMocks.wenyouNtqqSaveCampaignBindings.mock.calls[0]?.[0]?.bindings[0];
 		expect(savedBinding).not.toHaveProperty("visibility");
+	});
+
+	it("冷启动 modelPrefs 为 null 时并发拉取 getModelPrefs 回填默认档位，且 pickDirectory 报错时安全展示不抛未捕获异常", async () => {
+		useLocalSettingsStore.setState({ modelPrefs: null });
+		execMocks.getModelPrefs.mockResolvedValueOnce({
+			hiddenModels: {},
+			subagentModels: {},
+			wenyouWeightMode: "heavy",
+		} as ModelPrefs);
+		piMocks.pickDirectory.mockRejectedValueOnce(new Error("目录选择器不可用"));
+
+		await act(async () => {
+			root.render(<CreateWorldDialog />);
+		});
+
+		const dialog = document.body.querySelector('[role="dialog"]');
+		expect(execMocks.getModelPrefs).toHaveBeenCalledTimes(1);
+		expect(dialog?.textContent).toContain("创建并全量建档");
+
+		const pickBtn = [...(dialog?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "更改位置");
+		expect(pickBtn).toBeDefined();
+		await act(async () => {
+			pickBtn?.click();
+		});
+		expect(dialog?.textContent).toContain("目录选择器不可用");
 	});
 });
 

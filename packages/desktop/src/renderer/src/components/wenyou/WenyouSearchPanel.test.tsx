@@ -505,5 +505,55 @@ describe("WenyouSearchPanel", () => {
 		});
 		expect(useWenyouCanvasStore.getState().searchModeOpen).toBe(true);
 		expect(useWenyouCanvasStore.getState().searchInitialQuery).toBe("关中");
+
+		// 修饰键组合（Ctrl+Shift+K / Ctrl+Alt+K）与输入法合成态不误触发开关
+		await act(async () => {
+			window.dispatchEvent(
+				new KeyboardEvent("keydown", { key: "k", ctrlKey: true, shiftKey: true, bubbles: true }),
+			);
+			window.dispatchEvent(
+				new KeyboardEvent("keydown", { key: "k", ctrlKey: true, altKey: true, bubbles: true }),
+			);
+			window.dispatchEvent(
+				new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true }),
+			);
+		});
+		expect(useWenyouCanvasStore.getState().searchModeOpen).toBe(true);
+
+		// 存在外部顶层模态弹窗（如新建世界/设置弹窗）时，不拦截 Ctrl+K 或 Escape
+		const externalModal = document.createElement("div");
+		externalModal.setAttribute("role", "dialog");
+		externalModal.setAttribute("aria-modal", "true");
+		document.body.append(externalModal);
+		try {
+			await act(async () => {
+				window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+				window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }));
+			});
+			expect(useWenyouCanvasStore.getState().searchModeOpen).toBe(true);
+		} finally {
+			externalModal.remove();
+		}
+	});
+
+	it("历史会话 openFromHistory 异常时优雅捕获并展示错误，不触发未捕获拒绝", async () => {
+		sessionsMocks.openFromHistory.mockRejectedValueOnce(new Error("历史会话文件已损坏"));
+		await act(async () => {
+			root.render(<WenyouSearchPanel />);
+		});
+		const input = host.querySelector<HTMLInputElement>('input[aria-label="全景搜索（0 Token）"]');
+		await act(async () => {
+			setInputValue(input!, "威尼斯");
+		});
+		await act(async () => {
+			vi.advanceTimersByTime(210);
+		});
+		const sessionBtn = [...host.querySelectorAll("button")].find((b) =>
+			b.textContent?.includes("第一回合推演"),
+		);
+		await act(async () => {
+			sessionBtn?.click();
+		});
+		expect(host.textContent).toContain("历史会话文件已损坏");
 	});
 });

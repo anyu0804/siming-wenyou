@@ -1,7 +1,14 @@
-import type { CampaignNtqqGroupBinding, GroupRole, NtqqGroupSummary, NtqqStatusSnapshot } from "@percho/shared";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+	type CampaignNtqqGroupBinding,
+	type GroupRole,
+	LOCAL_ENVIRONMENT,
+	type NtqqGroupSummary,
+	type NtqqStatusSnapshot,
+} from "@percho/shared";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { getPi } from "../../api";
+import { getExecutionApi } from "../../environment-api";
 import { resolveWenyouWeightMode, useLocalSettingsStore } from "../../stores/settings";
 import { useUiPreferencesStore } from "../../stores/ui-preferences";
 import { useWenyouCanvasStore } from "../../stores/wenyou-canvas";
@@ -88,6 +95,16 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 	const [loadingGroups, setLoadingGroups] = useState(false);
 	const [submitting, setSubmitting] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	const mountedRef = useRef(true);
+	const modeTouchedRef = useRef(false);
+	const groupsSeqRef = useRef(0);
+
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+		};
+	}, []);
 
 	useEffect(() => {
 		if (!modeTouched) {
@@ -96,30 +113,63 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 	}, [defaultWeightMode, modeTouched]);
 
 	const loadInitial = useCallback(async () => {
+		const seq = ++groupsSeqRef.current;
 		setLoadingInit(true);
 		setError(null);
 		try {
-			const [dir, st] = await Promise.all([
+			const shouldReadPrefs = useLocalSettingsStore.getState().modelPrefs === null;
+			const readColdModelPrefs = async () => {
+				if (!shouldReadPrefs) return null;
+				try {
+					const execApi = getExecutionApi(LOCAL_ENVIRONMENT);
+					if (typeof execApi.getModelPrefs !== "function") return null;
+					return await execApi.getModelPrefs().catch(() => null);
+				} catch {
+					return null;
+				}
+			};
+
+			const [dir, st, coldPrefs] = await Promise.all([
 				getPi().wenyouGetDefaultWorldsDir().catch(() => ""),
 				getPi().wenyouNtqqGetStatus().catch(() => null),
+				readColdModelPrefs(),
 			]);
+			if (!mountedRef.current || seq !== groupsSeqRef.current) return;
 			setDefaultWorldsDir(dir);
 			setSnapshot(st);
+			if (coldPrefs) {
+				if (useLocalSettingsStore.getState().modelPrefs === null) {
+					useLocalSettingsStore.setState({ modelPrefs: coldPrefs });
+				}
+				if (!modeTouchedRef.current) {
+					setBootstrapMode(resolveWenyouWeightMode(coldPrefs));
+				}
+			}
 			if (st?.status.ready) {
 				setLoadingGroups(true);
 				try {
 					const res = await getPi().wenyouNtqqListGroups({});
-					setAvailableGroups(res.groups);
+					if (mountedRef.current && seq === groupsSeqRef.current) {
+						setAvailableGroups(res.groups);
+					}
 				} catch (err) {
-					setError(stripInvokePrefix(err));
+					if (mountedRef.current && seq === groupsSeqRef.current) {
+						setError(stripInvokePrefix(err));
+					}
 				} finally {
-					setLoadingGroups(false);
+					if (mountedRef.current && seq === groupsSeqRef.current) {
+						setLoadingGroups(false);
+					}
 				}
 			}
 		} catch (err) {
-			setError(stripInvokePrefix(err));
+			if (mountedRef.current && seq === groupsSeqRef.current) {
+				setError(stripInvokePrefix(err));
+			}
 		} finally {
-			setLoadingInit(false);
+			if (mountedRef.current && seq === groupsSeqRef.current) {
+				setLoadingInit(false);
+			}
 		}
 	}, []);
 
@@ -211,8 +261,34 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 	};
 
 	const handlePickParentDir = async () => {
-		const picked = await getPi().pickDirectory();
-		if (picked) setCustomParentDir(picked);
+		try {
+			const picked = await getPi().pickDirectory();
+			if (mountedRef.current && picked) setCustomParentDir(picked);
+		} catch (err) {
+			if (mountedRef.current) setError(stripInvokePrefix(err));
+		}
+	};
+
+	const handleRefreshGroups = () => {
+		const seq = ++groupsSeqRef.current;
+		setLoadingGroups(true);
+		void getPi()
+			.wenyouNtqqListGroups({ force: true })
+			.then((res) => {
+				if (mountedRef.current && seq === groupsSeqRef.current) {
+					setAvailableGroups(res.groups);
+				}
+			})
+			.catch((err) => {
+				if (mountedRef.current && seq === groupsSeqRef.current) {
+					setError(stripInvokePrefix(err));
+				}
+			})
+			.finally(() => {
+				if (mountedRef.current && seq === groupsSeqRef.current) {
+					setLoadingGroups(false);
+				}
+			});
 	};
 
 	const handleSubmit = async (modeOverride?: WenyouBootstrapMode) => {
@@ -244,11 +320,11 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 				bootstrapMode: activeMode,
 				autoStartAgent: activeMode !== "zero_token",
 			});
-			onClose();
+			if (mountedRef.current) onClose();
 		} catch (err) {
-			setError(stripInvokePrefix(err));
+			if (mountedRef.current) setError(stripInvokePrefix(err));
 		} finally {
-			setSubmitting(false);
+			if (mountedRef.current) setSubmitting(false);
 		}
 	};
 
@@ -349,14 +425,7 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 								<button
 									type="button"
 									disabled={loadingGroups}
-									onClick={() => {
-										setLoadingGroups(true);
-										void getPi()
-											.wenyouNtqqListGroups({ force: true })
-											.then((res) => setAvailableGroups(res.groups))
-											.catch((err) => setError(stripInvokePrefix(err)))
-											.finally(() => setLoadingGroups(false));
-									}}
+									onClick={handleRefreshGroups}
 									className="text-ui-11 text-ink-dim hover:text-ink disabled:opacity-40"
 								>
 									{loadingGroups ? "读取群列表…" : "刷新本机群列表"}
@@ -578,6 +647,7 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 										onClick={() => {
 											setBootstrapMode(opt.value);
 											setModeTouched(true);
+											modeTouchedRef.current = true;
 										}}
 										className={`flex flex-col rounded-xl border px-3 py-2.5 text-left transition-colors ${
 											active

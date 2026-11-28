@@ -122,6 +122,7 @@ export type WenyouExtendedExecApi = {
 		groupId?: string;
 		since?: string;
 		until?: string;
+		skipNtqq?: boolean;
 	}) => Promise<WenyouPullQqResult>;
 	wenyouGetLocalStats?: (args: {
 		cwd: string;
@@ -343,10 +344,12 @@ export async function bootstrapCampaignWorld(
 	let syncResult: NtqqSyncCampaignResult | null = null;
 	let syncWarning: string | null = null;
 	let pullQqResult: WenyouPullQqResult | null = null;
+	let ranNtqqSync = false;
 
 	if (input.bindings.length > 0) {
 		await pi.wenyouNtqqSaveCampaignBindings({ cwd, bindings: input.bindings });
 		if (input.ntqqReady) {
+			ranNtqqSync = true;
 			try {
 				const limit = Math.max(1, Math.min(20_000, Math.floor(input.syncLimit ?? 500)));
 				const syncCampaign = pi.wenyouNtqqSyncCampaign as unknown as (args: {
@@ -369,12 +372,13 @@ export async function bootstrapCampaignWorld(
 		}
 	}
 
-	// 兼收离线 00-群聊收集/（非阻断）
+	// 兼收离线 00-群聊收集/（若本轮已执行直读同步，显式 skipNtqq 避免双跑 Python NTQQ 同步及突破 syncLimit）
 	if (typeof extendedExec.wenyouPullQq === "function") {
 		try {
 			pullQqResult = await extendedExec.wenyouPullQq({
 				cwd,
 				...(since ? { since } : {}),
+				...(ranNtqqSync ? { skipNtqq: true } : {}),
 			});
 		} catch {
 			// 离线收集目录扫描失败不阻断建档主链路

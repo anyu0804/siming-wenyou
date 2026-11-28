@@ -109,6 +109,15 @@ export function NtqqGroupBindDialog({ onClose }: { onClose: () => void }) {
 	const [error, setError] = useState<string | null>(null);
 	const extractingKeyRef = useRef(false);
 	const previewSeqRef = useRef(0);
+	const mountedRef = useRef(true);
+	const groupsSeqRef = useRef(0);
+
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+		};
+	}, []);
 
 	const resolvedSince = useMemo(
 		() => resolveDateFilterSince(datePreset, customSinceDate),
@@ -117,6 +126,7 @@ export function NtqqGroupBindDialog({ onClose }: { onClose: () => void }) {
 
 	const loadInitial = useCallback(async () => {
 		if (!rawCwd) return;
+		const seq = ++groupsSeqRef.current;
 		setLoading(true);
 		setError(null);
 		try {
@@ -124,23 +134,34 @@ export function NtqqGroupBindDialog({ onClose }: { onClose: () => void }) {
 				getPi().wenyouNtqqGetStatus(),
 				getPi().wenyouNtqqGetCampaignBindings({ cwd: rawCwd }),
 			]);
+			if (!mountedRef.current || seq !== groupsSeqRef.current) return;
 			setSnapshot(st);
 			setBindings(saved);
 			if (st.status.ready) {
 				setLoadingGroups(true);
 				try {
 					const listRes = await getPi().wenyouNtqqListGroups({});
-					setAvailableGroups(listRes.groups);
+					if (mountedRef.current && seq === groupsSeqRef.current) {
+						setAvailableGroups(listRes.groups);
+					}
 				} catch (err) {
-					setError(stripInvokePrefix(err));
+					if (mountedRef.current && seq === groupsSeqRef.current) {
+						setError(stripInvokePrefix(err));
+					}
 				} finally {
-					setLoadingGroups(false);
+					if (mountedRef.current && seq === groupsSeqRef.current) {
+						setLoadingGroups(false);
+					}
 				}
 			}
 		} catch (err) {
-			setError(stripInvokePrefix(err));
+			if (mountedRef.current && seq === groupsSeqRef.current) {
+				setError(stripInvokePrefix(err));
+			}
 		} finally {
-			setLoading(false);
+			if (mountedRef.current && seq === groupsSeqRef.current) {
+				setLoading(false);
+			}
 		}
 	}, [rawCwd]);
 
@@ -277,12 +298,34 @@ export function NtqqGroupBindDialog({ onClose }: { onClose: () => void }) {
 				pushExtensionToast("info", `已保存本战役的 ${saved.length} 个 QQ 群绑定`, "Wenyou Pro");
 			}
 			await refreshOverview(cwd, { silent: true });
-			onClose();
+			if (mountedRef.current) onClose();
 		} catch (err) {
-			setError(stripInvokePrefix(err));
+			if (mountedRef.current) setError(stripInvokePrefix(err));
 		} finally {
-			setSaving(false);
+			if (mountedRef.current) setSaving(false);
 		}
+	};
+
+	const handleRefreshGroups = () => {
+		const seq = ++groupsSeqRef.current;
+		setLoadingGroups(true);
+		void getPi()
+			.wenyouNtqqListGroups({ force: true })
+			.then((res) => {
+				if (mountedRef.current && seq === groupsSeqRef.current) {
+					setAvailableGroups(res.groups);
+				}
+			})
+			.catch((err) => {
+				if (mountedRef.current && seq === groupsSeqRef.current) {
+					setError(stripInvokePrefix(err));
+				}
+			})
+			.finally(() => {
+				if (mountedRef.current && seq === groupsSeqRef.current) {
+					setLoadingGroups(false);
+				}
+			});
 	};
 
 	const handleExtractCurrentKey = async () => {
@@ -302,26 +345,34 @@ export function NtqqGroupBindDialog({ onClose }: { onClose: () => void }) {
 			} catch {
 				// 保留 extractRes 返回的快照
 			}
+			if (!mountedRef.current) return;
 			setSnapshot(nextSnapshot);
 			if (nextSnapshot.status.ready) {
 				pushExtensionToast("info", extractRes.message || `已提取 QQ ${targetQq} 解密密钥`, "Wenyou Pro");
+				const seq = ++groupsSeqRef.current;
 				setLoadingGroups(true);
 				try {
 					const listRes = await getPi().wenyouNtqqListGroups({ force: true });
-					setAvailableGroups(listRes.groups);
+					if (mountedRef.current && seq === groupsSeqRef.current) {
+						setAvailableGroups(listRes.groups);
+					}
 				} catch (err) {
-					setError(stripInvokePrefix(err));
+					if (mountedRef.current && seq === groupsSeqRef.current) {
+						setError(stripInvokePrefix(err));
+					}
 				} finally {
-					setLoadingGroups(false);
+					if (mountedRef.current && seq === groupsSeqRef.current) {
+						setLoadingGroups(false);
+					}
 				}
 			} else {
 				setError(nextSnapshot.status.missingReasons[0] ?? extractRes.message);
 			}
 		} catch (err) {
-			setError(stripInvokePrefix(err));
+			if (mountedRef.current) setError(stripInvokePrefix(err));
 		} finally {
 			extractingKeyRef.current = false;
-			setExtractingKey(false);
+			if (mountedRef.current) setExtractingKey(false);
 		}
 	};
 
@@ -432,14 +483,7 @@ export function NtqqGroupBindDialog({ onClose }: { onClose: () => void }) {
 									<button
 										type="button"
 										disabled={loadingGroups}
-										onClick={() => {
-											setLoadingGroups(true);
-											void getPi()
-												.wenyouNtqqListGroups({ force: true })
-												.then((res) => setAvailableGroups(res.groups))
-												.catch((err) => setError(stripInvokePrefix(err)))
-												.finally(() => setLoadingGroups(false));
-										}}
+										onClick={handleRefreshGroups}
 										className="text-ui-11 text-ink-dim hover:text-ink disabled:opacity-40"
 									>
 										{loadingGroups ? "读取群列表…" : "刷新本机群列表"}
