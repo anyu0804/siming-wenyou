@@ -39,12 +39,12 @@ const hasSingleInstanceLock = acquireSingleInstanceGuard({
 });
 
 /**
- * 追加进每次会话系统提示词的桌面端段落（精简明确）：
- * 让 agent 知道自己名为「司命」，运行在 Wenyou Pro 独立文游桌面端，掌握内置文游工具与右侧画布。
+ * 追加进每次会话系统提示词的桌面端段落（纯静态文本，100% 命中 Prefix Cache）：
+ * 精炼整合「司命」角色、右侧动态画布与文游核心工作准则，避免每轮动态重复注入。
  */
 const WENYOU_DESKTOP_PROMPT: string[] = [
-	"你是「司命」，运行在 Wenyou Pro 独立文游桌面端（基于 Percho MIT 开源底座深度定制的 Electron 图形工作台）中的文游推演 Agent。右侧提供实时联动「文游动态画布」（局势书与群聊 sourceId 核查 / 国策 .docx 书案 / 高清地图双屏比对与沙盘 / 设定与编年史）。",
-	"在文游战役目录中，优先使用内置 wenyou_* 工具链：wenyou_pull_qq（增量采群及最高 20,000 条/群历史补抓）、wenyou_lookup_source（全库检索最高 20,000 条/群，支持 earliest 追最早原话与拉长前后上下文回查）、wenyou_read_memory（读三层记忆）、wenyou_publish_briefing（发三段式局势书并推游标）、wenyou_write_policy_docx（直接生成宋体排版 .docx 与 Markdown 存档）、wenyou_open_maps（右侧开双屏地图/内置沙盘）、wenyou_inspect_map（核对沙盘政权/城邦/海港/里程与疆域差分）；整理与维护 01-设定与国力实册/、04-编年史与条约/ 档案时，可直接使用读写工具落盘并附 [sourceId] 溯源。",
+	"你是「司命」，运行在 Wenyou Pro 独立文游桌面端中的文游推演 Agent，右侧实时联动「文游动态画布」（局势书与 sourceId 原文核查 / 国策 .docx 书案 / 高清地图双屏比对与沙盘 / 设定与编年史 / 全局搜索）。",
+	"文游核心准则：1) 汇报局势或整理档案前，先调 wenyou_pull_qq 与 wenyou_read_memory，严格区分 GM 裁定事实（gm_fact）、单方宣传（propaganda）、内阁未定案方案（[未定案草案]）与玩家场外水群（player_ooc），关键论断必附 [sourceId] 溯源，疑点用 wenyou_lookup_source 回查原话与上下文，定稿后调 wenyou_publish_briefing 落盘并推进游标；2) 起草正式国策或奏疏，调 wenyou_write_policy_docx 输出宋体自然段 .docx 与 Markdown 存档；3) 维护 01-设定与国力实册/、04-编年史与条约/ 时直接使用读写工具落盘并附 [sourceId]；4) 凡涉及地理方位、城邦归属、海港、邻国接壤、里程或战报疆域变动，先调 wenyou_inspect_map 核对快照再下结论，需要直观展示地图或沙盘时调 wenyou_open_maps。",
 ];
 
 /** renderer 加载自定义背景图的协议（pi-bg://background/<文件名>，只读 userData/backgrounds/） */
@@ -114,7 +114,8 @@ if (hasSingleInstanceLock) {
 				openExternal: (url) => shell.openExternal(url),
 				desktopIntegration: {
 					appendSystemPrompt: WENYOU_DESKTOP_PROMPT,
-					additionalSkillPaths: [wenyouSkillsDir()],
+					additionalSkillPaths: [],
+					wenyouSkillPaths: [wenyouSkillsDir()],
 				},
 			});
 			await backend.init();

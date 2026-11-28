@@ -19,6 +19,9 @@ function copyPrefs(prefs: ModelPrefs): ModelPrefs {
 		copy.subagentThinking = { ...prefs.subagentThinking };
 	}
 	if (prefs.subagentPreferBuiltin !== undefined) copy.subagentPreferBuiltin = prefs.subagentPreferBuiltin;
+	if (prefs.wenyouWeightMode === "light" || prefs.wenyouWeightMode === "heavy") {
+		copy.wenyouWeightMode = prefs.wenyouWeightMode;
+	}
 	return copy;
 }
 
@@ -73,11 +76,8 @@ export class ModelPrefsService {
 		});
 	}
 
-	private async read(): Promise<ModelPrefs> {
-		if (this.cache) return this.cache;
-		// 损坏/缺失回退空配置（JsonStore 保证）；字段级规整仍在服务层
-		const raw = await this.store().read();
-		const data = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+	private normalizePrefs(raw: unknown): ModelPrefs {
+		const data = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Partial<ModelPrefs>) : {};
 		const thinking = normalizeThinkingMap(data.subagentThinking);
 		const prefs: ModelPrefs = {
 			...normalizeModelVisibility(data),
@@ -88,6 +88,16 @@ export class ModelPrefsService {
 		if (typeof data.subagentPreferBuiltin === "boolean") {
 			prefs.subagentPreferBuiltin = data.subagentPreferBuiltin;
 		}
+		if (data.wenyouWeightMode === "light" || data.wenyouWeightMode === "heavy") {
+			prefs.wenyouWeightMode = data.wenyouWeightMode;
+		}
+		return prefs;
+	}
+
+	private async read(): Promise<ModelPrefs> {
+		if (this.cache) return this.cache;
+		// 损坏/缺失回退空配置（JsonStore 保证）；字段级规整仍在服务层
+		const prefs = this.normalizePrefs(await this.store().read());
 		this.cache = prefs;
 		return prefs;
 	}
@@ -160,6 +170,23 @@ export class ModelPrefsService {
 	async setSubagentPreferBuiltin(enabled: boolean): Promise<ModelPrefs> {
 		return this.mutate((prefs) => {
 			prefs.subagentPreferBuiltin = enabled;
+			return prefs;
+		});
+	}
+
+	/** 文游运行档位（同步读取，优先内存缓存、冷启动同步读盘；未设置/脏值默认返回 "light"）。 */
+	getWenyouWeightMode(): "light" | "heavy" {
+		const prefs = this.cache ?? this.normalizePrefs(this.store().readSync());
+		if (!this.cache) this.cache = prefs;
+		return prefs.wenyouWeightMode === "heavy" ? "heavy" : "light";
+	}
+
+	async setWenyouWeightMode(mode: "light" | "heavy"): Promise<ModelPrefs> {
+		if (mode !== "light" && mode !== "heavy") {
+			throw new Error(`invalid wenyou weight mode: ${String(mode)}`);
+		}
+		return this.mutate((prefs) => {
+			prefs.wenyouWeightMode = mode;
 			return prefs;
 		});
 	}

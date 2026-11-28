@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import type { InlineExtension, McpRuntimeSnapshot, ProjectTrustStore } from "@earendil-works/pi-coding-agent";
 import { DefaultResourceLoader, getAgentDir, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { createLogger } from "../log";
@@ -7,6 +9,16 @@ import { builtinExtensions } from "./builtin-extensions";
 import { resolveProjectTrust, type TrustOptionInternal } from "./trust";
 
 const log = createLogger("backend");
+
+/** 轻量判定目标目录是否为文游战役工作区（与 WenyouService.isCampaignWorkspace 同口径，无跨包逆向依赖）。 */
+function isWenyouWorkspaceDir(cwd: string): boolean {
+	return (
+		existsSync(join(cwd, "manifest.json")) ||
+		existsSync(join(cwd, ".wenyou")) ||
+		existsSync(join(cwd, "00-群聊收集")) ||
+		existsSync(join(cwd, "02-局势简报与台账"))
+	);
+}
 
 /**
  * 内置扩展注册顺序（**这段顺序就是语义，别调换**）：同组内**先注册者赢**
@@ -31,6 +43,7 @@ export type ExtensionFactoryBuilder = (
 	cwd: string,
 	confirm: PermissionConfirm | undefined,
 	modeRef?: PermissionModeRef,
+	options?: { wenyouLite?: boolean },
 ) => InlineExtension[];
 
 /**
@@ -50,10 +63,11 @@ export class ProjectResourceLoader {
 			buildExtensions: ExtensionFactoryBuilder;
 			/** false 时所有项目自动信任（无人值守场景） */
 			projectTrust?: boolean;
-			/** 桌面端集成：提示段落与 SDK 发现的 APPEND_SYSTEM.md 合并，额外技能目录透传。 */
+			/** 桌面端集成：提示段落与 SDK 发现的 APPEND_SYSTEM.md 合并，额外技能目录透传；文游技能仅在文游目录注入。 */
 			desktopIntegration?: {
 				appendSystemPrompt: string[];
 				additionalSkillPaths: string[];
+				wenyouSkillPaths?: string[];
 			};
 			/** 官方内置扩展（codemode/tool-search/mcp）的 OAuth 授权页打开方式（桌面端 = shell.openExternal） */
 			openUrl?: (url: string) => void | Promise<void>;
@@ -71,6 +85,7 @@ export class ProjectResourceLoader {
 			confirm?: PermissionConfirm;
 			modeRef?: PermissionModeRef;
 			mcpObserver?: () => (snapshot: McpRuntimeSnapshot) => void;
+			wenyouLite?: boolean;
 		},
 	): Promise<{
 		settingsManager: SettingsManager;
@@ -79,18 +94,29 @@ export class ProjectResourceLoader {
 		const agentDir = getAgentDir();
 		const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted: false });
 		const composer = createComposerInputBridge();
+		const additionalSkillPaths = this.deps.desktopIntegration
+			? [
+					...this.deps.desktopIntegration.additionalSkillPaths,
+					...(isWenyouWorkspaceDir(cwd) ? (this.deps.desktopIntegration.wenyouSkillPaths ?? []) : []),
+				]
+			: undefined;
 		const resourceLoader = new DefaultResourceLoader({
 			cwd,
 			agentDir,
 			settingsManager,
 			extensionFactories: [
-				...composeExtensionFactories(this.deps.buildExtensions(cwd, options?.confirm, options?.modeRef), {
-					openUrl: this.deps.openUrl,
-					mcpObserver: options?.mcpObserver,
-				}),
+				...composeExtensionFactories(
+					this.deps.buildExtensions(cwd, options?.confirm, options?.modeRef, {
+						wenyouLite: options?.wenyouLite,
+					}),
+					{
+						openUrl: this.deps.openUrl,
+						mcpObserver: options?.mcpObserver,
+					},
+				),
 				composer.extension,
 			],
-			additionalSkillPaths: this.deps.desktopIntegration?.additionalSkillPaths,
+			additionalSkillPaths,
 			// appendSystemPrompt 会替换文件发现；override 在发现后合并，保留 SDK 信任/优先级规则。
 			appendSystemPromptOverride: (base) => [
 				...(this.deps.desktopIntegration?.appendSystemPrompt ?? []),

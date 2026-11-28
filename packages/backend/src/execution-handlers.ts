@@ -100,6 +100,7 @@ export function createExecutionHandlers(
 		setSubagentModel: ({ agent, modelRef }) => backend.modelPrefs.setSubagentModel(agent, modelRef),
 		setSubagentThinking: ({ agent, level }) => backend.modelPrefs.setSubagentThinking(agent, level),
 		setSubagentPreferBuiltin: ({ enabled }) => backend.modelPrefs.setSubagentPreferBuiltin(enabled),
+		setWenyouWeightMode: ({ mode }) => backend.modelPrefs.setWenyouWeightMode(mode),
 		listSubagents: () => backend.listSubagents(),
 		startProviderLogin: ({ loginId, providerId }) => {
 			if (options.allowInteractiveAuth === false)
@@ -142,7 +143,15 @@ export function createExecutionHandlers(
 		wenyouInitCampaign: ({ cwd, worldTitle, currentEra }) =>
 			backend.wenyou.initCampaign(cwd, { worldTitle, currentEra }),
 		wenyouGetOverview: ({ cwd }) => backend.wenyou.getOverview(cwd),
-		wenyouPullQq: ({ cwd, groupId }) => backend.wenyou.pullQq(cwd, groupId),
+		wenyouPullQq: ({ cwd, groupId, since, until }) =>
+			backend.wenyou.pullQq(cwd, groupId, undefined, { since, until }),
+		wenyouGetLocalStats: ({ cwd, since, until }) => backend.wenyou.getLocalStats(cwd, { since, until }),
+		wenyouPreviewDigest: ({ cwd, mode, since, until, maxChars }) =>
+			backend.wenyou.previewDigest(cwd, { mode, since, until, maxChars }),
+		wenyouBuildBootstrapDigest: ({ cwd, mode, since, until, maxChars }) =>
+			backend.wenyou.buildBootstrapDigest(cwd, { mode, since, until, maxChars }),
+		wenyouGlobalSearch: ({ cwd, query, scope, since, until, excludeNoise, limit }) =>
+			backend.wenyou.globalSearch(cwd, { query, scope, since, until, excludeNoise, limit }),
 		wenyouLookupSource: ({ cwd, sourceId, window }) => backend.wenyou.lookupSource(cwd, sourceId, window),
 		wenyouListBriefings: ({ cwd }) => backend.wenyou.listBriefings(cwd),
 		wenyouListPolicies: ({ cwd }) => backend.wenyou.listPolicies(cwd),

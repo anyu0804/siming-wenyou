@@ -155,8 +155,8 @@ export function registerWenyouIpc(backend: PiBackend): void {
 		wenyouNtqqSaveCampaignBindings: async ({ cwd, bindings }) =>
 			backend.wenyou.ntqq.saveCampaignBindings(cwd, bindings),
 
-		wenyouNtqqSyncCampaign: async ({ cwd, groupId, limit, force }) =>
-			backend.wenyou.syncNtqqCampaign(cwd, { groupId, limit, force }),
+		wenyouNtqqSyncCampaign: async ({ cwd, groupId, limit, force, since }) =>
+			backend.wenyou.syncNtqqCampaign(cwd, { groupId, limit, force, since }),
 
 		wenyouProbeSandbox: ({ url, timeoutMs }) => probeLocalSandbox(url, timeoutMs),
 

@@ -149,3 +149,53 @@ it.each([true, false])("真实 SDK 的激活与排除行为：enabled=%s", async
 		session.dispose();
 	}
 });
+
+it.each([false, true])("liteTools=true 收敛内置工具为 read/edit/write 且保留扩展工具：enabled=%s", async (enabled) => {
+	const dir = isolatedDir();
+	await writeCodemodeEnabled(dir, enabled);
+	const settings = SettingsManager.inMemory();
+	const { Type } = await import("typebox");
+	const resourceLoader = new DefaultResourceLoader({
+		cwd: dir,
+		agentDir: dir,
+		settingsManager: settings,
+		noSkills: true,
+		noPromptTemplates: true,
+		noThemes: true,
+		extensionFactories: [
+			{
+				name: "wenyou-stub",
+				factory: (pi) => {
+					pi.registerTool({
+						name: "wenyou_pull_qq",
+						label: "wenyou_pull_qq",
+						description: "stub",
+						parameters: Type.Object({}),
+						execute: async () => ({ content: [{ type: "text", text: "ok" }] }),
+					});
+				},
+			},
+			{ name: "codemode", builtin: true, factory: createCodemodeExtension() },
+		],
+	});
+	await resourceLoader.reload();
+	const options = codemodeSessionOptions(settings, dir, { liteTools: true });
+	const { session } = await createAgentSession({
+		cwd: dir,
+		agentDir: dir,
+		settingsManager: settings,
+		resourceLoader,
+		sessionManager: SessionManager.inMemory(dir),
+		...options,
+	});
+	try {
+		const active = session.getActiveToolNames();
+		expect(active).toEqual(expect.arrayContaining(["read", "edit", "write", "wenyou_pull_qq"]));
+		expect(active.includes("codemode")).toBe(enabled);
+		for (const excluded of ["bash", "powershell", "grep", "find", "ls"]) {
+			expect(active).not.toContain(excluded);
+		}
+	} finally {
+		session.dispose();
+	}
+});

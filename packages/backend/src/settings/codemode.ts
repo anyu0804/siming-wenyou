@@ -37,8 +37,24 @@ export async function writeCodemodeEnabled(agentDir: string, enabled: boolean): 
 }
 
 /** 无用户工具配置时补充只读辅助工具；保留显式选择，另应用 Code Mode 开关。 */
-export function codemodeSessionOptions(settings: SettingsManager, agentDir: string) {
+export function codemodeSessionOptions(
+	settings: SettingsManager,
+	agentDir: string,
+	options?: { liteTools?: boolean },
+) {
 	const enabled = readCodemodeEnabled(agentDir);
+	if (options?.liteTools) {
+		// 文游轻量省流模式：内置工具精准收敛为 read/edit/write，不注入 +grep/+find/+ls
+		// （同时避免国内无代理环境触发 grep/find 自动联网拉取 rg/fd 卡死），并卸载 bash/powershell。
+		settings.applyOverrides({
+			defaultTools: enabled ? ["read", "edit", "write", "codemode"] : ["read", "edit", "write"],
+		});
+		return {
+			excludeTools: enabled
+				? ["bash", "powershell", "grep", "find", "ls"]
+				: ["codemode", "bash", "powershell", "grep", "find", "ls"],
+		};
+	}
 	const defaults = settings.getDefaultTools();
 	settings.applyOverrides({
 		defaultTools: defaults
