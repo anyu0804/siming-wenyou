@@ -1728,10 +1728,21 @@ export class NtqqSyncService {
 
 			const syncState = await this.loadCampaignSyncState(cwd);
 			const floorSinceTs = parseSinceTimestampSeconds(options?.since);
+			// 若显式传入的 floorSinceTs 晚于既有增量水位（跨过未拉区间制造空洞），则本次拉取严禁覆写该群水位，
+			// 避免后续去掉日期筛选做常规增量同步时永久漏拉中间消息。
+			const skippedGapGroups = new Set<string>();
 			const specs = targetBindings.map((b) => {
-				const wm = options?.force ? undefined : syncState[b.groupId];
-				if (floorSinceTs && (!wm || floorSinceTs > wm.lastTs)) {
-					return `${b.groupId}:${floorSinceTs}:0`;
+				const existingWm = syncState[b.groupId];
+				const wm = options?.force ? undefined : existingWm;
+				if (floorSinceTs) {
+					if (existingWm && floorSinceTs > existingWm.lastTs) {
+						skippedGapGroups.add(b.groupId);
+						return `${b.groupId}:${floorSinceTs}:0`;
+					}
+					if (!wm || floorSinceTs < wm.lastTs) {
+						// 首次带日期同步，或用户显式选择了早于当前水位的起始日期：按 floorSinceTs 起点重扫，入库层幂等去重
+						return `${b.groupId}:${floorSinceTs}:0`;
+					}
 				}
 				return `${b.groupId}:${wm?.lastTs ?? 0}:${wm ? normalizeDecimalRowid(wm.lastRowid) : "0"}`;
 			});
@@ -1844,7 +1855,7 @@ export class NtqqSyncService {
 					const nextLastTs =
 						Number.isFinite(Number(g.lastTs)) && Number(g.lastTs) > 0 ? Math.trunc(Number(g.lastTs)) : 0;
 					const nextLastRowid = normalizeDecimalRowid(g.lastRowid);
-					if (g.fetchedRows > 0 && nextLastTs > 0) {
+					if (g.fetchedRows > 0 && nextLastTs > 0 && !skippedGapGroups.has(g.groupId)) {
 						const prev = nextSyncState[g.groupId];
 						const prevRowid = prev ? normalizeDecimalRowid(prev.lastRowid) : "0";
 						const shouldAdvance =

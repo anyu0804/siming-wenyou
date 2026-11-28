@@ -239,6 +239,14 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 				lastInjectedStatus = undefined;
 			});
 
+			pi.on("session_compact", () => {
+				lastInjectedStatus = undefined;
+			});
+
+			pi.on("session_tree", () => {
+				lastInjectedStatus = undefined;
+			});
+
 			// 1. wenyou_init_campaign（轻量模式下若工作区已有 manifest.json 则跳过注册以节省工具 schema 开销）
 			if (!(currentWeightMode() === "light" && existsSync(join(cwd, "manifest.json")))) {
 				pi.registerTool(

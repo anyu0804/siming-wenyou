@@ -1137,11 +1137,12 @@ export const WENYOU_CHANNELS = {
 		"wenyou:pullQq",
 		"environment",
 		"mutation",
-	)<{ cwd: string; groupId?: string; since?: string; until?: string }, WenyouPullQqResult>({
+	)<{ cwd: string; groupId?: string; since?: string; until?: string; skipNtqq?: boolean }, WenyouPullQqResult>({
 		cwd: input.id,
 		groupId: input.optional(input.id),
 		since: input.optional(input.text),
 		until: input.optional(input.text),
+		skipNtqq: input.optional(input.boolean),
 	}),
 	wenyouGetLocalStats: ch(
 		"wenyou:getLocalStats",

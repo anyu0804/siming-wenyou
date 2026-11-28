@@ -1639,5 +1639,109 @@ setInterval(() => {}, 60_000);
 		expect(part2.totalEvidenceCount).toBe(3);
 		const allHits = await service.searchSources(campaignDir, { order: "earliest", limit: 10 });
 		expect(allHits.map((m) => m.sourceId)).toEqual(["qq-900001-2", "qq-900001-3", "qq-900001-4"]);
+
+		// High #2 回归 A：用户显式改选更早日期 since="2026-11-24"（早于当前水位 11-26，未传 force），必须补拉到 11-24 旧消息且水位单调不倒退
+		const earlierPull = await service.syncNtqqCampaign(campaignDir, { since: "2026-11-24", limit: 10 });
+		expect(earlierPull.newlyIngested).toBe(1);
+		expect(earlierPull.totalEvidenceCount).toBe(4);
+		const stateAfterEarlier = JSON.parse(
+			readFileSync(join(campaignDir, ".wenyou", "ntqq-sync-state.json"), "utf8"),
+		) as Record<string, { lastTs: number; lastRowid: string }>;
+		expect(stateAfterEarlier["900001"]?.lastTs).toBe(tsLate);
+		expect(stateAfterEarlier["900001"]?.lastRowid).toBe("4");
+	});
+
+	it("High #2 & Medium #5: since 跨越旧水位时不覆写增量水位避免漏消息，且 pullQq(skipNtqq=true) 仅扫离线目录不重跑 NTQQ", async () => {
+		const work = makeTempDir("wenyou-ntqq-gap-skip-");
+		const dataDir = join(work, "ntqq-data");
+		const dbDir = join(work, "fake-nt-db");
+		const campaignDir = join(work, "campaign");
+		mkdirSync(dbDir, { recursive: true });
+		mkdirSync(campaignDir, { recursive: true });
+
+		const keyMsg = randomBytes(32);
+		const saltMsg = randomBytes(16);
+		const keyGrp = randomBytes(32);
+		const saltGrp = randomBytes(16);
+
+		const nov20 = parseSinceTimestampSeconds("2026-11-20 10:00:00")!;
+		const nov22 = parseSinceTimestampSeconds("2026-11-22 10:00:00")!;
+		const nov25 = parseSinceTimestampSeconds("2026-11-25 10:00:00")!;
+		const nov26 = parseSinceTimestampSeconds("2026-11-26 10:00:00")!;
+
+		let step = 0;
+		const writeEnc = (rows: Array<{ rowid: number; ts: number; gid: number; uid: string; text: string }>) => {
+			step += 1;
+			const stepDir = join(work, `step-${step}`);
+			mkdirSync(stepDir, { recursive: true });
+			const { plainMsg, plainGroup } = createPlainSqliteFixtures(stepDir, rows);
+			writeFileSync(join(dbDir, "nt_msg.db"), encryptSqliteToNtqq(readFileSync(plainMsg), keyMsg, saltMsg));
+			writeFileSync(join(dbDir, "group_info.db"), encryptSqliteToNtqq(readFileSync(plainGroup), keyGrp, saltGrp));
+		};
+
+		// 1. 首次同步只有 Nov 20（建立水位 lastTs=nov20, lastRowid=1）
+		writeEnc([{ rowid: 1, ts: nov20, gid: 900001, uid: "u_gm", text: "Nov20 初始记录" }]);
+		const keyMapPath = join(dataDir, "key_map.json");
+		mkdirSync(dataDir, { recursive: true });
+		writeFileSync(
+			keyMapPath,
+			JSON.stringify({
+				key_map: {
+					[saltMsg.toString("hex")]: keyMsg.toString("hex"),
+					[saltGrp.toString("hex")]: keyGrp.toString("hex"),
+				},
+			}),
+		);
+
+		const service = new WenyouService(undefined, { dataDir, assetsDir: ASSETS_DIR });
+		await service.initCampaign(campaignDir, { worldTitle: "水位空洞与跳过验证", currentEra: "T1" });
+		await service.ntqq.saveConfig({ qqUin: "10001", dbDir, keyMapPath });
+		await service.ntqq.saveCampaignBindings(campaignDir, [
+			{ groupId: "900001", groupName: "河朔测试主群", role: "main" },
+		]);
+
+		const s1 = await service.syncNtqqCampaign(campaignDir);
+		expect(s1.newlyIngested).toBe(1);
+
+		// 2. 群内新增 Nov 22（空洞段）与 Nov 25；此时以 since="2026-11-25" 跳过 Nov 22 抽取
+		writeEnc([
+			{ rowid: 1, ts: nov20, gid: 900001, uid: "u_gm", text: "Nov20 初始记录" },
+			{ rowid: 2, ts: nov22, gid: 900001, uid: "u_player", text: "Nov22 空洞期关键情报" },
+			{ rowid: 3, ts: nov25, gid: 900001, uid: "u_gm", text: "Nov25 跳查消息" },
+		]);
+		const jumpSync = await service.syncNtqqCampaign(campaignDir, { since: "2026-11-25" });
+		expect(jumpSync.newlyIngested).toBe(1);
+		expect((await service.searchSources(campaignDir, { keyword: "Nov22" })).length).toBe(0);
+
+		// 关键断言：ntqq-sync-state.json 必须保持原水位 nov20，绝不被覆写为 nov25！
+		const stateAfterJump = JSON.parse(
+			readFileSync(join(campaignDir, ".wenyou", "ntqq-sync-state.json"), "utf8"),
+		) as Record<string, { lastTs: number; lastRowid: string }>;
+		expect(stateAfterJump["900001"]?.lastTs).toBe(nov20);
+		expect(stateAfterJump["900001"]?.lastRowid).toBe("1");
+
+		// 3. 随后去掉 since 做常规增量同步，必须把 Nov 22 空洞消息完整补齐！
+		const fillGapSync = await service.syncNtqqCampaign(campaignDir);
+		expect(fillGapSync.newlyIngested).toBe(1);
+		expect(fillGapSync.totalEvidenceCount).toBe(3);
+		expect((await service.searchSources(campaignDir, { keyword: "Nov22" })).length).toBe(1);
+
+		// 4. Medium #5: 库里新增 Nov 26 消息 + 离线目录放 1 条文本，调 pullQq({ skipNtqq: true }) 只收离线不触发 NTQQ 同步
+		writeEnc([
+			{ rowid: 1, ts: nov20, gid: 900001, uid: "u_gm", text: "Nov20 初始记录" },
+			{ rowid: 2, ts: nov22, gid: 900001, uid: "u_player", text: "Nov22 空洞期关键情报" },
+			{ rowid: 3, ts: nov25, gid: 900001, uid: "u_gm", text: "Nov25 跳查消息" },
+			{ rowid: 4, ts: nov26, gid: 900001, uid: "u_gm", text: "Nov26 未同步NTQQ消息" },
+		]);
+		writeFileSync(
+			join(campaignDir, "00-群聊收集", "外交群_group-dip-88.txt"),
+			"2026-11-26 11:00:00 使节(20001)\n离线文件外交照会\n",
+			"utf8",
+		);
+		const skipPull = await service.pullQq(campaignDir, undefined, undefined, { skipNtqq: true });
+		expect(skipPull.ntqqSyncedCount).toBeUndefined();
+		expect(skipPull.newlyIngested).toBe(1);
+		expect((await service.searchSources(campaignDir, { keyword: "Nov26 未同步NTQQ消息" })).length).toBe(0);
+		expect((await service.searchSources(campaignDir, { keyword: "离线文件外交照会" })).length).toBe(1);
 	});
 });

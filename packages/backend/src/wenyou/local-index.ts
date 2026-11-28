@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { type Dirent, existsSync } from "node:fs";
-import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, join } from "node:path";
+import { lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { type SessionInfo, SessionManager } from "@earendil-works/pi-coding-agent";
 import type {
 	EvidenceMessageRecord,
@@ -34,13 +34,24 @@ import {
 	normalizeEvidenceTimestamp,
 	pullQqGroupsIncremental,
 } from "./qq-ingest";
-import { parseMarkdownWithFrontmatter } from "./vault-paths";
+import {
+	isPrivateVaultPath,
+	isRawChatPath,
+	normalizeVaultPath,
+	parseMarkdownWithFrontmatter,
+	resolveRealPathInsideWorkspace,
+} from "./vault-paths";
 
 const LOCAL_INDEX_CACHE_VERSION = 1;
 const MAX_TOP_SPEAKERS = 15;
 const MAX_TOP_BULLETINS = 20;
 const DEFAULT_GLOBAL_SEARCH_LIMIT = 60;
 const MAX_GLOBAL_SEARCH_LIMIT = 200;
+const MAX_SESSIONS_TO_SCAN = 50;
+const MAX_SESSION_FILE_BYTES = 8 * 1024 * 1024;
+const MAX_SESSION_LINES_PER_FILE = 4_000;
+const MAX_SESSION_LINE_CHARS = 200_000;
+const MAX_MARKDOWN_FILE_BYTES = 2 * 1024 * 1024;
 const RULING_BOOST_RE = /(?:【(?:裁定|公告|世界事件|回合结算|战报|条约|公报|大事记)】|裁定如下|本回合结算)/;
 
 interface LocalIndexCacheEnvelope {
@@ -382,9 +393,22 @@ function buildSnippet(rawText: string, terms: readonly string[], maxLen = 180): 
 	return `${prefix}${cleaned.slice(start, end)}${suffix}`;
 }
 
+function normalizeDirForCompare(dirPath: string): string {
+	const resolved = resolve(dirPath);
+	return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+const SKIPPED_WALK_DIRS = new Set(["private", ".wenyou", ".git", "node_modules"]);
+
 async function walkMarkdownFiles(root: string, relDir: string): Promise<string[]> {
 	const dir = join(root, relDir);
 	if (!existsSync(dir)) return [];
+	try {
+		const dirLstat = await lstat(dir);
+		if (dirLstat.isSymbolicLink() || !dirLstat.isDirectory()) return [];
+	} catch {
+		return [];
+	}
 	let entries: Dirent[];
 	try {
 		entries = await readdir(dir, { withFileTypes: true });
@@ -393,14 +417,66 @@ async function walkMarkdownFiles(root: string, relDir: string): Promise<string[]
 	}
 	const out: string[] = [];
 	for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+		if (entry.isSymbolicLink()) continue;
 		const rel = `${relDir}/${entry.name}`;
 		if (entry.isDirectory()) {
+			if (SKIPPED_WALK_DIRS.has(entry.name.toLowerCase())) continue;
 			out.push(...(await walkMarkdownFiles(root, rel)));
 		} else if (entry.isFile() && entry.name.toLowerCase().endsWith(".md")) {
+			if (isPrivateVaultPath(rel)) continue;
 			out.push(rel);
 		}
 	}
 	return out;
+}
+
+async function readSafeWorkspaceMarkdown(
+	cwd: string,
+	realRoot: string,
+	relPath: string,
+): Promise<{ raw: string; mtimeMs: number } | null> {
+	if (isPrivateVaultPath(relPath) || isRawChatPath(relPath)) return null;
+	let realTarget: string;
+	try {
+		realTarget = await resolveRealPathInsideWorkspace(cwd, relPath);
+	} catch {
+		return null;
+	}
+	const realRel = normalizeVaultPath(relative(realRoot, realTarget));
+	if (isPrivateVaultPath(realRel) || isRawChatPath(realRel)) return null;
+	try {
+		const st = await stat(realTarget);
+		if (!st.isFile() || st.size > MAX_MARKDOWN_FILE_BYTES) return null;
+		const raw = await readFile(realTarget, "utf8");
+		return { raw, mtimeMs: st.mtimeMs };
+	} catch {
+		return null;
+	}
+}
+
+async function readSessionFileBounded(filePath: string, maxBytes = MAX_SESSION_FILE_BYTES): Promise<string> {
+	const st = await stat(filePath);
+	if (!st.isFile() || st.size <= 0) return "";
+	if (st.size <= maxBytes) {
+		return readFile(filePath, "utf8");
+	}
+	let fh: Awaited<ReturnType<typeof open>> | null = null;
+	try {
+		fh = await open(filePath, "r");
+		const buf = Buffer.alloc(maxBytes);
+		const startOffset = st.size - maxBytes;
+		let readTotal = 0;
+		while (readTotal < maxBytes) {
+			const { bytesRead } = await fh.read(buf, readTotal, maxBytes - readTotal, startOffset + readTotal);
+			if (bytesRead <= 0) break;
+			readTotal += bytesRead;
+		}
+		const tailText = buf.subarray(0, readTotal).toString("utf8");
+		const firstNewline = tailText.indexOf("\n");
+		return firstNewline >= 0 ? tailText.slice(firstNewline + 1) : "";
+	} finally {
+		await fh?.close().catch(() => undefined);
+	}
 }
 
 function extractVisibleMessageText(content: unknown): string {
@@ -418,6 +494,24 @@ function extractVisibleMessageText(content: unknown): string {
 	return parts.join("\n");
 }
 
+function mayBeSearchableSessionLine(line: string): boolean {
+	if (line.length > MAX_SESSION_LINE_CHARS) return false;
+	if (line.includes('"session_info"')) return true;
+	if (line.includes('"custom_message"')) {
+		if (line.includes('"display":false') || line.includes('"display": false')) return false;
+		return true;
+	}
+	if (
+		line.includes('"role":"user"') ||
+		line.includes('"role": "user"') ||
+		line.includes('"role":"assistant"') ||
+		line.includes('"role": "assistant"')
+	) {
+		return true;
+	}
+	return false;
+}
+
 function parseVisibleSessionMessages(rawJsonl: string): {
 	sessionName?: string;
 	messages: Array<{ role: string; text: string; timestamp?: string }>;
@@ -425,9 +519,29 @@ function parseVisibleSessionMessages(rawJsonl: string): {
 	let sessionName: string | undefined;
 	const messages: Array<{ role: string; text: string; timestamp?: string }> = [];
 
-	for (const line of rawJsonl.split(/\r?\n/)) {
-		const trimmed = line.trim();
-		if (!trimmed) continue;
+	const allLines = rawJsonl.split(/\r?\n/);
+	const startLine = allLines.length > MAX_SESSION_LINES_PER_FILE ? allLines.length - MAX_SESSION_LINES_PER_FILE : 0;
+
+	// 若因行数上限跳过头部，先快速扫描头部几行提取早期 session_info 名称
+	if (startLine > 0) {
+		const headLimit = Math.min(startLine, 32);
+		for (let i = 0; i < headLimit; i += 1) {
+			const trimmed = allLines[i]?.trim();
+			if (!trimmed || !trimmed.includes('"session_info"') || trimmed.length > MAX_SESSION_LINE_CHARS) continue;
+			try {
+				const entry = JSON.parse(trimmed) as Record<string, unknown>;
+				if (entry?.type === "session_info" && typeof entry.name === "string" && entry.name.trim()) {
+					sessionName = entry.name.trim();
+				}
+			} catch {
+				// ignore malformed head line
+			}
+		}
+	}
+
+	for (let i = startLine; i < allLines.length; i += 1) {
+		const trimmed = allLines[i]?.trim();
+		if (!trimmed || !mayBeSearchableSessionLine(trimmed)) continue;
 		let entry: Record<string, unknown>;
 		try {
 			entry = JSON.parse(trimmed) as Record<string, unknown>;
@@ -680,6 +794,13 @@ export async function searchWenyouWorld(
 
 	// 3. canon_policy
 	if (scope === "all" || scope === "canon_policy") {
+		let realRoot = resolve(cwd);
+		try {
+			realRoot = await realpath(realRoot);
+		} catch {
+			// fall back to resolved cwd
+		}
+
 		const canonRoots: Array<{ dir: string; label: string }> = [
 			{ dir: "01-设定与国力实册", label: "设定与国力实册" },
 			{ dir: "04-编年史与条约", label: "编年史与条约" },
@@ -687,67 +808,53 @@ export async function searchWenyouWorld(
 		for (const { dir, label } of canonRoots) {
 			const files = await walkMarkdownFiles(cwd, dir);
 			for (const rel of files) {
-				try {
-					const abs = join(cwd, rel);
-					const raw = await readFile(abs, "utf8");
-					const { data, body } = parseMarkdownWithFrontmatter(raw);
-					const heading = body.match(/^#\s+(.+)$/m)?.[1]?.trim();
-					const title = typeof data.title === "string" ? data.title : heading || basename(rel, ".md");
-					const hay = `${title}\n${rel}\n${body}`.toLowerCase();
-					if (!matchesAllTerms(hay, terms)) continue;
-					const st = await stat(abs).catch(() => null);
-					const ts = st ? normalizeEvidenceTimestamp(st.mtimeMs) : undefined;
-					canonHits.push({
-						id: `canon:${rel}`,
-						category: "canon",
-						title,
-						subtitle: label,
-						snippet: buildSnippet(body || title, terms),
-						...(ts ? { timestamp: ts } : {}),
-						relPath: rel,
-					});
-				} catch {
-					// skip unreadable canon doc
-				}
+				const loaded = await readSafeWorkspaceMarkdown(cwd, realRoot, rel);
+				if (!loaded) continue;
+				const { data, body } = parseMarkdownWithFrontmatter(loaded.raw);
+				const heading = body.match(/^#\s+(.+)$/m)?.[1]?.trim();
+				const title = typeof data.title === "string" ? data.title : heading || basename(rel, ".md");
+				const hay = `${title}\n${rel}\n${body}`.toLowerCase();
+				if (!matchesAllTerms(hay, terms)) continue;
+				const ts = normalizeEvidenceTimestamp(loaded.mtimeMs);
+				canonHits.push({
+					id: `canon:${rel}`,
+					category: "canon",
+					title,
+					subtitle: label,
+					snippet: buildSnippet(body || title, terms),
+					...(ts ? { timestamp: ts } : {}),
+					relPath: rel,
+				});
 			}
 		}
 
 		const policyFiles = await walkMarkdownFiles(cwd, "03-国策与文书");
 		for (const rel of policyFiles) {
-			try {
-				const abs = join(cwd, rel);
-				const raw = await readFile(abs, "utf8");
-				const st = await stat(abs).catch(() => null);
-				const { data, body } = parseMarkdownWithFrontmatter(raw);
-				const stem = basename(rel, ".md");
-				const createdAt =
-					typeof data.createdAt === "string"
-						? data.createdAt
-						: st
-							? new Date(st.mtimeMs).toISOString()
-							: "";
-				if (!matchesOptionalDate(createdAt)) continue;
-				const heading = body.match(/^#\s+(.+)$/m)?.[1]?.trim();
-				const title = typeof data.title === "string" ? data.title : heading || stem;
-				const actor = typeof data.actor === "string" ? data.actor : "";
-				const turnLabel = typeof data.turnLabel === "string" ? data.turnLabel : "";
-				const serialNo = typeof data.serialNo === "string" ? data.serialNo : "";
-				const hay = `${title}\n${actor}\n${turnLabel}\n${rel}\n${body}`.toLowerCase();
-				if (!matchesAllTerms(hay, terms)) continue;
-				const artifactId = typeof data.id === "string" ? data.id : stem;
-				policyHits.push({
-					id: `policy:${artifactId}`,
-					category: "policy",
-					title,
-					subtitle: [serialNo ? `#${serialNo}` : "", actor, turnLabel].filter(Boolean).join(" · ") || "国策与文书",
-					snippet: buildSnippet(body || title, terms),
-					...(createdAt ? { timestamp: normalizeEvidenceTimestamp(createdAt) || createdAt } : {}),
-					relPath: rel,
-					artifactId,
-				});
-			} catch {
-				// skip unreadable policy file
-			}
+			const loaded = await readSafeWorkspaceMarkdown(cwd, realRoot, rel);
+			if (!loaded) continue;
+			const { data, body } = parseMarkdownWithFrontmatter(loaded.raw);
+			const stem = basename(rel, ".md");
+			const createdAt =
+				typeof data.createdAt === "string" ? data.createdAt : new Date(loaded.mtimeMs).toISOString();
+			if (!matchesOptionalDate(createdAt)) continue;
+			const heading = body.match(/^#\s+(.+)$/m)?.[1]?.trim();
+			const title = typeof data.title === "string" ? data.title : heading || stem;
+			const actor = typeof data.actor === "string" ? data.actor : "";
+			const turnLabel = typeof data.turnLabel === "string" ? data.turnLabel : "";
+			const serialNo = typeof data.serialNo === "string" ? data.serialNo : "";
+			const hay = `${title}\n${actor}\n${turnLabel}\n${rel}\n${body}`.toLowerCase();
+			if (!matchesAllTerms(hay, terms)) continue;
+			const artifactId = typeof data.id === "string" ? data.id : stem;
+			policyHits.push({
+				id: `policy:${artifactId}`,
+				category: "policy",
+				title,
+				subtitle: [serialNo ? `#${serialNo}` : "", actor, turnLabel].filter(Boolean).join(" · ") || "国策与文书",
+				snippet: buildSnippet(body || title, terms),
+				...(createdAt ? { timestamp: normalizeEvidenceTimestamp(createdAt) || createdAt } : {}),
+				relPath: rel,
+				artifactId,
+			});
 		}
 	}
 
@@ -760,12 +867,27 @@ export async function searchWenyouWorld(
 		} catch {
 			sessions = [];
 		}
-		sessions.sort((a, b) => (b.modified?.getTime?.() ?? 0) - (a.modified?.getTime?.() ?? 0));
 
-		for (const info of sessions) {
+		// 二次核验归一化工作区路径，防止 SDK 路径 `-` 编码碰撞混入其他目录会话，并限制最多扫描前 50 个最近会话
+		const allowedWorkspaceDirs = new Set<string>([normalizeDirForCompare(cwd)]);
+		try {
+			allowedWorkspaceDirs.add(normalizeDirForCompare(await realpath(resolve(cwd))));
+		} catch {
+			// ignore
+		}
+		const ownSessions = sessions
+			.filter((info) => {
+				if (!info?.cwd || !info.cwd.trim()) return false;
+				return allowedWorkspaceDirs.has(normalizeDirForCompare(info.cwd));
+			})
+			.sort((a, b) => (b.modified?.getTime?.() ?? 0) - (a.modified?.getTime?.() ?? 0))
+			.slice(0, MAX_SESSIONS_TO_SCAN);
+
+		for (const info of ownSessions) {
 			if (!info?.path || !existsSync(info.path)) continue;
 			try {
-				const rawJsonl = await readFile(info.path, "utf8");
+				const rawJsonl = await readSessionFileBounded(info.path);
+				if (!rawJsonl) continue;
 				const parsed = parseVisibleSessionMessages(rawJsonl);
 				const title =
 					parsed.sessionName ||

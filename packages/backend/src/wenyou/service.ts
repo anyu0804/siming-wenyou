@@ -321,32 +321,34 @@ export class WenyouService {
 		cwd: string,
 		groupId?: string,
 		sessionId?: string,
-		options?: { historyLimit?: number; backfill?: boolean; since?: string; until?: string },
+		options?: { historyLimit?: number; backfill?: boolean; since?: string; until?: string; skipNtqq?: boolean },
 	): Promise<WenyouPullQqResult> {
 		return this.withWorkspaceLock(cwd, async () => {
 			let ntqqSyncedCount = 0;
 			let ntqqWarning: string | undefined;
-			try {
-				const bindings = await this.ntqq.getCampaignBindings(cwd);
-				const hasTargetBinding = groupId
-					? bindings.some((b) => b.groupId === groupId.trim())
-					: bindings.length > 0;
-				if (hasTargetBinding) {
-					const { status } = await this.ntqq.getStatus();
-					if (status.ready) {
-						const syncRes = await this.ntqq.syncCampaign(cwd, {
-							groupId,
-							...(options?.historyLimit ? { limit: options.historyLimit } : {}),
-							...(options?.backfill ? { force: true } : {}),
-							...(options?.since ? { since: options.since } : {}),
-						});
-						ntqqSyncedCount = syncRes.newlyIngested;
-					} else {
-						ntqqWarning = `已绑定本机 QQ 群，但 NTQQ 只读环境未就绪：${status.missingReasons.join("；")}`;
+			if (!options?.skipNtqq) {
+				try {
+					const bindings = await this.ntqq.getCampaignBindings(cwd);
+					const hasTargetBinding = groupId
+						? bindings.some((b) => b.groupId === groupId.trim())
+						: bindings.length > 0;
+					if (hasTargetBinding) {
+						const { status } = await this.ntqq.getStatus();
+						if (status.ready) {
+							const syncRes = await this.ntqq.syncCampaign(cwd, {
+								groupId,
+								...(options?.historyLimit ? { limit: options.historyLimit } : {}),
+								...(options?.backfill ? { force: true } : {}),
+								...(options?.since ? { since: options.since } : {}),
+							});
+							ntqqSyncedCount = syncRes.newlyIngested;
+						} else {
+							ntqqWarning = `已绑定本机 QQ 群，但 NTQQ 只读环境未就绪：${status.missingReasons.join("；")}`;
+						}
 					}
+				} catch (error) {
+					ntqqWarning = error instanceof Error ? error.message : String(error);
 				}
-			} catch (error) {
-				ntqqWarning = error instanceof Error ? error.message : String(error);
 			}
 
 			const fileResult = await pullQqGroupsIncremental(cwd, groupId);
@@ -918,10 +920,8 @@ export class WenyouService {
 			}
 			const hasDigestAdvance = Boolean(storedDigest && storedDigest.groups.length > 0);
 			const hasAdvanceUpTo = advanceUpToMap.size > 0;
-			const explicitCovered =
-				Boolean(input.coveredSourceIds && input.coveredSourceIds.length > 0) ||
-				hasDigestAdvance ||
-				hasAdvanceUpTo;
+			const explicitCoveredIds = Boolean(input.coveredSourceIds && input.coveredSourceIds.length > 0);
+			const explicitCovered = explicitCoveredIds || hasDigestAdvance || hasAdvanceUpTo;
 
 			// 收集显式引用；未显式给 coveredSourceIds / digestId / advanceUpTo 时，隐式推进严格受限于最近已暴露的拉取窗口或 80 条上限，绝不吞掉未见积压
 			const referenced = new Set<string>(input.coveredSourceIds ?? []);
@@ -945,7 +945,9 @@ export class WenyouService {
 			}
 
 			// 推进各群已汇报游标：严格单调前进（绝不因引用旧证据倒退）；
-			// 若传入 digestId，在锁内核对 [spanStart .. toIdx] 数量与快照一致时推进至 toSourceId；若中间插入了并发补抓的更早历史，仅推进至连续已覆盖前缀。
+			// 若传入 digestId 且未显式传 coveredSourceIds/advanceUpTo：
+			// 1) 该群安全推进上限严格受 digestSnap 连续已覆盖前缀封顶，严禁 progressItems/intelChecks 的 sourceRefs 跨过并发补抓间隙；
+			// 2) 若带 since 局部摘要前仍有未汇报旧消息空洞（fromIdx > prevIdx + 1），不得越过空洞推进单调游标。
 			const advancedGroups: string[] = [];
 			const coveredRanges: NonNullable<SituationBriefing["coveredRanges"]> = [];
 			const byGroup = new Map<string, string[]>();
@@ -957,36 +959,19 @@ export class WenyouService {
 			for (const [gid, cursor] of Object.entries(cursors)) {
 				const ids = byGroup.get(gid) ?? [];
 				const prevIdx = cursor.lastReportedSourceId ? ids.indexOf(cursor.lastReportedSourceId) : -1;
-				let highestRefIdx = -1;
-				for (let i = 0; i < ids.length; i += 1) {
-					if (referenced.has(ids[i]!)) highestRefIdx = i;
-				}
-				let targetIdx = highestRefIdx;
-
-				// 1. digestId 快照防漏吞校验推进
 				const digestSnap = storedDigest?.groups.find((g) => g.groupId === gid);
-				if (digestSnap) {
+				const explicitUpTo = advanceUpToMap.get(gid);
+
+				let targetIdx = -1;
+				if (digestSnap && !explicitCoveredIds && !explicitUpTo) {
 					const toIdx = ids.indexOf(digestSnap.toSourceId);
 					const fromIdx = digestSnap.fromSourceId ? ids.indexOf(digestSnap.fromSourceId) : -1;
-					const coveredSet = new Set(digestSnap.rawSourceIds);
-					const hasSinceFilter = Boolean(storedDigest?.since);
-					const spanStart = hasSinceFilter && fromIdx > prevIdx + 1 ? fromIdx : prevIdx + 1;
-					if (toIdx > prevIdx && spanStart >= 0 && spanStart <= toIdx) {
-						const actualSpanLen = toIdx - spanStart + 1;
-						let spanMatchesExactly = actualSpanLen === digestSnap.rawCount;
-						if (spanMatchesExactly && coveredSet.size > 0) {
-							for (let i = spanStart; i <= toIdx; i += 1) {
-								if (!coveredSet.has(ids[i]!)) {
-									spanMatchesExactly = false;
-									break;
-								}
-							}
-						}
-						if (spanMatchesExactly) {
-							targetIdx = Math.max(targetIdx, toIdx);
-						} else if (coveredSet.size > 0) {
-							// 并发补抓在区间内/区间前插入了未见历史：仅推进至连续已覆盖前缀，绝不跳过未见消息
-							let contiguousIdx = -1;
+					const hasEarlierUnreportedGap = Boolean(storedDigest?.since) && fromIdx > prevIdx + 1;
+					if (!hasEarlierUnreportedGap && toIdx > prevIdx) {
+						const coveredSet = new Set(digestSnap.rawSourceIds);
+						const spanStart = prevIdx + 1;
+						if (coveredSet.size > 0) {
+							let contiguousIdx = prevIdx;
 							for (let i = spanStart; i <= toIdx; i += 1) {
 								if (coveredSet.has(ids[i]!)) {
 									contiguousIdx = i;
@@ -994,37 +979,37 @@ export class WenyouService {
 									break;
 								}
 							}
-							if (contiguousIdx > prevIdx) {
-								targetIdx = Math.max(targetIdx, contiguousIdx);
-							}
+							targetIdx = contiguousIdx;
+						} else if (toIdx - spanStart + 1 === digestSnap.rawCount) {
+							targetIdx = toIdx;
 						}
 					}
-				}
-
-				// 2. advanceUpTo 显式按群区间推进
-				const explicitUpTo = advanceUpToMap.get(gid);
-				if (explicitUpTo) {
-					const upToIdx = ids.indexOf(explicitUpTo);
-					if (upToIdx > prevIdx) {
-						targetIdx = Math.max(targetIdx, upToIdx);
-					}
-				}
-
-				// 3. 兼容原有无显式控制时的暴露窗口推进
-				if (!explicitCovered && implicitCoveredIds.size > 0) {
-					let highestImplicitIdx = -1;
+				} else {
+					let highestRefIdx = -1;
 					for (let i = 0; i < ids.length; i += 1) {
-						if (implicitCoveredIds.has(ids[i]!)) highestImplicitIdx = i;
+						if (referenced.has(ids[i]!)) highestRefIdx = i;
 					}
-					targetIdx = Math.max(targetIdx, highestImplicitIdx);
+					targetIdx = highestRefIdx;
+
+					if (explicitUpTo) {
+						const upToIdx = ids.indexOf(explicitUpTo);
+						if (upToIdx > prevIdx) {
+							targetIdx = Math.max(targetIdx, upToIdx);
+						}
+					}
+
+					if (!explicitCovered && implicitCoveredIds.size > 0) {
+						let highestImplicitIdx = -1;
+						for (let i = 0; i < ids.length; i += 1) {
+							if (implicitCoveredIds.has(ids[i]!)) highestImplicitIdx = i;
+						}
+						targetIdx = Math.max(targetIdx, highestImplicitIdx);
+					}
 				}
 
 				const nextIdx = Math.max(prevIdx, targetIdx);
 				if (nextIdx >= 0 && nextIdx > prevIdx) {
-					const rangeFromIdx =
-						digestSnap && storedDigest?.since && digestSnap.fromSourceId
-							? Math.max(prevIdx + 1, ids.indexOf(digestSnap.fromSourceId))
-							: prevIdx + 1;
+					const rangeFromIdx = prevIdx + 1;
 					coveredRanges.push({
 						groupId: gid,
 						fromSourceId: ids[rangeFromIdx] ?? null,

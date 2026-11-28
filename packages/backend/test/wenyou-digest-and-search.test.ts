@@ -214,15 +214,20 @@ describe("文游史料预提纯漏斗、0 Token 全景搜索与防漏吞游标",
 			{ sourceId: "m-2b", groupId: "g1", groupName: "主群", role: "main", sender: "史官", timestamp: "2026-11-26 10:07:00", text: "【裁定】并发补抓到的关键密约条文" },
 		]);
 
-		// 使用另一个 sessionId 发布简报并传 digestId：因 m-2b 插入区间内，只能推进至连续已覆盖前缀 m-2，绝不吞掉 m-2b！
+		// 使用另一个 sessionId 发布简报并传 digestId，同时 progressItems/intelChecks 显式引用间隙之后的 m-5：
+		// 因 m-2b 插入区间内，必须严格封顶在连续已覆盖前缀 m-2，严禁让 sourceRefs=["m-5"] 绕过防漏吞保护吞掉 m-2b！
 		const pub = await service.publishBriefing({
 			cwd: root,
 			title: "防漏吞校验简报",
 			turnLabel: "T1",
-			headline: "验证连续前缀推进",
-			progressItems: [],
+			headline: "验证连续前缀推进不被 sourceRefs 绕过",
+			progressItems: [
+				{ title: "本回合结算", detail: "引用最新公告", status: "settled", sourceRefs: ["m-5"] },
+			],
 			diplomacySummary: "平稳",
-			intelChecks: [],
+			intelChecks: [
+				{ claim: "结算公告", reliability: "gm_fact", verdict: "真实", sourceRefs: ["m-5"] },
+			],
 			strategicJudgment: "待复查并发补抓消息",
 			digestId: digest.digestId!,
 			sessionId: "different-session-id",
@@ -231,6 +236,27 @@ describe("文游史料预提纯漏斗、0 Token 全景搜索与防漏吞游标",
 		expect(ovAfter.cursors[0]?.lastReportedSourceId).toBe("m-2");
 		expect(ovAfter.unreportedCount).toBe(4); // m-2b, m-3, m-4, m-5 均未被吞掉
 		expect(pub.briefing.coveredRanges?.[0]?.toSourceId).toBe("m-2");
+
+		// High #3 回归 B：带 since 的局部摘要前若存在未汇报旧消息空洞（m-2b 在 10:07 未报），严禁越过空洞将游标硬推至 m-5！
+		const rangedDigest = await service.buildBootstrapDigest(root, {
+			mode: "light",
+			since: "2026-11-26 10:10:00",
+		});
+		expect(rangedDigest.digestId).toMatch(/^dg-/);
+		await service.publishBriefing({
+			cwd: root,
+			title: "局部时间窗摘要不越空洞",
+			turnLabel: "T1",
+			headline: "仅复盘 10:10 之后消息",
+			progressItems: [{ title: "后续公告", detail: "引用 m-5", status: "settled", sourceRefs: ["m-5"] }],
+			diplomacySummary: "平稳",
+			intelChecks: [],
+			strategicJudgment: "保留更早未报空洞",
+			digestId: rangedDigest.digestId!,
+		});
+		const ovAfterRanged = await service.getOverview(root);
+		expect(ovAfterRanged.cursors[0]?.lastReportedSourceId).toBe("m-2");
+		expect(ovAfterRanged.unreportedCount).toBe(4);
 
 		// 使用 advanceUpTo 显式推进至 m-5
 		await service.publishBriefing({
@@ -414,7 +440,7 @@ describe("文游史料预提纯漏斗、0 Token 全景搜索与防漏吞游标",
 		expect(sessionHit?.sessionFile).toBe(sessionFile);
 		expect(sessionHit?.title).toBe("河东官盐复盘对话");
 
-		// 4. 严禁检索 display === false 的内部隐藏注入消息
+		// 4. 严禁检索 display === false 的内部隐藏注入消息、toolResult 大行、其他工作区碰撞会话与 private 子目录
 		const hiddenSearch = await service.globalSearch(root, {
 			query: "HIDDEN_INTERNAL_ONLY",
 			scope: "sessions",
@@ -422,6 +448,87 @@ describe("文游史料预提纯漏斗、0 Token 全景搜索与防漏吞游标",
 		});
 		expect(hiddenSearch.totalMatched).toBe(0);
 		expect(hiddenSearch.hits).toHaveLength(0);
+
+		// High #4 安全与边界守卫：private/ 子目录与跨工作区碰撞会话、toolResult 行绝不被检出
+		await mkdir(join(root, "01-设定与国力实册", "private"), { recursive: true });
+		await writeFile(
+			join(root, "01-设定与国力实册", "private", "gm-secret.md"),
+			"# 裁判底牌\n\nSECRET_PRIVATE_CANON_TOKEN",
+			"utf8",
+		);
+		const privateCanonRes = await service.globalSearch(root, {
+			query: "SECRET_PRIVATE_CANON_TOKEN",
+			scope: "canon_policy",
+		});
+		expect(privateCanonRes.totalMatched).toBe(0);
+
+		const foreignSessionFile = join(sessionDir, "sess-foreign.jsonl");
+		await writeFile(
+			foreignSessionFile,
+			[
+				JSON.stringify({ type: "session", version: 3, id: "sess-foreign", timestamp: "2026-11-26T09:00:00Z", cwd: `${root}-other` }),
+				JSON.stringify({
+					type: "message",
+					id: "fe1",
+					parentId: null,
+					timestamp: "2026-11-26T09:01:00Z",
+					message: { role: "user", content: "FOREIGN_WORKSPACE_ONLY_TOKEN" },
+				}),
+			].join("\n"),
+			"utf8",
+		);
+		const toolResultSessionFile = join(sessionDir, "sess-tool.jsonl");
+		await writeFile(
+			toolResultSessionFile,
+			[
+				JSON.stringify({ type: "session", version: 3, id: "sess-tool", timestamp: "2026-11-26T09:00:00Z", cwd: root }),
+				JSON.stringify({
+					type: "message",
+					id: "te1",
+					parentId: null,
+					timestamp: "2026-11-26T09:01:00Z",
+					message: { role: "toolResult", content: [{ type: "text", text: "TOOL_RESULT_NOISE_TOKEN" }] },
+				}),
+			].join("\n"),
+			"utf8",
+		);
+		const extraMockSessions: SessionInfo[] = [
+			...mockSessions,
+			{
+				id: "sess-foreign",
+				path: foreignSessionFile,
+				cwd: `${root}-other`,
+				name: "他仓碰撞会话",
+				created: new Date("2026-11-26T09:00:00Z"),
+				modified: new Date("2026-11-26T09:01:00Z"),
+				messageCount: 1,
+				firstMessage: "FOREIGN_WORKSPACE_ONLY_TOKEN",
+				allMessagesText: "",
+			},
+			{
+				id: "sess-tool",
+				path: toolResultSessionFile,
+				cwd: root,
+				name: "工具输出会话",
+				created: new Date("2026-11-26T09:00:00Z"),
+				modified: new Date("2026-11-26T09:01:00Z"),
+				messageCount: 1,
+				firstMessage: "",
+				allMessagesText: "",
+			},
+		];
+		const foreignSearch = await service.globalSearch(root, {
+			query: "FOREIGN_WORKSPACE_ONLY_TOKEN",
+			scope: "sessions",
+			listSessions: async () => extraMockSessions,
+		});
+		expect(foreignSearch.totalMatched).toBe(0);
+		const toolResultSearch = await service.globalSearch(root, {
+			query: "TOOL_RESULT_NOISE_TOKEN",
+			scope: "sessions",
+			listSessions: async () => extraMockSessions,
+		});
+		expect(toolResultSearch.totalMatched).toBe(0);
 
 		// 5. evidence 过滤水群（excludeNoise=true）排除 "哈哈哈"
 		const withNoise = await service.globalSearch(root, { query: "哈哈哈", scope: "evidence", excludeNoise: false });

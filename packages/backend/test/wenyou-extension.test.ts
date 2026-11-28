@@ -353,6 +353,18 @@ describe("makeWenyouExtension 8 工具注册与画布事件闭环", () => {
 		const thirdInjected = await beforeStartHook({}, ctx);
 		expect(thirdInjected?.message?.content).toContain("briefing-002");
 		expect((thirdInjected?.message?.content as string).length).toBeLessThanOrEqual(80);
+
+		// Low #10: session_compact 与 session_tree 重置缓存后，即便态势未变也应重新补注一次态势头
+		expect(hooks.has("session_compact")).toBe(true);
+		expect(hooks.has("session_tree")).toBe(true);
+		await hooks.get("session_compact")!({}, ctx);
+		const afterCompact = await beforeStartHook({}, ctx);
+		expect(afterCompact?.message?.content).toContain("briefing-002");
+		expect(await beforeStartHook({}, ctx)).toBeUndefined();
+
+		await hooks.get("session_tree")!({}, ctx);
+		const afterTree = await beforeStartHook({}, ctx);
+		expect(afterTree?.message?.content).toContain("briefing-002");
 	});
 
 	it("wenyou_read_memory 轻量模式默认渐进索引（不盲塞全文）、支持 docPaths 精读与 full 展开，且已有 manifest 时轻量模式跳过注册 wenyou_init_campaign", async () => {
