@@ -144,6 +144,7 @@ import { SessionTraces } from "./session/traces";
 import { makeUiContext } from "./session/ui-context";
 import { CacheWarmingSettings } from "./settings/cache-warming";
 import {
+	buildHeavyRestoreToolModifiers,
 	codemodeSessionOptions,
 	readCodemodeConfig,
 	writeCodemodeEnabled,
@@ -1649,30 +1650,38 @@ export class PiBackend {
 				if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 			}
 		}
+		const isWenyouWorkspace = await this.wenyou.isCampaignWorkspace(cwd);
 		const isWenyouLite =
-			!this.options.tools &&
-			(await this.wenyou.isCampaignWorkspace(cwd)) &&
-			this.modelPrefs.getWenyouWeightMode() === "light";
+			!this.options.tools && isWenyouWorkspace && this.modelPrefs.getWenyouWeightMode() === "light";
 		const session = await this.wireSession(
 			cwd,
 			readOnly,
 			async (deps) => {
 				const { settingsManager, resourceLoader } = await deps.load();
+				const userDefaultTools = settingsManager.getDefaultTools?.();
+				const codemodeOptions = codemodeSessionOptions(settingsManager, getAgentDir(), {
+					liteTools: isWenyouLite,
+				});
+				const fallbackTools = isWenyouLite
+					? undefined
+					: resolveSessionTools({
+							explicitTools: this.options.tools,
+							defaultTools: userDefaultTools,
+							shellPath: settingsManager.getShellPath?.(),
+						});
+				const sessionTools =
+					isWenyouWorkspace && !isWenyouLite && !this.options.tools
+						? buildHeavyRestoreToolModifiers(settingsManager.getDefaultTools?.(), fallbackTools)
+						: fallbackTools;
 				return createAgentSession({
 					sessionManager,
 					modelRuntime: runtime,
 					// 与 create 对称应用工具白名单（F1 修复；SDK 仅在初始激活工具集层面消费，
-					// 会话文件不持久化工具开关，重开无状态冲突）
-					tools: isWenyouLite
-						? undefined
-						: resolveSessionTools({
-								explicitTools: this.options.tools,
-								defaultTools: settingsManager.getDefaultTools?.(),
-								shellPath: settingsManager.getShellPath?.(),
-							}),
+					// 会话文件不持久化工具开关，重开无状态冲突；文游 light→heavy 重开时经修饰符补齐内置工具）
+					tools: sessionTools,
 					settingsManager,
 					resourceLoader,
-					...codemodeSessionOptions(settingsManager, getAgentDir(), { liteTools: isWenyouLite }),
+					...codemodeOptions,
 					customTools: this.buildCustomTools(
 						deps.gate,
 						deps.preferBuiltin,

@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { type AssistantMessage, createAssistantMessageEventStream, type Model } from "@earendil-works/pi-ai";
 import { ProjectTrustStore, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -8,6 +9,7 @@ import { createExecutionHandlers } from "../src/execution-handlers";
 import { PiBackend } from "../src/pi-backend";
 import { ProjectResourceLoader } from "../src/project/trust-loader";
 import type { SessionRegistry } from "../src/session/registry";
+import { buildHeavyRestoreToolModifiers } from "../src/settings/codemode";
 import { ModelPrefsService } from "../src/settings/model-prefs";
 import { degradeArguments } from "../src/tools/compaction-guard/bound";
 import { evaporateWire, inspectParts } from "../src/tools/context-evaporation/evaporate";
@@ -266,6 +268,131 @@ describe("PiBackend 文游轻量省流 / 重量全开底座分流（createSessio
 		expect(heavyTools.includes("bash") || heavyTools.includes("powershell")).toBe(true);
 		expect(heavyExts.some((p) => p.includes("channels"))).toBe(true);
 	}, 20_000);
+
+	it("light 模式创建并真实落盘 system 工具清单后，切 heavy 重开 openSession 必须重新激活 grep/find/ls 与 bash/powershell", async () => {
+		const { wenyouCwd } = setupIsolatedEnv();
+		vi.stubEnv("OPENAI_API_KEY", "synthetic-offline-key");
+		const backend = new PiBackend({
+			projectTrust: false,
+			permissionGates: false,
+		});
+		backends.push(backend);
+
+		const created = await backend.createSession({ cwd: wenyouCwd });
+		const registry = (backend as unknown as { registry: SessionRegistry }).registry;
+		const entry = registry.get(created.sessionId);
+		if (!entry || entry.readOnly) throw new Error("missing created entry");
+
+		// 通过真实 SDK 跑一轮离线 prompt，确保 transcript 落盘含 toolsAdded（仅 read/edit/write + wenyou_*）的 system 消息
+		const testModel: Model<"openai-completions"> = {
+			id: "light-to-heavy-test",
+			name: "light-to-heavy-test",
+			provider: "openai",
+			api: "openai-completions",
+			baseUrl: "https://example.invalid",
+			input: ["text"],
+			reasoning: false,
+			contextWindow: 128_000,
+			maxTokens: 1024,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		};
+		entry.session.agent.state.model = testModel;
+		entry.session.agent.streamFunction = async () => {
+			const message: AssistantMessage = {
+				role: "assistant",
+				api: testModel.api,
+				provider: testModel.provider,
+				model: testModel.id,
+				timestamp: Date.now(),
+				stopReason: "stop",
+				content: [{ type: "text", text: "轻量首轮回复" }],
+				usage: {
+					input: 10,
+					output: 5,
+					cacheRead: 0,
+					cacheWrite: 0,
+					totalTokens: 15,
+					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+				},
+			};
+			const stream = createAssistantMessageEventStream();
+			stream.push({ type: "done", reason: "stop", message });
+			return stream;
+		};
+		await entry.session.prompt("轻量首轮测试");
+
+		// 确认落盘的 system 消息确实只记录了轻量内置工具（不含 bash/powershell/grep/find/ls）
+		const persistedSystemTools = entry.session.sessionManager
+			.getBranch()
+			.flatMap((item) =>
+				item.type === "message" && item.message.role === "system"
+					? (item.message.toolsAdded ?? []).map((t) => t.name)
+					: [],
+			);
+		expect(persistedSystemTools).toEqual(expect.arrayContaining(["read", "edit", "write", "wenyou_pull_qq"]));
+		for (const stripped of ["bash", "powershell", "grep", "find", "ls"]) {
+			expect(persistedSystemTools).not.toContain(stripped);
+		}
+
+		const sessionFile = entry.session.sessionFile;
+		if (!sessionFile) throw new Error("missing persisted session file");
+		await backend.closeSession(created.sessionId);
+
+		// 切到 heavy 后重开同一历史会话：必须重新激活完整内置工具、自定义工具与 channels 扩展
+		await backend.modelPrefs.setWenyouWeightMode("heavy");
+		const reopened = await backend.openSession(sessionFile);
+		const heavyTools = activeToolsOf(backend, reopened.sessionId);
+		const heavyExts = loadedExtensionsOf(backend, reopened.sessionId);
+
+		expect(heavyTools).toEqual(
+			expect.arrayContaining([
+				"read",
+				"edit",
+				"write",
+				"grep",
+				"find",
+				"ls",
+				"webfetch",
+				"show_image",
+				"todo",
+				"subagent",
+				"wenyou_pull_qq",
+			]),
+		);
+		expect(heavyTools.includes("bash") || heavyTools.includes("powershell")).toBe(true);
+		expect(heavyExts.some((p) => p.includes("channels"))).toBe(true);
+	}, 20_000);
+
+	it("light→heavy 重开会话时尊重用户 settings.json 的自定义 defaultTools，且 Windows 无 bash 自动切 powershell", () => {
+		expect(
+			buildHeavyRestoreToolModifiers(["read", "bash", "edit", "write", "grep", "find", "ls"], undefined),
+		).toEqual(["+read", "+bash", "+edit", "+write", "+grep", "+find", "+ls"]);
+
+		expect(
+			buildHeavyRestoreToolModifiers(
+				["read", "bash", "edit", "write", "grep", "find", "ls"],
+				["-bash", "+powershell"],
+			),
+		).toEqual(["-bash", "+read", "+powershell", "+edit", "+write", "+grep", "+find", "+ls"]);
+
+		// 用户显式限制 defaultTools 不含 bash/find/ls 时绝不强行注入
+		expect(buildHeavyRestoreToolModifiers(["read", "edit", "grep"], undefined)).toEqual([
+			"+read",
+			"+edit",
+			"+grep",
+		]);
+
+		// 用户自定义含 bash 但 Windows 无 bash（resolveSessionTools 返回替换后的列表）
+		expect(buildHeavyRestoreToolModifiers(["read", "bash", "edit"], ["read", "powershell", "edit"])).toEqual([
+			"-bash",
+			"+read",
+			"+powershell",
+			"+edit",
+		]);
+
+		// 空 defaultTools 不得返回空数组 []（避免触发 SDK allowedToolNames=[] 误杀扩展工具）
+		expect(buildHeavyRestoreToolModifiers([], undefined)).toBeUndefined();
+	});
 });
 
 describe("1M 窗口缓存保护（context-evaporation 与 compaction-guard）", () => {
@@ -389,7 +516,13 @@ describe("execution-handlers 文游新增与扩展 IPC 契约转发", () => {
 		>;
 
 		await handlers.setWenyouWeightMode({ mode: "heavy" });
-		await handlers.wenyouPullQq({ cwd: "/campaign", groupId: "g1", since: "2026-11-20", until: "2026-11-26" });
+		await handlers.wenyouPullQq({
+			cwd: "/campaign",
+			groupId: "g1",
+			since: "2026-11-20",
+			until: "2026-11-26",
+			skipNtqq: true,
+		});
 		await handlers.wenyouGetLocalStats({ cwd: "/campaign", since: "2026-11-20", until: "2026-11-26" });
 		await handlers.wenyouPreviewDigest({
 			cwd: "/campaign",
@@ -417,7 +550,10 @@ describe("execution-handlers 文游新增与扩展 IPC 契约转发", () => {
 
 		expect(calls).toEqual([
 			{ name: "setWenyouWeightMode", args: ["heavy"] },
-			{ name: "pullQq", args: ["/campaign", "g1", undefined, { since: "2026-11-20", until: "2026-11-26" }] },
+			{
+				name: "pullQq",
+				args: ["/campaign", "g1", undefined, { since: "2026-11-20", until: "2026-11-26", skipNtqq: true }],
+			},
 			{ name: "getLocalStats", args: ["/campaign", { since: "2026-11-20", until: "2026-11-26" }] },
 			{
 				name: "previewDigest",

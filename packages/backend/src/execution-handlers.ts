@@ -143,8 +143,8 @@ export function createExecutionHandlers(
 		wenyouInitCampaign: ({ cwd, worldTitle, currentEra }) =>
 			backend.wenyou.initCampaign(cwd, { worldTitle, currentEra }),
 		wenyouGetOverview: ({ cwd }) => backend.wenyou.getOverview(cwd),
-		wenyouPullQq: ({ cwd, groupId, since, until }) =>
-			backend.wenyou.pullQq(cwd, groupId, undefined, { since, until }),
+		wenyouPullQq: ({ cwd, groupId, since, until, skipNtqq }) =>
+			backend.wenyou.pullQq(cwd, groupId, undefined, { since, until, skipNtqq }),
 		wenyouGetLocalStats: ({ cwd, since, until }) => backend.wenyou.getLocalStats(cwd, { since, until }),
 		wenyouPreviewDigest: ({ cwd, mode, since, until, maxChars }) =>
 			backend.wenyou.previewDigest(cwd, { mode, since, until, maxChars }),
