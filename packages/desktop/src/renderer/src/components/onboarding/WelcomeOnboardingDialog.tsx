@@ -698,12 +698,17 @@ function WelcomeOnboardingBody({
 								)}
 							</div>
 						) : (
-							<NtqqConfigSection
-								onDraftQqChange={(val) => {
-									draftQqRef.current = val;
-								}}
-								onSnapshotChange={setNtqqSnapshot}
-							/>
+							<div className="space-y-3">
+								<p className="rounded-lg bg-hover/50 px-3 py-2 text-ui-12 text-ink-dim">
+									已内置运行环境，日常游玩与抓群无需安装 Python 或 Git。
+								</p>
+								<NtqqConfigSection
+									onDraftQqChange={(val) => {
+										draftQqRef.current = val;
+									}}
+									onSnapshotChange={setNtqqSnapshot}
+								/>
+							</div>
 						)}
 					</div>
 

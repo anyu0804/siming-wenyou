@@ -1,28 +1,67 @@
 // @vitest-environment happy-dom
 import type {
 	CampaignNtqqGroupBinding,
+	ModelPrefs,
 	NtqqGroupSummary,
 	NtqqStatusSnapshot,
 	NtqqSyncCampaignResult,
+	WenyouPullQqResult,
 	WenyouWorkspaceOverview,
 } from "@percho/shared";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { WenyouBootstrapDigestResult, WenyouLocalWorldStats } from "./world-bootstrap";
 
 const piMocks = vi.hoisted(() => ({
 	wenyouGetDefaultWorldsDir: vi.fn<() => Promise<string>>(),
-	wenyouCreateWorldDir: vi.fn<(args: { worldTitle?: string; parentDir?: string }) => Promise<{ cwd: string; worldTitle: string }>>(),
+	wenyouCreateWorldDir: vi.fn<
+		(args: { worldTitle?: string; parentDir?: string }) => Promise<{ cwd: string; worldTitle: string }>
+	>(),
 	wenyouNtqqGetStatus: vi.fn<() => Promise<NtqqStatusSnapshot>>(),
 	wenyouNtqqListGroups: vi.fn<() => Promise<{ groups: NtqqGroupSummary[]; elapsedMs: number }>>(),
-	wenyouNtqqSaveCampaignBindings: vi.fn<(args: { cwd: string; bindings: CampaignNtqqGroupBinding[] }) => Promise<CampaignNtqqGroupBinding[]>>(),
-	wenyouNtqqSyncCampaign: vi.fn<() => Promise<NtqqSyncCampaignResult>>(),
+	wenyouNtqqGetCampaignBindings: vi.fn<
+		(args: { cwd: string }) => Promise<CampaignNtqqGroupBinding[]>
+	>(),
+	wenyouNtqqSaveCampaignBindings: vi.fn<
+		(args: { cwd: string; bindings: CampaignNtqqGroupBinding[] }) => Promise<CampaignNtqqGroupBinding[]>
+	>(),
+	wenyouNtqqSyncCampaign: vi.fn<
+		(args: { cwd: string; groupId?: string; limit?: number; force?: boolean; since?: string }) => Promise<NtqqSyncCampaignResult>
+	>(),
 	pickDirectory: vi.fn<() => Promise<string | null>>(),
 }));
 
 const execMocks = vi.hoisted(() => ({
-	wenyouInitCampaign: vi.fn<(args: { cwd: string; worldTitle?: string; currentEra?: string }) => Promise<WenyouWorkspaceOverview>>(),
+	wenyouInitCampaign: vi.fn<
+		(args: { cwd: string; worldTitle?: string; currentEra?: string }) => Promise<WenyouWorkspaceOverview>
+	>(),
 	wenyouGetOverview: vi.fn<(args: { cwd: string }) => Promise<WenyouWorkspaceOverview>>(),
+	wenyouPullQq: vi.fn<
+		(args: { cwd: string; groupId?: string; since?: string; until?: string; skipNtqq?: boolean }) => Promise<WenyouPullQqResult>
+	>(),
+	wenyouGetLocalStats: vi.fn<
+		(args: { cwd: string; since?: string; until?: string }) => Promise<WenyouLocalWorldStats>
+	>(),
+	wenyouBuildBootstrapDigest: vi.fn<
+		(args: {
+			cwd: string;
+			mode?: "light" | "heavy";
+			since?: string;
+			until?: string;
+			maxChars?: number;
+		}) => Promise<WenyouBootstrapDigestResult>
+	>(),
+	wenyouPreviewDigest: vi.fn<
+		(args: {
+			cwd: string;
+			mode?: "light" | "heavy";
+			since?: string;
+			until?: string;
+			maxChars?: number;
+		}) => Promise<WenyouBootstrapDigestResult>
+	>(),
+	getModelPrefs: vi.fn<() => Promise<ModelPrefs>>(),
 	ensureProjectTrust: vi.fn<() => Promise<void>>(),
 	prompt: vi.fn<(args: { sessionId: string; text: string }) => Promise<void>>(),
 }));
@@ -94,10 +133,12 @@ vi.mock("../../stores/toasts", () => ({
 	pushExtensionToast: toastMock,
 }));
 
+import { useLocalSettingsStore } from "../../stores/settings";
 import { useUiPreferencesStore } from "../../stores/ui-preferences";
 import { useWenyouCanvasStore } from "../../stores/wenyou-canvas";
 import { CreateWorldDialog } from "./CreateWorldDialog";
-import { buildWorldBootstrapPrompt } from "./world-bootstrap";
+import { NtqqGroupBindDialog } from "./NtqqGroupBindDialog";
+import { buildWorldBootstrapPrompt, resolveDateFilterSince } from "./world-bootstrap";
 
 function makeSnapshot(
 	ready: boolean,
@@ -149,6 +190,7 @@ function setInputValue(input: HTMLInputElement, value: string): void {
 	const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
 	setter?.call(input, value);
 	input.dispatchEvent(new Event("input", { bubbles: true }));
+	input.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
 let host: HTMLDivElement;
@@ -202,11 +244,56 @@ beforeEach(() => {
 		makeOverview(cwd, worldTitle ?? "新建文游世界"),
 	);
 	execMocks.wenyouGetOverview.mockImplementation(async ({ cwd }) => makeOverview(cwd, "顺唐文游主群"));
+	execMocks.wenyouPullQq.mockImplementation(async ({ cwd }) => ({
+		cwd,
+		newlyIngested: 0,
+		skippedDuplicates: 42,
+		totalEvidenceCount: 42,
+		unreportedMessages: [],
+		cursors: [],
+	}));
+	execMocks.wenyouGetLocalStats.mockImplementation(async ({ cwd }) => ({
+		cwd,
+		totalEvidenceCount: 42,
+		meaningfulEvidenceCount: 28,
+		groups: [
+			{
+				groupId: "951594174",
+				groupName: "顺唐文游主群",
+				role: "main",
+				totalCount: 42,
+				meaningfulCount: 28,
+				earliestTimestamp: "2026-04-01T10:00:00Z",
+				latestTimestamp: "2026-04-10T12:00:00Z",
+			},
+		],
+		topSpeakers: [],
+		topBulletins: [],
+		updatedAt: "2026-04-10T12:00:00Z",
+	}));
+	execMocks.wenyouBuildBootstrapDigest.mockImplementation(async ({ mode, since }) => ({
+		mode: mode ?? "light",
+		...(since ? { since } : {}),
+		rawMessageCount: 42,
+		keptUnitCount: 24,
+		noiseFilteredCount: 18,
+		digestChars: 3200,
+		estimatedTokensDs: 2100,
+		estimatedTokensOai: 4100,
+		groupWatermarks: [],
+		digestId: "dg-20260410-01",
+		digestText: "[951594174-aaaa1111] 裁判：第一回合开局，顺唐据守关中。",
+	}));
 	execMocks.prompt.mockResolvedValue(undefined);
 
+	useLocalSettingsStore.setState({
+		modelPrefs: { hiddenModels: {}, subagentModels: {} },
+	});
 	useWenyouCanvasStore.setState({
 		open: false,
 		createWorldDialogOpen: true,
+		searchModeOpen: false,
+		searchInitialQuery: "",
 		cwd: null,
 		overview: null,
 		activeTab: "briefing",
@@ -229,7 +316,7 @@ afterEach(async () => {
 });
 
 describe("CreateWorldDialog", () => {
-	it("勾选本机主群自动回填世界名，一键创建空世界、同步群聊并自动发给 Agent 抓取建档", async () => {
+	it("勾选本机主群自动回填世界名，默认轻量省流建档内联预提纯史料包并附 digestId", async () => {
 		await act(async () => {
 			root.render(<CreateWorldDialog />);
 		});
@@ -237,6 +324,10 @@ describe("CreateWorldDialog", () => {
 		const dialog = document.body.querySelector('[role="dialog"]');
 		expect(dialog).not.toBeNull();
 		expect(dialog?.textContent).toContain("顺唐文游主群");
+		expect(dialog?.textContent).toContain("本地同步只读 QQ 0 Token");
+		expect(dialog?.textContent).toContain("500 条（快扫）");
+		expect(dialog?.textContent).toContain("2,000 条（常规）");
+		expect(dialog?.textContent).not.toContain("2,000 条（推荐）");
 
 		// 勾选第一个群（应自动回填世界名并设为主群）
 		const checkbox = dialog?.querySelector<HTMLInputElement>('input[type="checkbox"]');
@@ -248,8 +339,8 @@ describe("CreateWorldDialog", () => {
 		const titleInput = dialog?.querySelector<HTMLInputElement>('input[placeholder*="留空则自动使用主群名"]');
 		expect(titleInput?.value).toBe("顺唐文游主群");
 
-		const submitBtn = [...(dialog?.querySelectorAll("button") ?? [])].find((b) =>
-			b.textContent?.includes("创建并抓取 1 个群建档"),
+		const submitBtn = [...(dialog?.querySelectorAll("button") ?? [])].find(
+			(b) => b.textContent === "创建并省流建档",
 		);
 		expect(submitBtn).toBeDefined();
 
@@ -272,19 +363,169 @@ describe("CreateWorldDialog", () => {
 			cwd: "C:\\mock\\.wenyou-pro\\worlds\\顺唐文游主群",
 			limit: 500,
 		});
+		expect(execMocks.wenyouPullQq).toHaveBeenCalledWith({
+			cwd: "C:\\mock\\.wenyou-pro\\worlds\\顺唐文游主群",
+			skipNtqq: true,
+		});
+		expect(execMocks.wenyouBuildBootstrapDigest).toHaveBeenCalledWith({
+			cwd: "C:\\mock\\.wenyou-pro\\worlds\\顺唐文游主群",
+			mode: "light",
+		});
 		expect(sessionsState.createSession).toHaveBeenCalledTimes(1);
 		expect(execMocks.prompt).toHaveBeenCalledTimes(1);
 		const sentPrompt = execMocks.prompt.mock.calls[0]?.[0]?.text ?? "";
 		expect(sentPrompt).toContain("顺唐文游主群");
 		expect(sentPrompt).toContain("951594174");
-		expect(sentPrompt).toContain("42 条消息");
+		expect(sentPrompt).toContain("dg-20260410-01");
+		expect(sentPrompt).toContain("无需再重复调用 wenyou_pull_qq 循环拉取");
+		expect(sentPrompt).toContain("wenyou_publish_briefing");
 		expect(sentPrompt).toContain("绝不编造");
 		expect(useWenyouCanvasStore.getState().createWorldDialogOpen).toBe(false);
 		expect(useWenyouCanvasStore.getState().open).toBe(true);
 	});
 
+	it("支持自选开局日期与 0 Token 建库模式：透传 since、调用 wenyouGetLocalStats、直开右侧搜索且不调大模型", async () => {
+		await act(async () => {
+			root.render(<CreateWorldDialog />);
+		});
+
+		const dialog = document.body.querySelector('[role="dialog"]');
+		const checkbox = dialog?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+		await act(async () => {
+			checkbox?.click();
+		});
+
+		// 点「自选开局日」并设置日期
+		const customDateBtn = [...(dialog?.querySelectorAll("button") ?? [])].find(
+			(b) => b.textContent === "自选开局日",
+		);
+		expect(customDateBtn).toBeDefined();
+		await act(async () => {
+			customDateBtn?.click();
+		});
+
+		const dateInput = dialog?.querySelector<HTMLInputElement>('input[type="date"]');
+		expect(dateInput).not.toBeNull();
+		await act(async () => {
+			setInputValue(dateInput!, "2026-04-05");
+		});
+		expect(dialog?.textContent).toContain("2026-04-05");
+
+		// 切到「仅同步建库（0 Token）」
+		const zeroModeBtn = [...(dialog?.querySelectorAll('[role="radio"]') ?? [])].find((b) =>
+			b.textContent?.includes("仅同步建库（0 Token）"),
+		) as HTMLButtonElement | undefined;
+		expect(zeroModeBtn).toBeDefined();
+		await act(async () => {
+			zeroModeBtn?.click();
+		});
+
+		const submitBtn = [...(dialog?.querySelectorAll("button") ?? [])].find(
+			(b) => b.textContent === "创建并本地同步（0 Token）",
+		);
+		expect(submitBtn).toBeDefined();
+		await act(async () => {
+			submitBtn?.click();
+		});
+
+		expect(piMocks.wenyouNtqqSyncCampaign).toHaveBeenCalledWith({
+			cwd: "C:\\mock\\.wenyou-pro\\worlds\\顺唐文游主群",
+			limit: 500,
+			since: "2026-04-05",
+		});
+		expect(execMocks.wenyouPullQq).toHaveBeenCalledWith({
+			cwd: "C:\\mock\\.wenyou-pro\\worlds\\顺唐文游主群",
+			since: "2026-04-05",
+			skipNtqq: true,
+		});
+		expect(execMocks.wenyouGetLocalStats).toHaveBeenCalledWith({
+			cwd: "C:\\mock\\.wenyou-pro\\worlds\\顺唐文游主群",
+			since: "2026-04-05",
+		});
+		expect(execMocks.wenyouBuildBootstrapDigest).not.toHaveBeenCalled();
+		expect(sessionsState.createSession).not.toHaveBeenCalled();
+		expect(execMocks.prompt).not.toHaveBeenCalled();
+		expect(useWenyouCanvasStore.getState().open).toBe(true);
+		expect(useWenyouCanvasStore.getState().searchModeOpen).toBe(true);
+		expect(toastMock).toHaveBeenCalledWith(
+			"info",
+			expect.stringContaining("已同步 42 条群聊（0 Token）"),
+			"Wenyou Pro",
+		);
+	});
+
+	it("遵循设置中的默认 wenyouWeightMode=heavy 并在所选日期无有效消息时中止建会话避免空烧 Token", async () => {
+		useLocalSettingsStore.setState({
+			modelPrefs: {
+				hiddenModels: {},
+				subagentModels: {},
+				wenyouWeightMode: "heavy",
+			} as ModelPrefs,
+		});
+		execMocks.wenyouBuildBootstrapDigest.mockResolvedValueOnce({
+			mode: "heavy",
+			since: "2026-04-10",
+			rawMessageCount: 0,
+			keptUnitCount: 0,
+			noiseFilteredCount: 0,
+			digestChars: 0,
+			estimatedTokensDs: 0,
+			estimatedTokensOai: 0,
+			groupWatermarks: [],
+			digestId: null,
+			digestText: "",
+			emptyReason: "所选日期内暂无有效群聊消息",
+		});
+
+		await act(async () => {
+			root.render(<CreateWorldDialog />);
+		});
+
+		const dialog = document.body.querySelector('[role="dialog"]');
+		const checkbox = dialog?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+		await act(async () => {
+			checkbox?.click();
+		});
+
+		// 默认按钮应自动跟随设置中的 heavy 档位
+		const submitBtn = [...(dialog?.querySelectorAll("button") ?? [])].find(
+			(b) => b.textContent === "创建并全量建档",
+		);
+		expect(submitBtn).toBeDefined();
+
+		await act(async () => {
+			submitBtn?.click();
+		});
+
+		expect(execMocks.wenyouBuildBootstrapDigest).toHaveBeenCalledWith({
+			cwd: "C:\\mock\\.wenyou-pro\\worlds\\顺唐文游主群",
+			mode: "heavy",
+		});
+		expect(sessionsState.createSession).not.toHaveBeenCalled();
+		expect(execMocks.prompt).not.toHaveBeenCalled();
+		expect(toastMock).toHaveBeenCalledWith(
+			"warning",
+			expect.stringContaining("所选日期内暂无有效群聊消息"),
+			"Wenyou Pro",
+		);
+		expect(useWenyouCanvasStore.getState().open).toBe(true);
+	});
+
 	it("未配置模型时不强发请求，回退写入输入框草稿并打开画布；支持未点添加直接提交手输群号", async () => {
 		piMocks.wenyouNtqqGetStatus.mockResolvedValue(makeSnapshot(false));
+		execMocks.wenyouBuildBootstrapDigest.mockResolvedValueOnce({
+			mode: "light",
+			rawMessageCount: 0,
+			keptUnitCount: 0,
+			noiseFilteredCount: 0,
+			digestChars: 0,
+			estimatedTokensDs: 0,
+			estimatedTokensOai: 0,
+			groupWatermarks: [],
+			digestId: null,
+			digestText: "",
+			emptyReason: "当前暂无入库群聊消息",
+		});
 		sessionsState.newSessionDraft.model = null;
 		sessionsState.models = [];
 
@@ -307,12 +548,12 @@ describe("CreateWorldDialog", () => {
 		});
 		expect(dialog?.textContent).toContain("5～15 位纯数字");
 
-		// 输入合法群号但故意不点「添加」，直接点创建并抓取
+		// 输入合法群号但故意不点「添加」，直接点创建并省流建档
 		await act(async () => {
 			setInputValue(gidInput!, "1129584655");
 		});
-		const submitBtn = [...(dialog?.querySelectorAll("button") ?? [])].find((b) =>
-			b.textContent?.includes("创建并抓取 1 个群建档"),
+		const submitBtn = [...(dialog?.querySelectorAll("button") ?? [])].find(
+			(b) => b.textContent === "创建并省流建档",
 		);
 		expect(submitBtn).toBeDefined();
 		await act(async () => {
@@ -323,22 +564,30 @@ describe("CreateWorldDialog", () => {
 			cwd: expect.any(String),
 			bindings: [{ groupId: "1129584655", groupName: "1129584655", role: "main" }],
 		});
-		// 未就绪时不调 NTQQ 同步
 		expect(piMocks.wenyouNtqqSyncCampaign).not.toHaveBeenCalled();
-		// 未配模型时不强调 createSession / prompt，而是填进输入框草稿
+		expect(execMocks.wenyouPullQq).toHaveBeenCalledWith({
+			cwd: expect.any(String),
+		});
 		expect(sessionsState.createSession).not.toHaveBeenCalled();
 		expect(execMocks.prompt).not.toHaveBeenCalled();
 		expect(draftMocks.updateDraft).toHaveBeenCalledTimes(1);
 		expect(useWenyouCanvasStore.getState().open).toBe(true);
 	});
 
-	it("buildWorldBootstrapPrompt 在无群绑定时明确要求保持世界空白且禁止编造模板", () => {
+	it("buildWorldBootstrapPrompt 在无群绑定时明确要求保持世界空白且禁止编造模板，resolveDateFilterSince 正确按本地日期计算", () => {
 		const text = buildWorldBootstrapPrompt({ worldTitle: "空白新局", bindings: [] });
 		expect(text).toContain("空白新局");
 		expect(text).toContain("不要编造任何预设剧情或架空模板");
+
+		const now = new Date(2026, 3, 10, 14, 30, 0); // 2026-04-10
+		expect(resolveDateFilterSince("all", "", now)).toBeUndefined();
+		expect(resolveDateFilterSince("today", "", now)).toBe("2026-04-10");
+		expect(resolveDateFilterSince("3d", "", now)).toBe("2026-04-08");
+		expect(resolveDateFilterSince("7d", "", now)).toBe("2026-04-04");
+		expect(resolveDateFilterSince("custom", "2026-03-20", now)).toBe("2026-03-20");
 	});
 
-	it("支持在新建世界弹窗中调高首轮单群拉取历史深度至 20,000 条上限", async () => {
+	it("支持在新建世界弹窗中调高首轮单群拉取历史深度至 20,000 条全量", async () => {
 		await act(async () => {
 			root.render(<CreateWorldDialog />);
 		});
@@ -356,8 +605,8 @@ describe("CreateWorldDialog", () => {
 			limitSelect!.dispatchEvent(new Event("change", { bubbles: true }));
 		});
 
-		const submitBtn = [...(dialog?.querySelectorAll("button") ?? [])].find((b) =>
-			b.textContent?.includes("创建并抓取 1 个群建档"),
+		const submitBtn = [...(dialog?.querySelectorAll("button") ?? [])].find(
+			(b) => b.textContent === "创建并省流建档",
 		);
 		await act(async () => {
 			submitBtn?.click();
@@ -369,7 +618,7 @@ describe("CreateWorldDialog", () => {
 		});
 	});
 
-	it("macOS / Linux（platformSupported: false）展示离线导入指引并支持创建空白世界", async () => {
+	it("macOS / Linux（platformSupported: false）展示离线导入指引并支持 0 Token 创建空白世界", async () => {
 		piMocks.wenyouGetDefaultWorldsDir.mockResolvedValue("/Users/fixture-mac/.wenyou-pro/worlds");
 		piMocks.wenyouCreateWorldDir.mockImplementation(async ({ worldTitle }) => ({
 			cwd: `/Users/fixture-mac/.wenyou-pro/worlds/${worldTitle || "新世界"}`,
@@ -412,12 +661,19 @@ describe("CreateWorldDialog", () => {
 			setInputValue(titleInput!, "岭南商路");
 		});
 
-		const emptyWorldBtn = [...(dialog?.querySelectorAll("button") ?? [])].find(
-			(b) => b.textContent === "仅建空世界",
-		);
-		expect(emptyWorldBtn).toBeDefined();
+		const zeroModeBtn = [...(dialog?.querySelectorAll('[role="radio"]') ?? [])].find((b) =>
+			b.textContent?.includes("仅同步建库（0 Token）"),
+		) as HTMLButtonElement | undefined;
 		await act(async () => {
-			emptyWorldBtn?.click();
+			zeroModeBtn?.click();
+		});
+
+		const submitBtn = [...(dialog?.querySelectorAll("button") ?? [])].find(
+			(b) => b.textContent === "创建并本地同步（0 Token）",
+		);
+		expect(submitBtn).toBeDefined();
+		await act(async () => {
+			submitBtn?.click();
 		});
 
 		expect(piMocks.wenyouCreateWorldDir).toHaveBeenCalledWith({ worldTitle: "岭南商路" });
@@ -430,10 +686,14 @@ describe("CreateWorldDialog", () => {
 			"/Users/fixture-mac/.wenyou-pro/worlds/岭南商路",
 		);
 		expect(piMocks.wenyouNtqqSyncCampaign).not.toHaveBeenCalled();
+		expect(execMocks.wenyouPullQq).toHaveBeenCalledWith({
+			cwd: expect.any(String),
+		});
 		expect(sessionsState.createSession).not.toHaveBeenCalled();
 		expect(execMocks.prompt).not.toHaveBeenCalled();
 		expect(useWenyouCanvasStore.getState().createWorldDialogOpen).toBe(false);
 		expect(useWenyouCanvasStore.getState().open).toBe(true);
+		expect(useWenyouCanvasStore.getState().searchModeOpen).toBe(true);
 	});
 
 	it("macOS / Linux 模式下点击「手动导入密钥」关闭当前弹窗并打开引导第 2 步", async () => {
@@ -482,11 +742,18 @@ describe("CreateWorldDialog", () => {
 			roleSelect!.dispatchEvent(new Event("change", { bubbles: true }));
 		});
 
-		const emptyWorldBtn = [...(dialog?.querySelectorAll("button") ?? [])].find(
-			(b) => b.textContent === "仅建空世界",
+		const zeroModeBtn = [...(dialog?.querySelectorAll('[role="radio"]') ?? [])].find((b) =>
+			b.textContent?.includes("仅同步建库（0 Token）"),
+		) as HTMLButtonElement | undefined;
+		await act(async () => {
+			zeroModeBtn?.click();
+		});
+
+		const submitBtn = [...(dialog?.querySelectorAll("button") ?? [])].find(
+			(b) => b.textContent === "创建并本地同步（0 Token）",
 		);
 		await act(async () => {
-			emptyWorldBtn?.click();
+			submitBtn?.click();
 		});
 
 		expect(piMocks.wenyouNtqqSaveCampaignBindings).toHaveBeenCalledWith({
@@ -495,5 +762,99 @@ describe("CreateWorldDialog", () => {
 		});
 		const savedBinding = piMocks.wenyouNtqqSaveCampaignBindings.mock.calls[0]?.[0]?.bindings[0];
 		expect(savedBinding).not.toHaveProperty("visibility");
+	});
+
+	it("冷启动 modelPrefs 为 null 时并发拉取 getModelPrefs 回填默认档位，且 pickDirectory 报错时安全展示不抛未捕获异常", async () => {
+		useLocalSettingsStore.setState({ modelPrefs: null });
+		execMocks.getModelPrefs.mockResolvedValueOnce({
+			hiddenModels: {},
+			subagentModels: {},
+			wenyouWeightMode: "heavy",
+		} as ModelPrefs);
+		piMocks.pickDirectory.mockRejectedValueOnce(new Error("目录选择器不可用"));
+
+		await act(async () => {
+			root.render(<CreateWorldDialog />);
+		});
+
+		const dialog = document.body.querySelector('[role="dialog"]');
+		expect(execMocks.getModelPrefs).toHaveBeenCalledTimes(1);
+		expect(dialog?.textContent).toContain("创建并全量建档");
+
+		const pickBtn = [...(dialog?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "更改位置");
+		expect(pickBtn).toBeDefined();
+		await act(async () => {
+			pickBtn?.click();
+		});
+		expect(dialog?.textContent).toContain("目录选择器不可用");
+	});
+});
+
+describe("NtqqGroupBindDialog 日期抽取与 Token 预估", () => {
+	it("支持自选开局日期透传 since 给 wenyouNtqqSyncCampaign，并展示 wenyouPreviewDigest 实时 Token 预估", async () => {
+		piMocks.wenyouNtqqGetCampaignBindings.mockResolvedValueOnce([
+			{ groupId: "951594174", groupName: "顺唐文游主群", role: "main" },
+		]);
+		execMocks.getModelPrefs.mockResolvedValue({ hiddenModels: {}, subagentModels: {} });
+		execMocks.wenyouPreviewDigest.mockImplementation(async ({ mode, since }) => ({
+			mode: mode ?? "light",
+			...(since ? { since } : {}),
+			rawMessageCount: 360,
+			keptUnitCount: 112,
+			noiseFilteredCount: 248,
+			digestChars: 14800,
+			estimatedTokensDs: 16200,
+			estimatedTokensOai: 24500,
+			groupWatermarks: [],
+			digestId: null,
+			digestText: "",
+		}));
+
+		useWenyouCanvasStore.setState({
+			cwd: "/mock/world",
+			createWorldDialogOpen: false,
+		});
+
+		const onClose = vi.fn();
+		await act(async () => {
+			root.render(<NtqqGroupBindDialog onClose={onClose} />);
+		});
+
+		const dialog = document.body.querySelector('[role="dialog"]');
+		expect(dialog).not.toBeNull();
+		expect(dialog?.textContent).toContain("本地同步只读 QQ 0 Token");
+		expect(dialog?.textContent).toContain("司命整理预估（轻量省流）");
+		expect(dialog?.textContent).toContain("1.6万");
+		expect(dialog?.textContent).toContain("2.5万");
+
+		const customBtn = [...(dialog?.querySelectorAll("button") ?? [])].find(
+			(b) => b.textContent === "自选开局日",
+		);
+		await act(async () => {
+			customBtn?.click();
+		});
+		const dateInput = dialog?.querySelector<HTMLInputElement>('input[type="date"]');
+		expect(dateInput).not.toBeNull();
+		await act(async () => {
+			setInputValue(dateInput!, "2026-04-03");
+		});
+		expect(execMocks.wenyouPreviewDigest).toHaveBeenLastCalledWith({
+			cwd: "/mock/world",
+			mode: "light",
+			since: "2026-04-03",
+		});
+
+		const syncBtn = [...(dialog?.querySelectorAll("button") ?? [])].find(
+			(b) => b.textContent === "保存并立即同步",
+		);
+		await act(async () => {
+			syncBtn?.click();
+		});
+		expect(piMocks.wenyouNtqqSyncCampaign).toHaveBeenCalledWith({
+			cwd: "/mock/world",
+			limit: 2000,
+			since: "2026-04-03",
+		});
+		expect(onClose).toHaveBeenCalledTimes(1);
 	});
 });

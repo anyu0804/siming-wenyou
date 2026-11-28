@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import type { ModelPrefs } from "@percho/shared";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -6,9 +7,13 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const settings = vi.hoisted(() => ({
 	channelWatchEnabled: true as boolean | null,
 	setChannelWatchEnabled: vi.fn(),
+	modelPrefs: { hiddenModels: {}, subagentModels: {} } as (ModelPrefs & { wenyouWeightMode?: "light" | "heavy" }) | null,
+	setWenyouWeightMode: vi.fn(),
 	setOpen: vi.fn(),
 }));
 vi.mock("../../stores/settings", () => ({
+	resolveWenyouWeightMode: (prefs: { wenyouWeightMode?: "light" | "heavy" } | null | undefined) =>
+		prefs?.wenyouWeightMode === "heavy" ? "heavy" : "light",
 	useSettingsStore: (select: (state: typeof settings) => unknown) => select(settings),
 }));
 vi.mock("./TaskNotificationSettings", () => ({ TaskNotificationSettings: () => null }));
@@ -25,6 +30,7 @@ let root: Root;
 beforeEach(() => {
 	vi.clearAllMocks();
 	settings.channelWatchEnabled = true;
+	settings.modelPrefs = { hiddenModels: {}, subagentModels: {} };
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	useI18nStore.setState({ language: "zh" });
 	host = document.createElement("div");
@@ -37,16 +43,31 @@ afterEach(async () => {
 	vi.unstubAllGlobals();
 });
 
-it("不显示 Code Mode 开关与语言切换器，保留频道唤醒开关和本机 NTQQ 配置", async () => {
+it("不显示 Code Mode 开关与语言切换器，保留文游运行档位、频道唤醒开关和本机 NTQQ 配置", async () => {
 	await act(async () => root.render(<GeneralPanel />));
 	expect(host.textContent).not.toContain("Code Mode");
 	expect(host.textContent).not.toContain("界面语言");
+	expect(host.textContent).toContain("文游运行档位");
+	expect(host.textContent).toContain("新开或重开会话生效");
 	expect(host.querySelector('[data-testid="ntqq-config"]')).not.toBeNull();
 	const switches = host.querySelectorAll<HTMLButtonElement>('[role="switch"]');
 	expect(switches).toHaveLength(1);
 	expect(switches[0]?.getAttribute("aria-checked")).toBe("true");
 	await act(async () => switches[0]?.click());
 	expect(settings.setChannelWatchEnabled).toHaveBeenCalledWith(false);
+});
+
+it("文游运行档位默认轻量省流，支持切换到重量全开并调用 setWenyouWeightMode", async () => {
+	await act(async () => root.render(<GeneralPanel />));
+	const radios = host.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+	expect(radios).toHaveLength(2);
+	expect(radios[0]?.textContent).toBe("轻量省流（默认）");
+	expect(radios[0]?.getAttribute("aria-checked")).toBe("true");
+	expect(radios[1]?.textContent).toBe("重量全开");
+	expect(radios[1]?.getAttribute("aria-checked")).toBe("false");
+
+	await act(async () => radios[1]?.click());
+	expect(settings.setWenyouWeightMode).toHaveBeenCalledWith("heavy");
 });
 
 it("频道唤醒未加载时开关保持禁用", async () => {

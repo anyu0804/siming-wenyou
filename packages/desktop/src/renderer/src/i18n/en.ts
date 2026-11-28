@@ -825,6 +825,12 @@ export const en: Messages = {
 		backgroundClear: "Remove",
 		backgroundDim: "Overlay opacity",
 		channelWatch: "Cross-session message channels",
+		wenyouWeightMode: "Campaign runtime profile",
+		wenyouWeightModeHint:
+			"Light mode filters chat noise and trims unused tools to cut token usage; Heavy mode keeps full tools and full chat streams (for 1M-context models). Applies to new or reopened sessions.",
+		wenyouWeightModeLight: "Light (Default)",
+		wenyouWeightModeHeavy: "Heavy (Full)",
+		wenyouWeightModeNote: "Applies to new or reopened sessions",
 		codemode: "Code Mode",
 		codemodeOnly: "Code Mode only",
 		codemodeOnlyHint:

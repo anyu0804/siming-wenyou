@@ -134,6 +134,10 @@ interface WenyouCanvasState {
 	// 全局弹窗：新建空白文游世界
 	createWorldDialogOpen: boolean;
 
+	// 全景搜索模式（0 Token 搜情况 + 搜历史会话）
+	searchModeOpen: boolean;
+	searchInitialQuery: string;
+
 	// 基础控制
 	setOpen: (open: boolean) => void;
 	toggleOpen: () => void;
@@ -143,6 +147,8 @@ interface WenyouCanvasState {
 	previewWidth: (width: number) => void;
 	commitWidth: () => void;
 	setActiveTab: (tab: WenyouCanvasTab) => void;
+	openSearch: (query?: string) => void;
+	closeSearch: () => void;
 
 	// 工作区与数据拉取
 	syncActiveCwd: (cwd: string | null) => Promise<void>;
@@ -198,6 +204,9 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 
 	createWorldDialogOpen: false,
 
+	searchModeOpen: false,
+	searchInitialQuery: "",
+
 	setOpen: (open) => {
 		set({ open, ...(open ? { unreadCount: 0 } : {}) });
 		if (open && get().cwd) {
@@ -225,7 +234,22 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 		}
 	},
 
-	setActiveTab: (activeTab) => set({ activeTab }),
+	setActiveTab: (activeTab) => set({ activeTab, searchModeOpen: false }),
+
+	openSearch: (query) => {
+		const wasOpen = get().open;
+		set({
+			open: true,
+			unreadCount: 0,
+			searchModeOpen: true,
+			searchInitialQuery: query ?? "",
+		});
+		if (!wasOpen && get().cwd) {
+			void get().refreshOverview(get().cwd, { silent: Boolean(get().overview) });
+		}
+	},
+
+	closeSearch: () => set({ searchModeOpen: false }),
 
 	syncActiveCwd: async (cwd) => {
 		const prevCwd = get().cwd;
@@ -249,6 +273,8 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 			sourceDrawer: EMPTY_SOURCE_DRAWER,
 			lastPullSummary: null,
 			pullingQq: false,
+			searchModeOpen: false,
+			searchInitialQuery: "",
 		});
 		if (cwd) {
 			await get().refreshOverview(cwd, { silent: true });
@@ -489,13 +515,29 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 		}
 
 		// Agent 主动触达画布核心动作：自动展开右侧画布、切 Tab、聚焦产物并刷新
-		switch (event.kind) {
+		const extendedEvent = event as
+			| WenyouCanvasEvent
+			| { kind: "open_search"; cwd: string; initialQuery?: string; query?: string; sessionId?: string };
+
+		switch (extendedEvent.kind) {
 			case "open_tab":
 				set({
 					open: true,
 					unreadCount: 0,
 					cwd: targetCwd,
-					activeTab: event.tab,
+					activeTab: extendedEvent.tab,
+					searchModeOpen: false,
+				});
+				void get().refreshOverview(targetCwd, { silent: Boolean(state.overview) });
+				break;
+
+			case "open_search":
+				set({
+					open: true,
+					unreadCount: 0,
+					cwd: targetCwd,
+					searchModeOpen: true,
+					searchInitialQuery: extendedEvent.initialQuery ?? extendedEvent.query ?? "",
 				});
 				void get().refreshOverview(targetCwd, { silent: Boolean(state.overview) });
 				break;
@@ -503,14 +545,18 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 			case "briefing_published":
 				set((prev) => {
 					const existing = prev.overview?.briefings ?? [];
-					const merged = [event.briefing, ...existing.filter((b) => b.id !== event.briefing.id)];
+					const merged = [
+						extendedEvent.briefing,
+						...existing.filter((b) => b.id !== extendedEvent.briefing.id),
+					];
 					return {
 						open: true,
 						unreadCount: 0,
 						cwd: targetCwd,
 						activeTab: "briefing",
+						searchModeOpen: false,
 						briefingSubView: "briefing",
-						selectedBriefingId: event.briefing.id,
+						selectedBriefingId: extendedEvent.briefing.id,
 						overview: prev.overview ? { ...prev.overview, briefings: merged } : prev.overview,
 					};
 				});
@@ -520,13 +566,17 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 			case "policy_written":
 				set((prev) => {
 					const existing = prev.overview?.policies ?? [];
-					const merged = [event.policy, ...existing.filter((p) => p.id !== event.policy.id)];
+					const merged = [
+						extendedEvent.policy,
+						...existing.filter((p) => p.id !== extendedEvent.policy.id),
+					];
 					return {
 						open: true,
 						unreadCount: 0,
 						cwd: targetCwd,
 						activeTab: "policy-desk",
-						selectedPolicyId: event.policy.id,
+						searchModeOpen: false,
+						selectedPolicyId: extendedEvent.policy.id,
 						overview: prev.overview ? { ...prev.overview, policies: merged } : prev.overview,
 					};
 				});
@@ -539,21 +589,27 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 					unreadCount: 0,
 					cwd: targetCwd,
 					activeTab: "briefing",
+					searchModeOpen: false,
 				});
-				void get().openSourceContext(event.sourceId, event.highlightQuote, event.window);
+				void get().openSourceContext(
+					extendedEvent.sourceId,
+					extendedEvent.highlightQuote,
+					extendedEvent.window,
+				);
 				break;
 
 			case "open_maps": {
-				const safePixiUrl = event.pixiUrl ? sanitizePixiSandboxUrl(event.pixiUrl) : null;
+				const safePixiUrl = extendedEvent.pixiUrl ? sanitizePixiSandboxUrl(extendedEvent.pixiUrl) : null;
 				set((prev) => ({
 					open: true,
 					unreadCount: 0,
 					cwd: targetCwd,
 					activeTab: "atlas-compare",
-					mapMode: event.mode,
-					leftMapPath: event.leftMapPath ?? prev.leftMapPath,
-					rightMapPath: event.rightMapPath ?? prev.rightMapPath,
-					syncViewport: event.mode === "side-by-side" ? true : prev.syncViewport,
+					searchModeOpen: false,
+					mapMode: extendedEvent.mode,
+					leftMapPath: extendedEvent.leftMapPath ?? prev.leftMapPath,
+					rightMapPath: extendedEvent.rightMapPath ?? prev.rightMapPath,
+					syncViewport: extendedEvent.mode === "side-by-side" ? true : prev.syncViewport,
 					...(safePixiUrl ? { pixiUrl: safePixiUrl } : {}),
 				}));
 				void get().refreshOverview(targetCwd, { silent: true });

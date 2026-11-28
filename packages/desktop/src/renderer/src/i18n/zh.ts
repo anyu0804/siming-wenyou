@@ -798,6 +798,12 @@ export const zh = {
 		backgroundClear: "清除背景",
 		backgroundDim: "遮罩浓度",
 		channelWatch: "跨会话消息频道",
+		wenyouWeightMode: "文游运行档位",
+		wenyouWeightModeHint:
+			"轻量省流会自动过滤水群并精简无关工具，显著降低 Token 消耗；重量全开保留完整工具与对话流（适合 1M 大窗口模型）。新开或重开会话生效。",
+		wenyouWeightModeLight: "轻量省流（默认）",
+		wenyouWeightModeHeavy: "重量全开",
+		wenyouWeightModeNote: "新开或重开会话生效",
 		codemode: "Code Mode",
 		codemodeOnly: "Code Mode 独占模式",
 		codemodeOnlyHint:

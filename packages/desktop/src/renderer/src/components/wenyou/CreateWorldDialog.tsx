@@ -1,10 +1,27 @@
-import type { CampaignNtqqGroupBinding, GroupRole, NtqqGroupSummary, NtqqStatusSnapshot } from "@percho/shared";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+	type CampaignNtqqGroupBinding,
+	type GroupRole,
+	LOCAL_ENVIRONMENT,
+	type NtqqGroupSummary,
+	type NtqqStatusSnapshot,
+} from "@percho/shared";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { getPi } from "../../api";
+import { getExecutionApi } from "../../environment-api";
+import { resolveWenyouWeightMode, useLocalSettingsStore } from "../../stores/settings";
 import { useUiPreferencesStore } from "../../stores/ui-preferences";
 import { useWenyouCanvasStore } from "../../stores/wenyou-canvas";
-import { bootstrapCampaignWorld, WENYOU_GROUP_ROLE_LABELS } from "./world-bootstrap";
+import {
+	bootstrapCampaignWorld,
+	DATE_FILTER_OPTIONS,
+	type DateFilterPreset,
+	formatLocalDateYmd,
+	resolveDateFilterSince,
+	WENYOU_GROUP_ROLE_LABELS,
+	WENYOU_SYNC_LIMIT_OPTIONS,
+	type WenyouBootstrapMode,
+} from "./world-bootstrap";
 
 const ROLE_OPTIONS: Array<{ value: GroupRole; label: string }> = [
 	{ value: "main", label: WENYOU_GROUP_ROLE_LABELS.main },
@@ -14,12 +31,27 @@ const ROLE_OPTIONS: Array<{ value: GroupRole; label: string }> = [
 	{ value: "other", label: WENYOU_GROUP_ROLE_LABELS.other },
 ];
 
-const INITIAL_SYNC_LIMIT_OPTIONS = [
-	{ value: 500, label: "500 条（默认快启）" },
-	{ value: 2000, label: "2,000 条（推荐）" },
-	{ value: 5000, label: "5,000 条（长程）" },
-	{ value: 20000, label: "20,000 条（上限）" },
-] as const;
+const BOOTSTRAP_MODE_OPTIONS: ReadonlyArray<{
+	value: WenyouBootstrapMode;
+	title: string;
+	desc: string;
+}> = [
+	{
+		value: "light",
+		title: "轻量省流（推荐）",
+		desc: "过滤水群提纯精华，1～2 轮快启（约 1.5万～2.8万 Token，DS V4.1f 晚间约 3 分钱）",
+	},
+	{
+		value: "heavy",
+		title: "重量全开",
+		desc: "保留日期范围内完整对话流单轮精读（适合 1M 大窗口模型）",
+	},
+	{
+		value: "zero_token",
+		title: "仅同步建库（0 Token）",
+		desc: "不调大模型，同步群聊后直接用右侧「搜索」查原文、画沙盘",
+	},
+];
 
 function stripInvokePrefix(err: unknown): string {
 	const raw = err instanceof Error ? err.message : String(err);
@@ -28,7 +60,7 @@ function stripInvokePrefix(err: unknown): string {
 
 /**
  * 「新建空白文游世界」统一弹窗：
- * 世界默认完全留空（不塞任何演示模板），支持直接选/填主要 QQ 群并一键让 Agent 抓取群聊自动建档。
+ * 世界默认完全留空（不塞任何演示模板），支持选群、按开局日期抽取与三种建档档位切换。
  */
 export function CreateWorldDialog() {
 	const open = useWenyouCanvasStore((s) => s.createWorldDialogOpen);
@@ -39,6 +71,9 @@ export function CreateWorldDialog() {
 }
 
 function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
+	const modelPrefs = useLocalSettingsStore((s) => s.modelPrefs);
+	const defaultWeightMode = resolveWenyouWeightMode(modelPrefs);
+
 	const [worldTitle, setWorldTitle] = useState("");
 	const [titleTouched, setTitleTouched] = useState(false);
 	const [defaultWorldsDir, setDefaultWorldsDir] = useState("");
@@ -51,37 +86,90 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 	const [manualGroupId, setManualGroupId] = useState("");
 	const [manualGroupName, setManualGroupName] = useState("");
 	const [syncLimit, setSyncLimit] = useState<number>(500);
+	const [datePreset, setDatePreset] = useState<DateFilterPreset>("all");
+	const [customSinceDate, setCustomSinceDate] = useState<string>(() => formatLocalDateYmd(new Date()));
+	const [bootstrapMode, setBootstrapMode] = useState<WenyouBootstrapMode>(() => defaultWeightMode);
+	const [modeTouched, setModeTouched] = useState(false);
 
 	const [loadingInit, setLoadingInit] = useState(true);
 	const [loadingGroups, setLoadingGroups] = useState(false);
-	const [submitting, setSubmitting] = useState<"agent" | "empty" | null>(null);
+	const [submitting, setSubmitting] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	const mountedRef = useRef(true);
+	const modeTouchedRef = useRef(false);
+	const groupsSeqRef = useRef(0);
+
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+		};
+	}, []);
+
+	useEffect(() => {
+		if (!modeTouched) {
+			setBootstrapMode(defaultWeightMode);
+		}
+	}, [defaultWeightMode, modeTouched]);
 
 	const loadInitial = useCallback(async () => {
+		const seq = ++groupsSeqRef.current;
 		setLoadingInit(true);
 		setError(null);
 		try {
-			const [dir, st] = await Promise.all([
+			const shouldReadPrefs = useLocalSettingsStore.getState().modelPrefs === null;
+			const readColdModelPrefs = async () => {
+				if (!shouldReadPrefs) return null;
+				try {
+					const execApi = getExecutionApi(LOCAL_ENVIRONMENT);
+					if (typeof execApi.getModelPrefs !== "function") return null;
+					return await execApi.getModelPrefs().catch(() => null);
+				} catch {
+					return null;
+				}
+			};
+
+			const [dir, st, coldPrefs] = await Promise.all([
 				getPi().wenyouGetDefaultWorldsDir().catch(() => ""),
 				getPi().wenyouNtqqGetStatus().catch(() => null),
+				readColdModelPrefs(),
 			]);
+			if (!mountedRef.current || seq !== groupsSeqRef.current) return;
 			setDefaultWorldsDir(dir);
 			setSnapshot(st);
+			if (coldPrefs) {
+				if (useLocalSettingsStore.getState().modelPrefs === null) {
+					useLocalSettingsStore.setState({ modelPrefs: coldPrefs });
+				}
+				if (!modeTouchedRef.current) {
+					setBootstrapMode(resolveWenyouWeightMode(coldPrefs));
+				}
+			}
 			if (st?.status.ready) {
 				setLoadingGroups(true);
 				try {
 					const res = await getPi().wenyouNtqqListGroups({});
-					setAvailableGroups(res.groups);
+					if (mountedRef.current && seq === groupsSeqRef.current) {
+						setAvailableGroups(res.groups);
+					}
 				} catch (err) {
-					setError(stripInvokePrefix(err));
+					if (mountedRef.current && seq === groupsSeqRef.current) {
+						setError(stripInvokePrefix(err));
+					}
 				} finally {
-					setLoadingGroups(false);
+					if (mountedRef.current && seq === groupsSeqRef.current) {
+						setLoadingGroups(false);
+					}
 				}
 			}
 		} catch (err) {
-			setError(stripInvokePrefix(err));
+			if (mountedRef.current && seq === groupsSeqRef.current) {
+				setError(stripInvokePrefix(err));
+			}
 		} finally {
-			setLoadingInit(false);
+			if (mountedRef.current && seq === groupsSeqRef.current) {
+				setLoadingInit(false);
+			}
 		}
 	}, []);
 
@@ -106,6 +194,11 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 			(g) => g.groupId.includes(q) || g.groupName.toLowerCase().includes(q),
 		);
 	}, [availableGroups, search]);
+
+	const resolvedSince = useMemo(
+		() => resolveDateFilterSince(datePreset, customSinceDate),
+		[datePreset, customSinceDate],
+	);
 
 	const maybeAutofillTitle = (candidateName: string) => {
 		const clean = candidateName.trim();
@@ -136,9 +229,7 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 	};
 
 	const updateRole = (groupId: string, role: GroupRole) => {
-		setBindings((prev) =>
-			prev.map((b) => (b.groupId === groupId ? { ...b, role } : b)),
-		);
+		setBindings((prev) => prev.map((b) => (b.groupId === groupId ? { ...b, role } : b)));
 	};
 
 	const handleAddManual = () => {
@@ -170,12 +261,39 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 	};
 
 	const handlePickParentDir = async () => {
-		const picked = await getPi().pickDirectory();
-		if (picked) setCustomParentDir(picked);
+		try {
+			const picked = await getPi().pickDirectory();
+			if (mountedRef.current && picked) setCustomParentDir(picked);
+		} catch (err) {
+			if (mountedRef.current) setError(stripInvokePrefix(err));
+		}
 	};
 
-	const handleSubmit = async (autoStartAgent: boolean) => {
-		setSubmitting(autoStartAgent ? "agent" : "empty");
+	const handleRefreshGroups = () => {
+		const seq = ++groupsSeqRef.current;
+		setLoadingGroups(true);
+		void getPi()
+			.wenyouNtqqListGroups({ force: true })
+			.then((res) => {
+				if (mountedRef.current && seq === groupsSeqRef.current) {
+					setAvailableGroups(res.groups);
+				}
+			})
+			.catch((err) => {
+				if (mountedRef.current && seq === groupsSeqRef.current) {
+					setError(stripInvokePrefix(err));
+				}
+			})
+			.finally(() => {
+				if (mountedRef.current && seq === groupsSeqRef.current) {
+					setLoadingGroups(false);
+				}
+			});
+	};
+
+	const handleSubmit = async (modeOverride?: WenyouBootstrapMode) => {
+		const activeMode = modeOverride ?? bootstrapMode;
+		setSubmitting(true);
 		setError(null);
 		try {
 			// 若用户在手动群号框里输入了有效群号却忘了点「添加」，顺手并入绑定列表，减少操作折返
@@ -198,13 +316,15 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 				bindings: finalBindings,
 				ntqqReady: snapshot?.status.ready === true,
 				syncLimit,
-				autoStartAgent,
+				...(resolvedSince ? { since: resolvedSince } : {}),
+				bootstrapMode: activeMode,
+				autoStartAgent: activeMode !== "zero_token",
 			});
-			onClose();
+			if (mountedRef.current) onClose();
 		} catch (err) {
-			setError(stripInvokePrefix(err));
+			if (mountedRef.current) setError(stripInvokePrefix(err));
 		} finally {
-			setSubmitting(null);
+			if (mountedRef.current) setSubmitting(false);
 		}
 	};
 
@@ -217,6 +337,16 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 			? 1
 			: 0);
 
+	const submitLabel = submitting
+		? bootstrapMode === "zero_token"
+			? "正在同步建库…"
+			: "正在同步并唤起司命…"
+		: bootstrapMode === "zero_token"
+			? "创建并本地同步（0 Token）"
+			: bootstrapMode === "heavy"
+				? "创建并全量建档"
+				: "创建并省流建档";
+
 	return createPortal(
 		<div
 			className="fixed inset-0 z-50 flex items-center justify-center bg-ink/20 px-4"
@@ -224,18 +354,18 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 			aria-modal="true"
 			aria-label="新建空白文游世界"
 		>
-			<div className="flex max-h-[min(86vh,680px)] w-[620px] max-w-full flex-col overflow-hidden rounded-2xl border border-border bg-surface text-ink shadow-dialog">
+			<div className="flex max-h-[min(90vh,760px)] w-[660px] max-w-full flex-col overflow-hidden rounded-2xl border border-border bg-surface text-ink shadow-dialog">
 				{/* 顶栏 */}
 				<div className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-5 py-4">
 					<div>
 						<h2 className="text-ui-15 font-semibold text-ink">新建空白文游世界</h2>
 						<p className="mt-0.5 text-ui-12 text-ink-dim">
-							不塞演示模板；选定或输入主要 QQ 群后，由司命直接抓取群聊梳理设定与局势
+							不塞演示模板；选好 QQ 群与日期范围后，可 0 Token 建库搜索，或交给司命省流建档
 						</p>
 					</div>
 					<button
 						type="button"
-						disabled={Boolean(submitting)}
+						disabled={submitting}
 						onClick={onClose}
 						className="rounded-lg px-2 py-1 text-ui-12 text-ink-dim hover:bg-hover hover:text-ink disabled:opacity-40"
 					>
@@ -295,14 +425,7 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 								<button
 									type="button"
 									disabled={loadingGroups}
-									onClick={() => {
-										setLoadingGroups(true);
-										void getPi()
-											.wenyouNtqqListGroups({ force: true })
-											.then((res) => setAvailableGroups(res.groups))
-											.catch((err) => setError(stripInvokePrefix(err)))
-											.finally(() => setLoadingGroups(false));
-									}}
+									onClick={handleRefreshGroups}
 									className="text-ui-11 text-ink-dim hover:text-ink disabled:opacity-40"
 								>
 									{loadingGroups ? "读取群列表…" : "刷新本机群列表"}
@@ -355,7 +478,7 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 									placeholder="搜索本机 QQ 群名或群号，勾选主群 / 内阁群 / 骰子群…"
 									className="w-full rounded-lg border border-border bg-canvas px-3 py-1.5 text-ui-12 text-ink outline-none focus:border-accent"
 								/>
-								<div className="max-h-40 divide-y divide-border overflow-y-auto rounded-xl border border-border bg-canvas/40">
+								<div className="max-h-36 divide-y divide-border overflow-y-auto rounded-xl border border-border bg-canvas/40">
 									{loadingGroups ? (
 										<p className="py-5 text-center text-ui-12 text-ink-faint">正在只读读取本机群列表…</p>
 									) : filteredGroups.length === 0 ? (
@@ -451,16 +574,55 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 							</button>
 						</div>
 
+						{/* 群消息抽取起始日期开关（无嵌套框，一行紧凑胶囊） */}
+						<div className="space-y-1.5 pt-1">
+							<div className="flex flex-wrap items-center justify-between gap-2 text-ui-11">
+								<span className="font-medium text-ink-2">抽取起始日期</span>
+								{resolvedSince && (
+									<span className="font-mono text-accent">仅拉取 {resolvedSince} 及之后消息</span>
+								)}
+							</div>
+							<div className="flex flex-wrap items-center gap-1.5">
+								{DATE_FILTER_OPTIONS.map((opt) => {
+									const active = datePreset === opt.value;
+									return (
+										<button
+											key={opt.value}
+											type="button"
+											aria-pressed={active}
+											onClick={() => setDatePreset(opt.value)}
+											className={`rounded-full border px-2.5 py-0.5 text-ui-11 transition-colors ${
+												active
+													? "border-ink bg-ink font-medium text-on-ink"
+													: "border-border bg-canvas text-ink-dim hover:bg-hover hover:text-ink"
+											}`}
+										>
+											{opt.label}
+										</button>
+									);
+								})}
+								{datePreset === "custom" && (
+									<input
+										type="date"
+										aria-label="自选开局日期"
+										value={customSinceDate}
+										onChange={(e) => setCustomSinceDate(e.target.value)}
+										className="rounded-md border border-border bg-canvas px-2 py-0.5 font-mono text-ui-11 text-ink outline-none focus:border-accent"
+									/>
+								)}
+							</div>
+						</div>
+
 						{ready && (
-							<div className="flex items-center justify-between gap-2 pt-1 text-ui-11 text-ink-dim">
-								<span>首轮每群拉取历史深度（后续可在「绑定 QQ 群」随时补抓至 20,000 条）</span>
+							<div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-ui-11 text-ink-dim">
+								<span>本地同步条数上限（本地同步只读 QQ 0 Token）</span>
 								<select
 									aria-label="首轮每群拉取历史条数"
 									value={syncLimit}
 									onChange={(e) => setSyncLimit(Number(e.target.value))}
 									className="shrink-0 rounded-md border border-border bg-canvas px-2 py-1 text-ui-11 text-ink outline-none focus:border-accent"
 								>
-									{INITIAL_SYNC_LIMIT_OPTIONS.map((opt) => (
+									{WENYOU_SYNC_LIMIT_OPTIONS.map((opt) => (
 										<option key={opt.value} value={opt.value}>
 											{opt.label}
 										</option>
@@ -468,6 +630,37 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 								</select>
 							</div>
 						)}
+					</div>
+
+					{/* 建档模式选择（单行三选，严格单层轻边框） */}
+					<div className="space-y-2 border-t border-border pt-4">
+						<span className="text-ui-12 font-medium text-ink">建档模式</span>
+						<div role="radiogroup" aria-label="建档模式" className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+							{BOOTSTRAP_MODE_OPTIONS.map((opt) => {
+								const active = bootstrapMode === opt.value;
+								return (
+									<button
+										key={opt.value}
+										type="button"
+										role="radio"
+										aria-checked={active}
+										onClick={() => {
+											setBootstrapMode(opt.value);
+											setModeTouched(true);
+											modeTouchedRef.current = true;
+										}}
+										className={`flex flex-col rounded-xl border px-3 py-2.5 text-left transition-colors ${
+											active
+												? "border-ink bg-ink/6 text-ink"
+												: "border-border bg-canvas/40 text-ink-2 hover:bg-hover/60 hover:text-ink"
+										}`}
+									>
+										<span className="text-ui-12 font-medium text-ink">{opt.title}</span>
+										<span className="mt-1 text-ui-11 leading-snug text-ink-dim">{opt.desc}</span>
+									</button>
+								);
+							})}
+						</div>
 					</div>
 
 					{error && (
@@ -479,36 +672,27 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 
 				{/* 底栏 */}
 				<div className="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-canvas/40 px-5 py-3">
+					<div className="flex items-center gap-3">
+						<button
+							type="button"
+							disabled={submitting}
+							onClick={onClose}
+							className="rounded-lg px-2.5 py-1.5 text-ui-12 text-ink-dim hover:bg-hover hover:text-ink disabled:opacity-40"
+						>
+							取消
+						</button>
+						{effectiveGroupCount > 0 && (
+							<span className="text-ui-11 text-ink-faint">已选 {effectiveGroupCount} 个群</span>
+						)}
+					</div>
 					<button
 						type="button"
-						disabled={Boolean(submitting)}
-						onClick={onClose}
-						className="rounded-lg px-2.5 py-1.5 text-ui-12 text-ink-dim hover:bg-hover hover:text-ink disabled:opacity-40"
+						disabled={submitting}
+						onClick={() => void handleSubmit()}
+						className="rounded-lg bg-ink px-4 py-1.5 text-ui-12 font-medium text-on-ink transition-opacity hover:opacity-90 disabled:opacity-40"
 					>
-						取消
+						{submitLabel}
 					</button>
-					<div className="flex items-center gap-2">
-						<button
-							type="button"
-							disabled={Boolean(submitting)}
-							onClick={() => void handleSubmit(false)}
-							className="rounded-lg border border-border bg-surface px-3 py-1.5 text-ui-12 text-ink-2 transition-colors hover:bg-hover hover:text-ink disabled:opacity-40"
-						>
-							{submitting === "empty" ? "创建中…" : "仅建空世界"}
-						</button>
-						<button
-							type="button"
-							disabled={Boolean(submitting)}
-							onClick={() => void handleSubmit(true)}
-							className="rounded-lg bg-ink px-4 py-1.5 text-ui-12 font-medium text-on-ink transition-opacity hover:opacity-90 disabled:opacity-40"
-						>
-							{submitting === "agent"
-								? "正在同步并唤起司命…"
-								: effectiveGroupCount > 0
-									? `创建并抓取 ${effectiveGroupCount} 个群建档`
-									: "创建并让司命引导建档"}
-						</button>
-					</div>
 				</div>
 			</div>
 		</div>,
