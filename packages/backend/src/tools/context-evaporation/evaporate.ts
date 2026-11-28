@@ -114,6 +114,10 @@ function classifyTool(toolName: string | undefined, protectedTools: string[]): E
 		case "mcp":
 		case "mcpScript":
 		case "search_pi_packages":
+		case "wenyou_pull_qq":
+		case "wenyou_lookup_source":
+		case "wenyou_read_memory":
+		case "wenyou_inspect_map":
 			return "external";
 		case "edit":
 		case "write":

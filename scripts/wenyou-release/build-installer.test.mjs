@@ -491,6 +491,9 @@ describe("formatReleaseNotes, formatMacReleaseNotes, formatLinuxReleaseNotes, an
 		assert.equal(body.includes("maxViewer"), false);
 		assert.equal(body.includes("所有对外导出包会自动物理隔离"), false);
 		assert.ok(body.includes("Python 3.13"));
+		assert.ok(body.includes("运行环境须知（免装 Python / 免装 Git）"));
+		assert.ok(body.includes("均无需安装 Python，也无需安装 Git"));
+		assert.ok(body.includes("Git 分支切换"));
 		assert.ok(body.includes("40030=0"));
 		assert.ok(body.includes("20,000"));
 		assert.ok(body.includes("%USERPROFILE%\\.wenyou-pro\\"));
@@ -524,6 +527,9 @@ describe("formatReleaseNotes, formatMacReleaseNotes, formatLinuxReleaseNotes, an
 		assert.ok(body.includes("Wenyou-Pro-0.2.5-mac-x64.zip"));
 		assert.ok(body.includes('xattr -cr "/Applications/Wenyou Pro.app"'));
 		assert.ok(body.includes("隐私与安全性"));
+		assert.ok(body.includes("运行环境须知（免装 Python / 免装 Git）"));
+		assert.ok(body.includes("均无需安装 Python，也无需安装 Git"));
+		assert.ok(body.includes("Git 分支切换"));
 		assert.ok(body.includes("00-群聊收集/"));
 		assert.ok(body.includes("key_map.json"));
 		assert.ok(body.includes("~/.wenyou-pro/"));
@@ -552,6 +558,9 @@ describe("formatReleaseNotes, formatMacReleaseNotes, formatLinuxReleaseNotes, an
 		const linuxNotes = formatLinuxReleaseNotes("0.2.5", ["x64"]);
 		assert.ok(linuxNotes.includes("https://github.com/anyu0804/wenyou-pro"));
 		assert.ok(linuxNotes.includes("https://github.com/Jaxton07/percho"));
+		assert.ok(linuxNotes.includes("运行环境须知（免装 Python / 免装 Git）"));
+		assert.ok(linuxNotes.includes("均无需安装 Python，也无需安装 Git"));
+		assert.ok(linuxNotes.includes("Git 分支切换"));
 		assert.ok(linuxNotes.includes("Wenyou-Pro-0.2.5-linux-x86_64.AppImage"));
 		assert.equal(linuxNotes.includes("Wenyou-Pro-0.2.5-linux-x64.AppImage"), false);
 	});

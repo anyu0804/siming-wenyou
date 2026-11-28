@@ -60,6 +60,12 @@ Prebuilt **Windows (x64)** and **macOS (Apple Silicon / Intel)** packages and ch
 > - **Linux (self-built AppImage)**: Run `chmod +x Wenyou-Pro-<version>-linux-x86_64.AppImage` before executing.
 > - Standalone builds stay offline-first by default; download Windows/macOS upgrades from [Releases](https://github.com/anyu0804/wenyou-pro/releases) and verify `SHA256SUMS`.
 
+### Runtime Environment Notes (No Python or Git Required)
+
+- **Windows Installer & Portable builds work out of the box**: everyday gameplay, local read-only NTQQ group-chat sync, Songti `.docx` policy drafting, and the offline Pixi strategic sandbox require **neither Python nor Git** (the legacy `v0.2.7` prompt caused by looking up Git Bash by default has been completely removed, and the default Light Mode never downloads external CLI search binaries over the network).
+- **macOS / Linux**: everyday gameplay, offline `.txt` / `.json` chat import, `.docx` policy drafting, and the offline sandbox likewise require neither Python nor Git (macOS power users opting into local NTQQ read-only VFS simply use the system `python3`).
+- **When is Git needed?**: only if power users want to use the bottom-left **Git branch switcher** to manage parallel campaign timeline saves, or if developers clone the source repository and run `npm install` to build from source.
+
 ---
 
 ## Development & Architecture

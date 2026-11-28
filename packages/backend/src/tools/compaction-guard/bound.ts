@@ -30,8 +30,24 @@ const THINKING_PLACEHOLDER_PREFIX = "[思考已省略 ";
 const thinkingPlaceholder = (chars: number): string => `${THINKING_PLACEHOLDER_PREFIX}${chars} 字符]`;
 const isThinkingPlaceholder = (text: string): boolean => text.startsWith(THINKING_PLACEHOLDER_PREFIX);
 
-/** toolCall 参数白名单：摘要只需要「动了哪个文件 / 跑了什么命令」，不要正文 */
-const ARG_WHITELIST = ["path", "file_path", "command", "pattern", "url", "query", "glob", "name", "agent"];
+/** toolCall 参数白名单：摘要只需要「动了哪个文件 / 跑了什么命令 / 已发布简报的核心结论」，不要冗长正文 */
+const ARG_WHITELIST = [
+	"path",
+	"file_path",
+	"command",
+	"pattern",
+	"url",
+	"query",
+	"glob",
+	"name",
+	"agent",
+	"title",
+	"turnLabel",
+	"headline",
+	"diplomacySummary",
+	"strategicJudgment",
+	"digestId",
+];
 /** 白名单字段各截多少字符 */
 const ARG_VALUE_CHARS = 200;
 /** toolResult 文本保留的头/尾行数 */

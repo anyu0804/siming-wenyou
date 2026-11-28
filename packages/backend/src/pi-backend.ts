@@ -144,6 +144,7 @@ import { SessionTraces } from "./session/traces";
 import { makeUiContext } from "./session/ui-context";
 import { CacheWarmingSettings } from "./settings/cache-warming";
 import {
+	buildHeavyRestoreToolModifiers,
 	codemodeSessionOptions,
 	readCodemodeConfig,
 	writeCodemodeEnabled,
@@ -232,11 +233,13 @@ export interface PiBackendOptions {
 	/**
 	 * 桌面端集成（Electron 专用；纯 CLI 环境不传）：
 	 * appendSystemPrompt = 追加进每次会话系统提示词的段落（如「你运行在 Percho 桌面端，界面可被 UI 插件定制」）；
-	 * additionalSkillPaths = 额外技能目录（如随包分发的 percho-ui-plugin skill，描述原生进可用技能清单）。
+	 * additionalSkillPaths = 通用额外技能目录（所有项目均注入）；
+	 * wenyouSkillPaths = 仅在文游战役工作区注入的随包技能目录（非文游工程目录不加载）。
 	 */
 	desktopIntegration?: {
 		appendSystemPrompt: string[];
 		additionalSkillPaths: string[];
+		wenyouSkillPaths?: string[];
 	};
 	/**
 	 * 打开外部链接（官方内置扩展用；桌面端传 `shell.openExternal`）：
@@ -959,21 +962,24 @@ export class PiBackend {
 			trustStore: this.trustStore,
 			ask: (dir, opts) => this.trustGate.ask(dir, opts),
 			canAsk: () => this.trustEmitter.size > 0,
-			buildExtensions: (cwd, confirm, modeRef) => this.buildExtensionFactories(cwd, confirm, modeRef),
+			buildExtensions: (cwd, confirm, modeRef, extOptions) =>
+				this.buildExtensionFactories(cwd, confirm, modeRef, extOptions),
 			projectTrust: options.projectTrust,
 			desktopIntegration: options.desktopIntegration,
 			openUrl: options.openExternal,
 		});
 	}
 
-	/** 自定义工具 = 调用方传入的 + 内置 webfetch（webFetch:false 关闭）+ show_image + todo + subagent */
+	/** 自定义工具 = 调用方传入的 + 内置 webfetch（webFetch:false 关闭）+ show_image + todo + subagent（文游轻量模式跳过后四者） */
 	private buildCustomTools(
 		gate: PermissionGate,
 		preferBuiltin: boolean,
 		getPermissionMode: () => PermissionMode,
 		modeRef: PermissionModeRef,
+		options?: { wenyouLite?: boolean },
 	): ToolDefinition[] {
 		const tools = [...(this.options.customTools ?? [])];
+		if (options?.wenyouLite) return tools;
 		const webFetch = this.options.webFetch;
 		if (webFetch !== false) {
 			tools.push(makeWebFetchTool(typeof webFetch === "object" ? webFetch : undefined));
@@ -1014,7 +1020,13 @@ export class PiBackend {
 						}
 					},
 					onEvent: (sessionId, event, abort) => this.emitSubagentEvent(sessionId, event, abort),
-					extraExtensions: (subCwd) => [makeWenyouExtension({ service: this.wenyou, cwd: subCwd })],
+					extraExtensions: (subCwd) => [
+						makeWenyouExtension({
+							service: this.wenyou,
+							cwd: subCwd,
+							getWeightMode: () => this.modelPrefs.getWenyouWeightMode(),
+						}),
+					],
 				}),
 			);
 		}
@@ -1046,6 +1058,7 @@ export class PiBackend {
 		cwd: string,
 		confirm: PermissionConfirm | undefined,
 		modeRef?: PermissionModeRef,
+		options?: { wenyouLite?: boolean },
 	): Array<
 		| ReturnType<typeof makeTodoReminderExtension>
 		| ReturnType<typeof makeChannelsExtension>
@@ -1098,37 +1111,45 @@ export class PiBackend {
 				},
 			}),
 		);
+		if (!options?.wenyouLite) {
+			factories.push(
+				makeChannelsExtension({
+					agentDir: getAgentDir(),
+					cwd,
+					projectRoot: modeRef ? this.channelRoots.get(modeRef) : undefined,
+					service: async (readOnly) => {
+						const bound = modeRef ? this.channelRoots.get(modeRef) : undefined;
+						if (bound && (await resolveChannelProject(cwd, bound)) !== bound)
+							throw new Error("Channel project root changed");
+						return this.channelService(cwd, bound, readOnly);
+					},
+					authorizeRoot: async (root, ctx) => {
+						const decision = this.trustStore.get(root);
+						return decision ?? (root === resolve(ctx.cwd) && ctx.isProjectTrusted());
+					},
+					onSnapshot: (sessionId, entries) => {
+						if (this.registry.get(sessionId)?.modeRef !== modeRef) return;
+						this.channelSubs.reportEntries(sessionId, entries);
+						this.channelPeerRefresh = this.channelPeerRefresh
+							.then(() => this.refreshChannelPeers(sessionId, cwd, modeRef))
+							.catch((error) => log.warn("channel peer refresh failed", error));
+					},
+					isSessionAlive: (sessionId) =>
+						!this.stopping && modeRef !== undefined && this.registry.get(sessionId)?.modeRef === modeRef,
+					onSessionCleanup: (cleanup) => {
+						if (modeRef) this.channelWatchCleanups.set(modeRef, cleanup);
+					},
+				}),
+			);
+		}
+		// Wenyou Pro 内置文游工具链与态势感知扩展
 		factories.push(
-			makeChannelsExtension({
-				agentDir: getAgentDir(),
+			makeWenyouExtension({
+				service: this.wenyou,
 				cwd,
-				projectRoot: modeRef ? this.channelRoots.get(modeRef) : undefined,
-				service: async (readOnly) => {
-					const bound = modeRef ? this.channelRoots.get(modeRef) : undefined;
-					if (bound && (await resolveChannelProject(cwd, bound)) !== bound)
-						throw new Error("Channel project root changed");
-					return this.channelService(cwd, bound, readOnly);
-				},
-				authorizeRoot: async (root, ctx) => {
-					const decision = this.trustStore.get(root);
-					return decision ?? (root === resolve(ctx.cwd) && ctx.isProjectTrusted());
-				},
-				onSnapshot: (sessionId, entries) => {
-					if (this.registry.get(sessionId)?.modeRef !== modeRef) return;
-					this.channelSubs.reportEntries(sessionId, entries);
-					this.channelPeerRefresh = this.channelPeerRefresh
-						.then(() => this.refreshChannelPeers(sessionId, cwd, modeRef))
-						.catch((error) => log.warn("channel peer refresh failed", error));
-				},
-				isSessionAlive: (sessionId) =>
-					!this.stopping && modeRef !== undefined && this.registry.get(sessionId)?.modeRef === modeRef,
-				onSessionCleanup: (cleanup) => {
-					if (modeRef) this.channelWatchCleanups.set(modeRef, cleanup);
-				},
+				getWeightMode: () => this.modelPrefs.getWenyouWeightMode(),
 			}),
 		);
-		// Wenyou Pro 内置文游工具链与态势感知扩展
-		factories.push(makeWenyouExtension({ service: this.wenyou, cwd }));
 		// todo-reminder 最后：compaction 后恢复注入的任务列表不被上游折叠
 		factories.push(makeTodoReminderExtension());
 		return factories;
@@ -1499,6 +1520,10 @@ export class PiBackend {
 		}
 		const model =
 			options.provider && options.modelId ? runtime.getModel(options.provider, options.modelId) : undefined;
+		const isWenyouLite =
+			!this.options.tools &&
+			(await this.wenyou.isCampaignWorkspace(cwd)) &&
+			this.modelPrefs.getWenyouWeightMode() === "light";
 		const session = await this.wireSession(
 			cwd,
 			undefined,
@@ -1509,24 +1534,28 @@ export class PiBackend {
 					modelRuntime: runtime,
 					model,
 					thinkingLevel: options.thinkingLevel as ThinkingLevel | undefined,
-					tools: resolveSessionTools({
-						explicitTools: this.options.tools,
-						defaultTools: settingsManager.getDefaultTools?.(),
-						shellPath: settingsManager.getShellPath?.(),
-					}),
+					tools: isWenyouLite
+						? undefined
+						: resolveSessionTools({
+								explicitTools: this.options.tools,
+								defaultTools: settingsManager.getDefaultTools?.(),
+								shellPath: settingsManager.getShellPath?.(),
+							}),
 					customTools: this.buildCustomTools(
 						deps.gate,
 						deps.preferBuiltin,
 						deps.getPermissionMode,
 						deps.modeRef,
+						{ wenyouLite: isWenyouLite },
 					),
 					sessionManager: SessionManager.create(cwd),
 					settingsManager,
 					resourceLoader,
-					...codemodeSessionOptions(settingsManager, getAgentDir()),
+					...codemodeSessionOptions(settingsManager, getAgentDir(), { liteTools: isWenyouLite }),
 				});
 			},
 			channelRoot,
+			{ wenyouLite: isWenyouLite },
 		);
 		if (channelRoot) {
 			try {
@@ -1621,33 +1650,49 @@ export class PiBackend {
 				if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 			}
 		}
+		const isWenyouWorkspace = await this.wenyou.isCampaignWorkspace(cwd);
+		const isWenyouLite =
+			!this.options.tools && isWenyouWorkspace && this.modelPrefs.getWenyouWeightMode() === "light";
 		const session = await this.wireSession(
 			cwd,
 			readOnly,
 			async (deps) => {
 				const { settingsManager, resourceLoader } = await deps.load();
+				const userDefaultTools = settingsManager.getDefaultTools?.();
+				const codemodeOptions = codemodeSessionOptions(settingsManager, getAgentDir(), {
+					liteTools: isWenyouLite,
+				});
+				const fallbackTools = isWenyouLite
+					? undefined
+					: resolveSessionTools({
+							explicitTools: this.options.tools,
+							defaultTools: userDefaultTools,
+							shellPath: settingsManager.getShellPath?.(),
+						});
+				const sessionTools =
+					isWenyouWorkspace && !isWenyouLite && !this.options.tools
+						? buildHeavyRestoreToolModifiers(settingsManager.getDefaultTools?.(), fallbackTools)
+						: fallbackTools;
 				return createAgentSession({
 					sessionManager,
 					modelRuntime: runtime,
 					// 与 create 对称应用工具白名单（F1 修复；SDK 仅在初始激活工具集层面消费，
-					// 会话文件不持久化工具开关，重开无状态冲突）
-					tools: resolveSessionTools({
-						explicitTools: this.options.tools,
-						defaultTools: settingsManager.getDefaultTools?.(),
-						shellPath: settingsManager.getShellPath?.(),
-					}),
+					// 会话文件不持久化工具开关，重开无状态冲突；文游 light→heavy 重开时经修饰符补齐内置工具）
+					tools: sessionTools,
 					settingsManager,
 					resourceLoader,
-					...codemodeSessionOptions(settingsManager, getAgentDir()),
+					...codemodeOptions,
 					customTools: this.buildCustomTools(
 						deps.gate,
 						deps.preferBuiltin,
 						deps.getPermissionMode,
 						deps.modeRef,
+						{ wenyouLite: isWenyouLite },
 					),
 				});
 			},
 			channelRoot,
+			{ wenyouLite: isWenyouLite },
 		);
 		if (channelRoot) {
 			try {
@@ -1761,6 +1806,7 @@ export class PiBackend {
 			load: () => Promise<{ settingsManager: SettingsManagerType; resourceLoader: DefaultResourceLoader }>;
 		}) => Promise<CreateAgentSessionResult>,
 		channelRoot?: string,
+		sessionOptions?: { wenyouLite?: boolean },
 	): Promise<AgentSession> {
 		this.assertRunning();
 		const gate = new PermissionGate(
@@ -1788,6 +1834,7 @@ export class PiBackend {
 					confirm: confirmBridge,
 					modeRef,
 					mcpObserver: mcpOwner.observer,
+					wenyouLite: sessionOptions?.wenyouLite,
 				});
 				endResources();
 				this.assertRunning();
@@ -1808,7 +1855,7 @@ export class PiBackend {
 			mcpOwner.bind(session.sessionId);
 			if (!readOnly) session.setCompactionPolicy(createCompactionRequestPolicy(getAgentDir()));
 			this.assertRunning();
-			const mutex = applySubagentMutex(session, extensionsResult, preferBuiltin);
+			const mutex = applySubagentMutex(session, extensionsResult, preferBuiltin && !sessionOptions?.wenyouLite);
 			if (mutex.shadowed.length > 0) {
 				log.info("third-party subagent tools shadowed", session.sessionId, mutex);
 				for (const shadowed of mutex.shadowed) {

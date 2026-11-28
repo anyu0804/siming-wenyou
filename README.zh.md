@@ -60,6 +60,12 @@ GitHub [Releases](https://github.com/anyu0804/wenyou-pro/releases) 自动预编�
 > - **Linux（按需自建 AppImage）**：首次运行前执行 `chmod +x Wenyou-Pro-<version>-linux-x86_64.AppImage`。
 > - 独立分发包默认离线优先，Windows / macOS 升级可直接前往 [Releases](https://github.com/anyu0804/wenyou-pro/releases) 下载新版并核对 `SHA256SUMS`。
 
+### 运行环境须知（免装 Python / 免装 Git）
+
+- **Windows 安装版与绿色便携版开箱即用**：日常游玩、本机 QQ 只读抓群、生成宋体国策 `.docx` 与使用离线动态沙盘，**均无需安装 Python，也无需安装 Git**（旧版 `v0.2.7` 因默认查找 Git Bash 导致的报错提示已彻底移除；默认轻量省流模式亦不再联网拉取外部命令行搜索组件，无代理网络环境同样流畅运行）。
+- **macOS / Linux**：日常游玩、导入 `.txt` / `.json` 群聊记录、生成国策 `.docx` 与使用离线动态沙盘同样无需安装 Python 或 Git（macOS 高级用户启用本机 NTQQ 只读 VFS 时复用系统自带 `python3` 即可）。
+- **何时才需要安装 Git**：仅当高阶玩家需要使用窗口左下角的**「Git 分支切换」**管理多条平行世界线存档，或开发者从源码仓库执行 `npm install` 二次开发构建时，才需安装 Git。
+
 ---
 
 ## 开发与架构
