@@ -13,12 +13,18 @@ import {
 } from "../src/wenyou";
 import {
 	autoDetectNtqqDbDir,
+	buildKeyDumpEnv,
 	buildPythonCandidates,
 	detectNtqqAccounts,
+	expandWindowsEnvVars,
+	extractQqUinFromDbDir,
 	loadKeyMapEntries,
 	parseSinceTimestampSeconds,
+	parseWindowsRegQueryOutput,
 	parseWindowsTasklistCsv,
+	probeWindowsDriveTemplates,
 	readNtqqDbSaltHex,
+	translateKeyDumpFailure,
 } from "../src/wenyou/ntqq-sync";
 
 const ASSETS_DIR = resolve(import.meta.dirname, "../../desktop/resources/ntqq-vfs");
@@ -1743,5 +1749,187 @@ setInterval(() => {}, 60_000);
 		expect(skipPull.newlyIngested).toBe(1);
 		expect((await service.searchSources(campaignDir, { keyword: "Nov26 未同步NTQQ消息" })).length).toBe(0);
 		expect((await service.searchSources(campaignDir, { keyword: "离线文件外交照会" })).length).toBe(1);
+	});
+
+	it("v0.3.0 非 C 盘探测增强：注册表解析/环境变量展开、引号 INI + OldVerDataPath + PROGRAMDATA、O(1) 盘符模板与任意层级目录智能下钻反推 QQ 号", async () => {
+		// 1. 注册表输出解析与环境变量展开
+		const mockRegOut = [
+			"HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders",
+			"    Personal    REG_EXPAND_SZ    %USERPROFILE%\\我的文档",
+			"    {F42EE2D3-909F-4907-8871-4C22FC0BF756}    REG_SZ    D:\\MockDocs",
+			"    Common Documents    REG_EXPAND_SZ    %PUBLIC%\\Documents",
+		].join("\r\n");
+		const parsedReg = parseWindowsRegQueryOutput(mockRegOut, [
+			"Personal",
+			"{F42EE2D3-909F-4907-8871-4C22FC0BF756}",
+			"Common Documents",
+		]);
+		expect(parsedReg.personal).toBe("%USERPROFILE%\\我的文档");
+		expect(parsedReg["{f42ee2d3-909f-4907-8871-4c22fc0bf756}"]).toBe("D:\\MockDocs");
+		expect(parsedReg["common documents"]).toBe("%PUBLIC%\\Documents");
+		expect(
+			expandWindowsEnvVars("%USERPROFILE%\\Documents", { USERPROFILE: "D:\\MockProfile" }, "C:\\FallbackHome"),
+		).toBe("D:\\MockProfile\\Documents");
+		expect(expandWindowsEnvVars("%PUBLIC%\\Documents", { PUBLIC: "D:\\MockPublic" }, "C:\\FallbackHome")).toBe(
+			"D:\\MockPublic\\Documents",
+		);
+
+		// 2. 引号 UserDataSavePath、OldVerDataPath 与 PROGRAMDATA UserDataInfo.ini 自动探测
+		const work = makeTempDir("wenyou-ntqq-nonc-");
+		const fakeHome = join(work, "home");
+		const publicDir = join(work, "Public");
+		const programDataDir = join(work, "ProgramData");
+		const customRootA = join(work, "D_QQData");
+		const customRootB = join(work, "E_OldVer");
+		const dbDirA = join(customRootA, "Tencent Files", "10001", "nt_qq", "nt_db");
+		const dbDirB = join(customRootB, "Tencent Files", "20002", "nt_qq", "nt_db");
+		mkdirSync(dbDirA, { recursive: true });
+		mkdirSync(dbDirB, { recursive: true });
+		writeFileSync(join(dbDirA, "nt_msg.db"), "stub-a");
+		writeFileSync(join(dbDirB, "nt_msg.db"), "stub-b");
+		mkdirSync(join(programDataDir, "Tencent", "QQ"), { recursive: true });
+		writeFileSync(
+			join(programDataDir, "Tencent", "QQ", "UserDataInfo.ini"),
+			`[UserDataSet]\r\nUserDataSavePath="${customRootA}"\r\nOldVerDataPath='${customRootB}'\r\n`,
+			"utf8",
+		);
+
+		const detectedA = await autoDetectNtqqDbDir("10001", {
+			platform: "win32",
+			homeDir: fakeHome,
+			env: { PUBLIC: publicDir, PROGRAMDATA: programDataDir },
+		});
+		const detectedB = await autoDetectNtqqDbDir("20002", {
+			platform: "win32",
+			homeDir: fakeHome,
+			env: { PUBLIC: publicDir, PROGRAMDATA: programDataDir },
+		});
+		expect(detectedA).toBe(dbDirA);
+		expect(detectedB).toBe(dbDirB);
+
+		// 3. O(1) 盘符固定模板探测（不递归深层无关目录）
+		const mockDriveD = join(work, "MockDriveD");
+		const tmplHit1 = join(mockDriveD, "QQData", "Tencent Files");
+		const tmplHit2 = join(mockDriveD, "我的文档", "Tencent Files");
+		const deepIgnored = join(mockDriveD, "RandomNested", "Sub", "Tencent Files");
+		mkdirSync(tmplHit1, { recursive: true });
+		mkdirSync(tmplHit2, { recursive: true });
+		mkdirSync(deepIgnored, { recursive: true });
+		const driveTemplates = probeWindowsDriveTemplates([mockDriveD]);
+		expect(driveTemplates).toContain(tmplHit1);
+		expect(driveTemplates).toContain(tmplHit2);
+		expect(driveTemplates).not.toContain(deepIgnored);
+
+		// 4. resolveCustomDbDirCandidate 任意层级智能下钻（nt_data、Tencent Files、外层根目录）+ qqUin 优先匹配与最新 mtime 选择
+		const multiOuter = join(work, "MultiOuter");
+		const tfRoot = join(multiOuter, "Tencent Files");
+		const uinOldDb = join(tfRoot, "111111", "nt_qq", "nt_db");
+		const uinOldData = join(tfRoot, "111111", "nt_qq", "nt_data");
+		const uinNewDb = join(tfRoot, "222222", "nt_qq", "nt_db");
+		mkdirSync(uinOldDb, { recursive: true });
+		mkdirSync(uinOldData, { recursive: true });
+		mkdirSync(uinNewDb, { recursive: true });
+		writeFileSync(join(uinOldDb, "nt_msg.db"), "old");
+		writeFileSync(join(uinNewDb, "nt_msg.db"), "new");
+		const nowSec = Math.floor(Date.now() / 1000);
+		utimesSync(join(uinOldDb, "nt_msg.db"), nowSec - 1000, nowSec - 1000);
+		utimesSync(join(uinNewDb, "nt_msg.db"), nowSec, nowSec);
+
+		expect(resolveCustomDbDirCandidate(uinOldData)).toBe(uinOldDb);
+		expect(resolveCustomDbDirCandidate(tfRoot, "111111")).toBe(uinOldDb);
+		expect(resolveCustomDbDirCandidate(tfRoot)).toBe(uinNewDb);
+		expect(resolveCustomDbDirCandidate(multiOuter, "111111")).toBe(uinOldDb);
+		expect(resolveCustomDbDirCandidate(multiOuter)).toBe(uinNewDb);
+		expect(extractQqUinFromDbDir(uinOldDb)).toBe("111111");
+
+		// 5. saveConfig 未填 qqUin 时从手选外层目录自动下钻并反推回填 qqUin
+		const dataDir = join(work, "ntqq-data");
+		const service = new NtqqSyncService({
+			dataDir,
+			assetsDir: ASSETS_DIR,
+			platform: "win32",
+			homeDir: fakeHome,
+			env: { PUBLIC: publicDir, PROGRAMDATA: join(work, "empty-progdata") },
+		});
+		const autoInferred = await service.saveConfig({ dbDir: multiOuter });
+		expect(autoInferred.config.dbDir).toBe(uinNewDb);
+		expect(autoInferred.config.qqUin).toBe("222222");
+		expect(autoInferred.status.qqUin).toBe("222222");
+		expect(autoInferred.status.msgDbExists).toBe(true);
+	});
+
+	it("v0.3.0 老版 PC QQ / TIM（Msg3.0.db / Msg2.0.db）精准识别与 Windows 小白异常人话翻译", async () => {
+		const work = makeTempDir("wenyou-ntqq-legacy-novice-");
+		const fakeHome = join(work, "home");
+		const publicDir = join(work, "Public");
+		const dataDir = join(work, "ntqq-data");
+		const legacyUinDir = join(fakeHome, "Documents", "Tencent Files", "333333");
+		mkdirSync(legacyUinDir, { recursive: true });
+		const legacyDbPath = join(legacyUinDir, "Msg3.0.db");
+		writeFileSync(legacyDbPath, "legacy-qq-db-stub");
+
+		const legacyService = new NtqqSyncService({
+			dataDir,
+			assetsDir: ASSETS_DIR,
+			platform: "win32",
+			homeDir: fakeHome,
+			env: { PUBLIC: publicDir, PROGRAMDATA: join(work, "empty-progdata") },
+		});
+		const snap = await legacyService.saveConfig({ qqUin: "333333" });
+		expect(snap.status.msgDbExists).toBe(false);
+		expect(snap.status.legacyQqDetected).toBe(true);
+		expect(snap.status.legacyDbPath).toBe(legacyDbPath);
+		expect(snap.status.missingReasons[0]).toContain("旧版架构 PC QQ / TIM");
+		expect(snap.status.missingReasons[0]).toContain("Msg3.0.db");
+		expect(snap.status.missingReasons[0]).toContain("00-群聊收集/");
+
+		// extractKey 命中旧版 QQ 直接友好报错，不白跑 qq_dump_db.exe
+		await expect(legacyService.extractKey("333333")).rejects.toThrow(/旧版架构 PC QQ \/ TIM.*Msg3\.0\.db/);
+
+		// 无 nt_msg.db 且非旧版 QQ 时，extractKey 给出 D 盘自定义目录指引
+		await expect(legacyService.extractKey("444444")).rejects.toThrow(/未在默认位置找到 QQ 444444 的消息库 nt_msg\.db.*D 盘/);
+
+		// buildKeyDumpEnv 前置 assetsDir/python 到 PATH（兼容 Windows Path 键名）
+		const mockAssets = join(work, "mock-assets");
+		const mockPyDir = join(mockAssets, "python");
+		mkdirSync(mockPyDir, { recursive: true });
+		const builtEnv = buildKeyDumpEnv({ Path: "C:\\Windows\\System32" }, mockAssets, "win32");
+		expect(builtEnv.Path?.startsWith(`${mockPyDir};`)).toBe(true);
+
+		// translateKeyDumpFailure 精准翻译 EACCES / 0xC0000135 / Access is denied
+		expect(translateKeyDumpFailure({ spawnErrorCode: "EACCES" })).toContain("Windows 安全中心");
+		expect(translateKeyDumpFailure({ exitCode: -1073741515 })).toContain("msvcp140.dll");
+		expect(translateKeyDumpFailure({ exitCode: 3221225781 })).toContain("Visual C++");
+		expect(translateKeyDumpFailure({ exitCode: -1073741701 })).toContain("Visual C++");
+		expect(translateKeyDumpFailure({ stderr: "Cannot open PID 1234: Access is denied" })).toContain("以管理员身份运行");
+
+		// 端到端 mock dumper 报错场景：缺 qq_dump_db.exe（杀软误隔离提示）与 Access is denied（管理员提示）
+		const validDbDir = join(fakeHome, "Documents", "Tencent Files", "555555", "nt_qq", "nt_db");
+		mkdirSync(validDbDir, { recursive: true });
+		writeFileSync(join(validDbDir, "nt_msg.db"), Buffer.alloc(6000, 1));
+
+		const missingExeService = new NtqqSyncService({
+			dataDir: join(work, "data-missing-exe"),
+			assetsDir: mockAssets,
+			platform: "win32",
+			homeDir: fakeHome,
+			env: { PUBLIC: publicDir, PROGRAMDATA: join(work, "empty-progdata") },
+		});
+		await expect(missingExeService.extractKey("555555")).rejects.toThrow(/qq_dump_db\.exe.*Windows 安全中心/);
+
+		const deniedDumper = join(work, "denied-dumper.mjs");
+		writeFileSync(deniedDumper, 'process.stderr.write("Cannot open PID 999: Access is denied\\n"); process.exit(1);\n');
+		const deniedService = new NtqqSyncService({
+			dataDir: join(work, "data-denied"),
+			assetsDir: ASSETS_DIR,
+			platform: "win32",
+			homeDir: fakeHome,
+			env: { ...process.env, PUBLIC: publicDir, PROGRAMDATA: join(work, "empty-progdata") },
+			listQqPids: async () => [999],
+			keyDumpCommand: { bin: process.execPath, prefixArgs: [deniedDumper] },
+			keyExtractAttemptTimeoutMs: 3_000,
+			keyExtractPollIntervalMs: 30,
+		});
+		await expect(deniedService.extractKey("555555")).rejects.toThrow(/以管理员身份运行/);
 	});
 });

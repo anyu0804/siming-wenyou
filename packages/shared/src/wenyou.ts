@@ -1,5 +1,5 @@
 /**
- * Wenyou Pro 跨进程领域契约（共享纯类型与轻量解析工具；零 Electron/React/Node 依赖）。
+ * 司命 (Siming) 跨进程领域契约（共享纯类型与轻量解析工具；零 Electron/React/Node 依赖）。
  */
 
 export const WENYOU_STANDARD_DIRS = [
@@ -614,6 +614,10 @@ export interface NtqqProbeStatus {
 	dbDirAutoDetected: boolean;
 	msgDbExists: boolean;
 	groupDbExists: boolean;
+	/** 是否检测到旧版架构 PC QQ / TIM（存在 Msg3.0.db / Msg2.0.db 而无新版 NTQQ nt_msg.db） */
+	legacyQqDetected?: boolean;
+	/** 检出的旧版 QQ 数据库路径（Msg3.0.db 或 Msg2.0.db） */
+	legacyDbPath?: string | null;
 	walSizeBytes: number;
 	resolvedKeyMapPath: string | null;
 	keyMapExists: boolean;

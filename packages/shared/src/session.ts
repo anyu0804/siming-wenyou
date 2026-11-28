@@ -113,7 +113,7 @@ export interface UiState {
 	 * v10 起启动仍然是纯空会话页（与 pi 原生/Codex 一致），这里只让用户不用重选项目。
 	 */
 	lastCwd: string | null;
-	/** 是否已完成（或跳过）Wenyou Pro 首次启动引导向导；false 时开屏自动弹出两步配置向导 */
+	/** 是否已完成（或跳过）司命 (Siming) 首次启动引导向导；false 时开屏自动弹出两步配置向导 */
 	onboardingCompleted?: boolean;
 }
 

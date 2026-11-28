@@ -38,7 +38,7 @@ export function selectLocalStorage(
 	const value = env.WENYOU_AGENT_DIR ?? env.PERCHO_AGENT_DIR;
 	if (value === undefined && env.PI_CODING_AGENT_DIR !== undefined)
 		throw new Error(
-			"PERCHO_LEGACY_AGENT_ENV: Use WENYOU_AGENT_DIR (or PERCHO_AGENT_DIR) or remove PI_CODING_AGENT_DIR before starting Wenyou Pro.",
+			"PERCHO_LEGACY_AGENT_ENV: Use WENYOU_AGENT_DIR (or PERCHO_AGENT_DIR) or remove PI_CODING_AGENT_DIR before starting Siming (司命).",
 		);
 	let target = join(home, ".wenyou-pro", packaged ? (beta ? "agent-beta" : "agent") : "agent-dev");
 	if (value !== undefined) {

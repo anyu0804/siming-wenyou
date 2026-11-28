@@ -1103,7 +1103,8 @@ function buildKeyDistancesKm(burgs: readonly NormalizedBurg[], kmPerPixel: numbe
 }
 
 /**
- * 扫描工作区 05-沙盘与图集/、maps/、assets/maps/ 下的结构化地图快照（.json / .map）。
+ * 扫描工作区 05-沙盘与图集/、maps/、assets/maps/ 下的结构化地图快照（.json / .map），
+ * 以及工作区根目录顶层直属 .map 文件（根目录不扫 .json，避免误将 manifest.json/package.json 当快照）。
  * 非地图普通 JSON 静默跳过。
  */
 export async function listMapSnapshots(cwd: string): Promise<MapSnapshotSummary[]> {
@@ -1129,7 +1130,53 @@ export async function listMapSnapshots(cwd: string): Promise<MapSnapshotSummary[
 			}
 		}
 	}
-	return results.sort((a, b) => a.relPath.localeCompare(b.relPath));
+
+	// 补充扫描工作区根目录顶层直属 .map 文件（非递归，且严禁扫描根目录 .json）
+	try {
+		const realRoot = await realpath(resolve(cwd));
+		const rootEntries = await readdir(cwd, { withFileTypes: true });
+		for (const entry of rootEntries.sort((a, b) => a.name.localeCompare(b.name))) {
+			if (
+				entry.name === "private" ||
+				entry.name === ".wenyou" ||
+				entry.name === "node_modules" ||
+				entry.name === ".git"
+			) {
+				continue;
+			}
+			if (entry.isDirectory()) continue;
+			if (!entry.isFile() && !entry.isSymbolicLink()) continue;
+			const ext = extname(entry.name).toLowerCase();
+			if (ext !== ".map") continue;
+			const normalized = normalizeVaultPath(entry.name);
+			if (!normalized || seen.has(normalized) || isPrivateVaultPath(normalized)) continue;
+			seen.add(normalized);
+			try {
+				const realTarget = await resolveRealPathInsideWorkspace(cwd, normalized);
+				const realRel = normalizeVaultPath(relative(realRoot, realTarget));
+				if (isPrivateVaultPath(realRel)) continue;
+				const [info, content] = await Promise.all([stat(realTarget), readFile(realTarget, "utf8")]);
+				if (!info.isFile()) continue;
+				const parsed = parseMapSnapshotContent(content, ext, basename(normalized, ext));
+				if (!parsed) continue;
+				results.push(buildSnapshotSummary(normalized, parsed, info.size, info.mtimeMs));
+			} catch {
+				// 跳过越界符号链接或不可读文件
+			}
+		}
+	} catch {
+		// 跳过不可读工作区根目录
+	}
+
+	const bucketOf = (relPath: string): number => {
+		if (relPath.startsWith("05-沙盘与图集/")) return 0;
+		if (relPath.startsWith("maps/") || relPath.startsWith("assets/maps/")) return 1;
+		return 2;
+	};
+	return results.sort((a, b) => {
+		const diff = bucketOf(a.relPath) - bucketOf(b.relPath);
+		return diff !== 0 ? diff : a.relPath.localeCompare(b.relPath);
+	});
 }
 
 async function loadValidatedSnapshot(

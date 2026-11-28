@@ -62,6 +62,9 @@ describe("纯 Node 原生 .docx 生成器", () => {
 		expect(core).not.toContain("安钰");
 		expect(core).toContain("<dc:title>景平六年春北周整军理财疏</dc:title>");
 
+		const appProps = entries.get("docProps/app.xml")!;
+		expect(appProps).toContain("<Application>司命</Application>");
+
 		const styles = entries.get("word/styles.xml")!;
 		expect(styles).toContain('w:eastAsia="SimSun"');
 		expect(styles).toContain('w:sz w:val="21"');

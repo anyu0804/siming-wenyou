@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""Wenyou Pro bridge over the zero-dependency read-only NTQQ VFS engine.
+"""Siming (司命) bridge over the zero-dependency read-only NTQQ VFS engine.
 
 Subcommands:
   list-groups    Sync encrypted group_info.db read-only and list available QQ groups.
   pull-messages  Sync requested QQ groups incrementally via read-only VFS and export
-                 decoded UTF-8 message records as structured JSON for Wenyou Pro L0.
+                 decoded UTF-8 message records as structured JSON for Siming (司命) L0.
 
 Never writes to or locks QQ's encrypted source databases.
 """
@@ -247,7 +247,7 @@ def cmd_pull_messages(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Wenyou Pro read-only NTQQ VFS bridge")
+    parser = argparse.ArgumentParser(description="Siming (司命) read-only NTQQ VFS bridge")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_list = sub.add_parser("list-groups")

@@ -1,4 +1,4 @@
-# Read-only snapshot, invoked only after the user chooses Export update diagnostics.
+﻿# Read-only snapshot, invoked only after the user chooses Export update diagnostics.
 # No process termination, file writes/deletes, registry mutation, or policy changes.
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
@@ -12,6 +12,7 @@ $sampledFiles = 0
 try {
     $processes = @(Get-CimInstance Win32_Process | Where-Object {
         ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) -or
+        $_.Name -eq 'Siming.exe' -or $_.Name -like 'Siming-*.exe' -or $_.Name -like '司命*' -or
         $_.Name -eq 'Wenyou Pro.exe' -or $_.Name -like 'Wenyou-Pro-*.exe' -or
         $_.Name -eq 'Percho.exe' -or $_.Name -eq 'old-uninstaller.exe' -or $_.Name -eq 'percho-windows-x64.exe'
     } | Select-Object Name, ProcessId, ParentProcessId, ExecutablePath)
@@ -24,6 +25,7 @@ foreach ($root in @(
     try {
         if (Test-Path -LiteralPath $root) {
             $registrations += @(Get-ChildItem -LiteralPath $root | Get-ItemProperty | Where-Object {
+                $_.DisplayName -like 'Siming*' -or $_.DisplayName -like '司命*' -or
                 $_.DisplayName -like 'Wenyou Pro*' -or $_.DisplayName -like 'Percho*'
             } | Select-Object @{Name='RegistryRoot';Expression={$root}}, DisplayName, DisplayVersion, InstallLocation, UninstallString)
         }

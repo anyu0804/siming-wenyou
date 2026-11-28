@@ -13,7 +13,7 @@ import {
 	writeFile,
 } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type {
 	CampaignNtqqGroupBinding,
@@ -51,12 +51,52 @@ const FATAL_KEY_DUMP_PATTERNS: readonly RegExp[] = [
 	/ERROR:\s*No keys recovered/i,
 	/ERROR:\s*No QQ\.exe found/i,
 	/Cannot open PID/i,
-	/Failed to open (?:process|PID)/i,
+	/Failed to open/i,
+	/Access is denied/i,
+	/拒绝访问/i,
 	/ERROR:\s*DB dir not found/i,
 ];
 const KEY_DUMP_WAITING_RE = /Waiting for QQ to exit|press Enter to proceed/i;
 const KEY_DUMP_SAVED_RE = /Key map saved to/i;
 const KEY_DUMP_ZERO_SALTS_RE = /\b0 salts matched\b/i;
+const REG_QUERY_TIMEOUT_MS = 1_500;
+const MISSING_VCPP_EXIT_CODES = new Set([-1073741515, 3221225781, -1073741701, 3221225595]);
+const ACCESS_DENIED_RE = /Cannot open PID|Failed to open|Access is denied|拒绝访问/i;
+const WINDOWS_DRIVE_LETTERS = [
+	"D",
+	"E",
+	"F",
+	"G",
+	"H",
+	"I",
+	"J",
+	"K",
+	"L",
+	"M",
+	"N",
+	"O",
+	"P",
+	"Q",
+	"R",
+	"S",
+	"T",
+	"U",
+	"V",
+	"W",
+	"X",
+	"Y",
+	"Z",
+] as const;
+const WINDOWS_DRIVE_TEMPLATE_SUBPATHS = [
+	["Tencent Files"],
+	["Documents", "Tencent Files"],
+	["我的文档", "Tencent Files"],
+	["My Documents", "Tencent Files"],
+	["QQ", "Tencent Files"],
+	["NTQQ", "Tencent Files"],
+	["QQNT", "Tencent Files"],
+	["QQData", "Tencent Files"],
+] as const;
 
 const REQUIRED_BRIDGE_FILES = [
 	"ntqq_vfs.py",
@@ -414,8 +454,78 @@ async function atomicWriteJson(filePath: string, data: unknown): Promise<void> {
 	await rename(tmp, filePath);
 }
 
-/** 规范化用户手选目录：允许选到 QQ 根目录、<QQ号>、nt_qq / nt_qq_<hash> 或 nt_db 任意一层，自动向下定位到 nt_db */
-export function resolveCustomDbDirCandidate(rawDir: string): string {
+/** 从类似 .../<5-12位QQ号>/nt_qq/nt_db 的路径中反推 QQ 号 */
+export function extractQqUinFromDbDir(dbDir: string): string | null {
+	const parts = dbDir.split(/[\\/]+/).filter(Boolean);
+	for (let i = 0; i <= parts.length - 3; i += 1) {
+		const uin = parts[i];
+		const ntQq = parts[i + 1];
+		const ntDb = parts[i + 2];
+		if (
+			uin &&
+			ntQq &&
+			ntDb &&
+			QQ_UIN_RE.test(uin) &&
+			ntQq.toLowerCase() === "nt_qq" &&
+			ntDb.toLowerCase() === "nt_db"
+		) {
+			return uin;
+		}
+	}
+	return null;
+}
+
+function getNtqqDbDirMtimeMs(dir: string): { hasMsgDb: boolean; hasGroupDb: boolean; mtimeMs: number } {
+	const msgDbPath = join(dir, "nt_msg.db");
+	const groupDbPath = join(dir, "group_info.db");
+	const hasMsgDb = existsSync(msgDbPath);
+	const hasGroupDb = existsSync(groupDbPath);
+	let mtimeMs = 0;
+	for (const p of [msgDbPath, `${msgDbPath}-wal`, groupDbPath, `${groupDbPath}-wal`]) {
+		if (!existsSync(p)) continue;
+		try {
+			const st = statSync(p);
+			if (st.mtimeMs > mtimeMs) mtimeMs = st.mtimeMs;
+		} catch {
+			// ignore stat error
+		}
+	}
+	return { hasMsgDb, hasGroupDb, mtimeMs };
+}
+
+function resolveUnderTencentFilesRoot(rootDir: string, qqUin?: string | null): string | null {
+	const normalizedUin = qqUin?.trim();
+	if (normalizedUin && QQ_UIN_RE.test(normalizedUin)) {
+		const direct = join(rootDir, normalizedUin, "nt_qq", "nt_db");
+		if (hasNtqqDbFiles(direct)) return direct;
+	}
+	try {
+		const entries = readdirSync(rootDir, { withFileTypes: true });
+		const matches: Array<{ dir: string; hasMsgDb: boolean; mtimeMs: number; name: string }> = [];
+		for (const entry of entries) {
+			if (!QQ_UIN_RE.test(entry.name)) continue;
+			if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+			const candidate = join(rootDir, entry.name, "nt_qq", "nt_db");
+			const info = getNtqqDbDirMtimeMs(candidate);
+			if (!info.hasMsgDb && !info.hasGroupDb) continue;
+			matches.push({ dir: candidate, hasMsgDb: info.hasMsgDb, mtimeMs: info.mtimeMs, name: entry.name });
+		}
+		if (matches.length > 0) {
+			matches.sort((a, b) => {
+				if (a.hasMsgDb !== b.hasMsgDb) return a.hasMsgDb ? -1 : 1;
+				if (b.mtimeMs !== a.mtimeMs) return b.mtimeMs - a.mtimeMs;
+				return a.name.localeCompare(b.name);
+			});
+			return matches[0]!.dir;
+		}
+	} catch {
+		// ignore unreadable rootDir
+	}
+	return null;
+}
+
+/** 规范化用户手选目录：允许选到外层根、Tencent Files、<QQ号>、nt_qq / nt_qq_<hash>、nt_data 或 nt_db 任意一层，自动智能定位到 nt_db */
+export function resolveCustomDbDirCandidate(rawDir: string, qqUin?: string | null): string {
 	const trimmed = rawDir.trim();
 	if (!trimmed) return trimmed;
 	if (hasNtqqDbFiles(trimmed)) {
@@ -428,6 +538,13 @@ export function resolveCustomDbDirCandidate(rawDir: string): string {
 	const underNtQq = join(trimmed, "nt_qq", "nt_db");
 	if (hasNtqqDbFiles(underNtQq)) {
 		return underNtQq;
+	}
+	// 用户误选到与 nt_db 同级的 nt_data 时，自动检查同级 ../nt_db
+	if (basename(trimmed).toLowerCase() === "nt_data") {
+		const siblingNtDb = join(dirname(trimmed), "nt_db");
+		if (hasNtqqDbFiles(siblingNtDb)) {
+			return siblingNtDb;
+		}
 	}
 	// macOS / Linux 版 NTQQ 哈希目录结构：<dir>/nt_qq_<hash>/nt_db
 	try {
@@ -468,6 +585,15 @@ export function resolveCustomDbDirCandidate(rawDir: string): string {
 	} catch {
 		// ignore unreadable dir and fall back to original path
 	}
+	// 用户选到 Tencent Files 目录本身：<dir>/<qqUin>/nt_qq/nt_db
+	const underSelf = resolveUnderTencentFilesRoot(trimmed, qqUin);
+	if (underSelf) return underSelf;
+	// 用户选到外层根目录（如 D:\、D:\Documents、D:\QQData）：<dir>/Tencent Files/...
+	const nestedTencentFiles = join(trimmed, "Tencent Files");
+	if (existsSync(nestedTencentFiles)) {
+		const underNested = resolveUnderTencentFilesRoot(nestedTencentFiles, qqUin);
+		if (underNested) return underNested;
+	}
 	return trimmed;
 }
 
@@ -486,25 +612,208 @@ export function decodeIniBuffer(buf: Buffer): string {
 	}
 }
 
-/** 只读解析 Windows QQ UserDataInfo.ini 中的自定义 Tencent Files 根目录（若存在） */
+/** 展开 Windows 路径中的 %USERPROFILE% / %PUBLIC% 等环境变量 */
+export function expandWindowsEnvVars(raw: string, env: NodeJS.ProcessEnv, home: string): string {
+	const lookup = (name: string): string | undefined => {
+		const upper = name.toUpperCase();
+		for (const [k, v] of Object.entries(env)) {
+			if (k.toUpperCase() === upper && typeof v === "string" && v.trim()) {
+				return v;
+			}
+		}
+		if (upper === "USERPROFILE") return home;
+		if (upper === "PUBLIC") return "C:\\Users\\Public";
+		if (upper === "PROGRAMDATA") return "C:\\ProgramData";
+		return undefined;
+	};
+	return raw.replace(/%([^%]+)%/g, (full, varName: string) => {
+		const val = lookup(varName);
+		return val !== undefined ? val : full;
+	});
+}
+
+/** 解析 Windows `reg query` 输出中指定键值（仅提取 REG_SZ / REG_EXPAND_SZ） */
+export function parseWindowsRegQueryOutput(
+	stdout: string,
+	wantedNames: readonly string[],
+): Record<string, string> {
+	const wanted = new Set(wantedNames.map((n) => n.toLowerCase()));
+	const result: Record<string, string> = {};
+	for (const rawLine of stdout.split(/\r?\n/)) {
+		const match = rawLine.match(/^\s*(.+?)\s+REG_(?:EXPAND_)?SZ\s+(.+?)\s*$/i);
+		if (!match?.[1] || !match[2]) continue;
+		const key = match[1].trim().toLowerCase();
+		if (wanted.has(key)) {
+			result[key] = match[2].trim();
+		}
+	}
+	return result;
+}
+
+function runRegQueryRaw(args: string[], env: NodeJS.ProcessEnv): Promise<string | null> {
+	return new Promise((resolvePromise) => {
+		let settled = false;
+		const chunks: Buffer[] = [];
+		const child = spawn("reg", ["query", ...args], {
+			env,
+			windowsHide: true,
+			stdio: ["ignore", "pipe", "ignore"],
+		});
+		const timer = setTimeout(() => {
+			if (settled) return;
+			settled = true;
+			void killProcessTree(child).finally(() => resolvePromise(null));
+		}, REG_QUERY_TIMEOUT_MS);
+		timer.unref?.();
+
+		child.stdout?.on("data", (chunk: Buffer) => chunks.push(chunk));
+		child.on("error", () => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			resolvePromise(null);
+		});
+		child.on("close", (code) => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			if (code !== 0) {
+				resolvePromise(null);
+				return;
+			}
+			try {
+				resolvePromise(decodeIniBuffer(Buffer.concat(chunks)));
+			} catch {
+				resolvePromise(null);
+			}
+		});
+	});
+}
+
+interface WindowsShellFoldersInfo {
+	personalDirs: string[];
+	commonDocsDir: string | null;
+}
+
+let cachedWinShellFoldersPromise: Promise<WindowsShellFoldersInfo> | null = null;
+
+async function readWindowsUserShellFoldersCached(
+	env: NodeJS.ProcessEnv,
+	home: string,
+): Promise<WindowsShellFoldersInfo> {
+	if (!cachedWinShellFoldersPromise) {
+		cachedWinShellFoldersPromise = (async () => {
+			try {
+				const [hkcuOut, hklmOut] = await Promise.all([
+					runRegQueryRaw(
+						["HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders"],
+						env,
+					),
+					runRegQueryRaw(
+						[
+							"HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders",
+							"/v",
+							"Common Documents",
+						],
+						env,
+					),
+				]);
+				const personalDirs: string[] = [];
+				const seen = new Set<string>();
+				if (hkcuOut) {
+					const parsed = parseWindowsRegQueryOutput(hkcuOut, [
+						"Personal",
+						"{F42EE2D3-909F-4907-8871-4C22FC0BF756}",
+					]);
+					for (const val of Object.values(parsed)) {
+						const expanded = expandWindowsEnvVars(val, env, home).trim();
+						if (!expanded) continue;
+						const key = expanded.toLowerCase();
+						if (!seen.has(key)) {
+							seen.add(key);
+							personalDirs.push(expanded);
+						}
+					}
+				}
+				let commonDocsDir: string | null = null;
+				if (hklmOut) {
+					const parsed = parseWindowsRegQueryOutput(hklmOut, ["Common Documents"]);
+					const rawCommon = parsed["common documents"];
+					if (rawCommon) {
+						const expanded = expandWindowsEnvVars(rawCommon, env, home).trim();
+						if (expanded) commonDocsDir = expanded;
+					}
+				}
+				return { personalDirs, commonDocsDir };
+			} catch {
+				return { personalDirs: [], commonDocsDir: null };
+			}
+		})();
+	}
+	return cachedWinShellFoldersPromise;
+}
+
+/** O(1) 无递归探测非系统盘常见固定顶层 Tencent Files 模板目录（严禁全盘递归扫描） */
+export function probeWindowsDriveTemplates(driveRoots?: readonly string[]): string[] {
+	const roots = driveRoots ?? WINDOWS_DRIVE_LETTERS.map((letter) => `${letter}:\\`);
+	const found: string[] = [];
+	const seen = new Set<string>();
+	for (const driveRoot of roots) {
+		if (!driveRoot || !existsSync(driveRoot)) continue;
+		for (const segments of WINDOWS_DRIVE_TEMPLATE_SUBPATHS) {
+			const candidate = join(driveRoot, ...segments);
+			const key = candidate.toLowerCase();
+			if (seen.has(key)) continue;
+			if (existsSync(candidate)) {
+				seen.add(key);
+				found.push(candidate);
+			}
+		}
+	}
+	return found;
+}
+
+function stripSurroundingQuotes(raw: string): string {
+	const trimmed = raw.trim();
+	if (
+		trimmed.length >= 2 &&
+		((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'")))
+	) {
+		return trimmed.slice(1, -1).trim();
+	}
+	return trimmed;
+}
+
+/** 只读解析 Windows QQ UserDataInfo.ini 中的自定义 Tencent Files 根目录（兼容双引号/单引号、UserDataSavePath 与 OldVerDataPath） */
 async function readQqUserDataRootsFromIni(
 	platform: NodeJS.Platform,
 	home: string,
 	env: NodeJS.ProcessEnv,
+	extraIniPaths?: readonly string[],
 ): Promise<string[]> {
 	if (platform !== "win32") return [];
-	const iniCandidates = [
+	const programData = env.PROGRAMDATA || env.ProgramData || "C:\\ProgramData";
+	const rawIniCandidates = [
+		...(extraIniPaths ?? []),
 		join(env.PUBLIC || "C:\\Users\\Public", "Documents", "Tencent", "QQ", "UserDataInfo.ini"),
+		join(programData, "Tencent", "QQ", "UserDataInfo.ini"),
 		join(home, "Documents", "Tencent", "QQ", "UserDataInfo.ini"),
 	];
+	const seenIni = new Set<string>();
 	const roots: string[] = [];
-	for (const iniPath of iniCandidates) {
+	for (const iniPath of rawIniCandidates) {
+		const iniKey = pathDedupKey(iniPath, platform);
+		if (seenIni.has(iniKey)) continue;
+		seenIni.add(iniKey);
 		if (!existsSync(iniPath)) continue;
 		try {
 			const raw = decodeIniBuffer(await readFile(iniPath));
 			for (const line of raw.split(/\r?\n/)) {
-				const match = line.match(/^\s*UserDataSavePath\s*=\s*(.+?)\s*$/i);
-				const val = match?.[1]?.trim();
+				const match = line.match(/^\s*(?:UserDataSavePath|OldVerDataPath)\s*=\s*(.+?)\s*$/i);
+				const rawVal = match?.[1];
+				if (!rawVal) continue;
+				const unquoted = stripSurroundingQuotes(rawVal);
+				const val = expandWindowsEnvVars(unquoted, env, home).trim();
 				if (val && existsSync(val)) {
 					roots.push(join(val, "Tencent Files"));
 					roots.push(val);
@@ -524,6 +833,7 @@ export async function autoDetectNtqqDbDir(
 	const platform = options?.platform ?? process.platform;
 	const home = options?.homeDir ?? homedir();
 	const env = options?.env ?? process.env;
+	const allowSystemProbe = platform === "win32" && options?.homeDir === undefined;
 	const seen = new Set<string>();
 
 	const probeCandidate = (candidate: string): string | null => {
@@ -534,12 +844,7 @@ export async function autoDetectNtqqDbDir(
 	};
 
 	if (platform === "win32") {
-		const iniRoots = await readQqUserDataRootsFromIni(platform, home, env);
-		const bases = [
-			...iniRoots,
-			join(home, "Documents", "Tencent Files"),
-			join(home, "OneDrive", "Documents", "Tencent Files"),
-		];
+		const bases = await getNtqqRootCandidates(platform, home, env, allowSystemProbe);
 		for (const base of bases) {
 			const hit = probeCandidate(join(base, qqUin, "nt_qq", "nt_db"));
 			if (hit) return hit;
@@ -563,7 +868,7 @@ export async function autoDetectNtqqDbDir(
 		for (const base of [containerBase, appSupportBase]) {
 			const byUin = probeCandidate(join(base, qqUin, "nt_qq", "nt_db"));
 			if (byUin) return byUin;
-			const resolved = resolveCustomDbDirCandidate(base);
+			const resolved = resolveCustomDbDirCandidate(base, qqUin);
 			const byHash = probeCandidate(resolved);
 			if (byHash) return byHash;
 		}
@@ -576,7 +881,7 @@ export async function autoDetectNtqqDbDir(
 	for (const base of [xdgBase, defaultLinuxBase]) {
 		const byUin = probeCandidate(join(base, qqUin, "nt_qq", "nt_db"));
 		if (byUin) return byUin;
-		const resolved = resolveCustomDbDirCandidate(base);
+		const resolved = resolveCustomDbDirCandidate(base, qqUin);
 		const byHash = probeCandidate(resolved);
 		if (byHash) return byHash;
 	}
@@ -587,14 +892,30 @@ async function getNtqqRootCandidates(
 	platform: NodeJS.Platform,
 	home: string,
 	env: NodeJS.ProcessEnv,
+	allowSystemProbe = false,
 ): Promise<string[]> {
 	const rawBases: string[] = [];
 	if (platform === "win32") {
-		const iniRoots = await readQqUserDataRootsFromIni(platform, home, env);
+		const extraIniPaths: string[] = [];
+		const shellPersonalRoots: string[] = [];
+		if (allowSystemProbe) {
+			const shellFolders = await readWindowsUserShellFoldersCached(env, home);
+			if (shellFolders.commonDocsDir) {
+				extraIniPaths.push(join(shellFolders.commonDocsDir, "Tencent", "QQ", "UserDataInfo.ini"));
+			}
+			for (const personalDir of shellFolders.personalDirs) {
+				shellPersonalRoots.push(join(personalDir, "Tencent Files"));
+				extraIniPaths.push(join(personalDir, "Tencent", "QQ", "UserDataInfo.ini"));
+			}
+		}
+		const iniRoots = await readQqUserDataRootsFromIni(platform, home, env, extraIniPaths);
+		const driveRoots = allowSystemProbe ? probeWindowsDriveTemplates() : [];
 		rawBases.push(
 			...iniRoots,
+			...shellPersonalRoots,
 			join(home, "Documents", "Tencent Files"),
 			join(home, "OneDrive", "Documents", "Tencent Files"),
+			...driveRoots,
 		);
 	} else if (platform === "darwin") {
 		rawBases.push(
@@ -616,6 +937,128 @@ async function getNtqqRootCandidates(
 	return out;
 }
 
+function findLegacyDbFileInDir(dir: string): string | null {
+	for (const name of ["Msg3.0.db", "Msg2.0.db"]) {
+		const candidate = join(dir, name);
+		if (existsSync(candidate)) return candidate;
+	}
+	return null;
+}
+
+function formatLegacyQqGuidance(legacyDbPath: string): string {
+	const dbName = basename(legacyDbPath) || "Msg3.0.db";
+	return `检测到旧版架构 PC QQ / TIM（发现 ${dbName}，未生成新版 NTQQ 的 nt_msg.db）：一键直采仅支持新版 NT 架构电脑版 QQ（9.9+）；旧版 QQ 无需提取密钥，请直接在 QQ「消息管理器」右键目标群导出 .txt 文本放入世界目录 00-群聊收集/（自动识别编码，0 Token 入库），或升级登录新版电脑版 QQ`;
+}
+
+async function detectLegacyQqDb(params: {
+	configDbDir: string | null;
+	resolvedDbDir: string | null;
+	qqUin: string | null;
+	bases: readonly string[];
+}): Promise<string | null> {
+	const checkedDirs = new Set<string>();
+	const checkDir = (dir: string | null | undefined): string | null => {
+		if (!dir) return null;
+		const key = dir.toLowerCase();
+		if (checkedDirs.has(key)) return null;
+		checkedDirs.add(key);
+		if (!existsSync(dir)) return null;
+		// 若该目录或其子层已有新版 nt_msg.db，则不误判为旧版 QQ
+		if (existsSync(join(dir, "nt_msg.db")) || existsSync(join(dir, "nt_qq", "nt_db", "nt_msg.db"))) {
+			return null;
+		}
+		return findLegacyDbFileInDir(dir);
+	};
+
+	const scanUinSubdirs = async (rootDir: string): Promise<string | null> => {
+		if (!existsSync(rootDir)) return null;
+		try {
+			const entries = await readdir(rootDir, { withFileTypes: true });
+			for (const entry of entries) {
+				if (!QQ_UIN_RE.test(entry.name)) continue;
+				if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+				const hit = checkDir(join(rootDir, entry.name));
+				if (hit) return hit;
+			}
+		} catch {
+			// ignore unreadable dir
+		}
+		return null;
+	};
+
+	// 1. 优先检查用户手选目录及其父级/子级
+	for (const raw of [params.configDbDir, params.resolvedDbDir]) {
+		if (!raw) continue;
+		const trimmed = raw.trim();
+		if (!trimmed) continue;
+		const directHit =
+			checkDir(trimmed) || checkDir(dirname(trimmed)) || checkDir(dirname(dirname(trimmed)));
+		if (directHit) return directHit;
+		if (params.qqUin) {
+			const uinHit =
+				checkDir(join(trimmed, params.qqUin)) ||
+				checkDir(join(trimmed, "Tencent Files", params.qqUin));
+			if (uinHit) return uinHit;
+		} else {
+			const subHit =
+				(await scanUinSubdirs(trimmed)) ||
+				(await scanUinSubdirs(join(trimmed, "Tencent Files")));
+			if (subHit) return subHit;
+		}
+	}
+
+	// 2. 检查自动探测根目录
+	for (const base of params.bases) {
+		if (params.qqUin) {
+			const hit = checkDir(join(base, params.qqUin));
+			if (hit) return hit;
+		} else {
+			const subHit = await scanUinSubdirs(base);
+			if (subHit) return subHit;
+		}
+	}
+	return null;
+}
+
+/** 为 qq_dump_db.exe 构造子进程环境变量：若内置 python 目录存在则前置进 PATH 以复用 vcruntime140.dll */
+export function buildKeyDumpEnv(
+	baseEnv: NodeJS.ProcessEnv,
+	assetsDir: string | null,
+	platform: NodeJS.Platform = process.platform,
+): NodeJS.ProcessEnv {
+	const bundledPyDir = assetsDir ? join(assetsDir, "python") : null;
+	if (!bundledPyDir || !existsSync(bundledPyDir)) {
+		return baseEnv;
+	}
+	const nextEnv: NodeJS.ProcessEnv = { ...baseEnv };
+	const sep = platform === "win32" ? ";" : delimiter;
+	const existingKey = Object.keys(nextEnv).find((k) => k.toLowerCase() === "path") ?? "PATH";
+	const prevPath = nextEnv[existingKey] ?? "";
+	nextEnv[existingKey] = prevPath ? `${bundledPyDir}${sep}${prevPath}` : bundledPyDir;
+	return nextEnv;
+}
+
+/** 将 Windows 密钥提取常见底层报错翻译为小白可读指引 */
+export function translateKeyDumpFailure(info: {
+	exitCode?: number | null;
+	stdout?: string;
+	stderr?: string;
+	abortedReason?: string | null;
+	spawnErrorCode?: string | null;
+}): string | null {
+	if (info.spawnErrorCode === "EACCES" || info.spawnErrorCode === "EPERM") {
+		return "无法启动密钥提取组件 qq_dump_db.exe（可能被 Windows 安全中心 / 360 / 电脑管家误隔离或拦截，请将司命目录加入信任区并恢复文件，或直接用 00-群聊收集/ 导入 .txt 聊天记录）";
+	}
+	if (info.exitCode !== undefined && info.exitCode !== null && MISSING_VCPP_EXIT_CODES.has(info.exitCode)) {
+		return "系统缺少微软 Visual C++ 2015-2022 运行库（msvcp140.dll，0xC0000135），请安装微软官方免费 VC++ x64 运行库，或直接导出群聊 .txt 放入 00-群聊收集/";
+	}
+	const combined = `${info.stdout ?? ""}\n${info.stderr ?? ""}\n${info.abortedReason ?? ""}`;
+	if (ACCESS_DENIED_RE.test(combined)) {
+		return "权限不足无法读取 QQ 进程：你的 QQ 可能正以「管理员身份」运行，请右键「司命」选择「以管理员身份运行」提取一次密钥（保存后永久生效），或使用 .txt 离线导入";
+	}
+	return null;
+}
+
 /** 扫描本机所有 NTQQ 账号数据目录（返回含 nt_msg.db 或 group_info.db 的账号列表，按 mtimeMs 降序排列） */
 export async function detectNtqqAccounts(
 	options?: AutoDetectNtqqDbDirOptions & { keyMapEntries?: Record<string, string> },
@@ -623,8 +1066,9 @@ export async function detectNtqqAccounts(
 	const platform = options?.platform ?? process.platform;
 	const home = options?.homeDir ?? homedir();
 	const env = options?.env ?? process.env;
+	const allowSystemProbe = platform === "win32" && options?.homeDir === undefined;
 	const keyMapEntries = options?.keyMapEntries ?? {};
-	const bases = await getNtqqRootCandidates(platform, home, env);
+	const bases = await getNtqqRootCandidates(platform, home, env, allowSystemProbe);
 
 	const seenDirs = new Set<string>();
 	const byUin = new Map<string, NtqqDetectedAccount>();
@@ -875,7 +1319,7 @@ function parseRole(raw: unknown): GroupRole {
 }
 
 /**
- * Wenyou Pro 本机 NTQQ 零依赖只读 VFS 解库与按群增量同步服务。
+ * 司命 (Siming) 本机 NTQQ 零依赖只读 VFS 解库与按群增量同步服务。
  * - 永远只读访问 QQ 源加密库（nt_msg.db / group_info.db + -wal），绝不写入或锁死源库
  * - QQ 号与 key_map.json 仅存于本机用户目录（~/.wenyou-pro/ntqq/），绝不进入任何战役目录
  * - 进程内串行队列防止并发读写专属明文库
@@ -983,10 +1427,16 @@ export class NtqqSyncService {
 	}): Promise<NtqqStatusSnapshot> {
 		return this.enqueue(async () => {
 			const current = await this.loadConfig();
-			const nextQqUin = patch.qqUin !== undefined ? normalizeQqUin(patch.qqUin) : current.qqUin;
+			let nextQqUin = patch.qqUin !== undefined ? normalizeQqUin(patch.qqUin) : current.qqUin;
 			let nextDbDir: string | null;
 			if (patch.dbDir !== undefined) {
-				nextDbDir = patch.dbDir ? resolveCustomDbDirCandidate(patch.dbDir) : null;
+				nextDbDir = patch.dbDir ? resolveCustomDbDirCandidate(patch.dbDir, nextQqUin) : null;
+				if (!nextQqUin && nextDbDir) {
+					const inferredUin = extractQqUinFromDbDir(nextDbDir);
+					if (inferredUin) {
+						nextQqUin = inferredUin;
+					}
+				}
 			} else if (
 				patch.qqUin !== undefined &&
 				current.dbDir &&
@@ -1061,7 +1511,7 @@ export class NtqqSyncService {
 		let resolvedDbDir: string | null = null;
 		let dbDirAutoDetected = false;
 		if (config.dbDir) {
-			resolvedDbDir = resolveCustomDbDirCandidate(config.dbDir);
+			resolvedDbDir = resolveCustomDbDirCandidate(config.dbDir, config.qqUin);
 		} else if (config.qqUin) {
 			resolvedDbDir = await autoDetectNtqqDbDir(config.qqUin, {
 				platform,
@@ -1075,6 +1525,24 @@ export class NtqqSyncService {
 		const groupDbPath = resolvedDbDir ? join(resolvedDbDir, "group_info.db") : null;
 		const msgDbExists = Boolean(msgDbPath && existsSync(msgDbPath));
 		const groupDbExists = Boolean(groupDbPath && existsSync(groupDbPath));
+
+		let legacyDbPath: string | null = null;
+		if (!msgDbExists) {
+			const allowSystemProbe = platform === "win32" && this.homeDirOverride === undefined;
+			const bases = await getNtqqRootCandidates(
+				platform,
+				this.homeDirOverride ?? homedir(),
+				this.currentEnv,
+				allowSystemProbe,
+			);
+			legacyDbPath = await detectLegacyQqDb({
+				configDbDir: config.dbDir,
+				resolvedDbDir,
+				qqUin: config.qqUin,
+				bases,
+			});
+		}
+		const legacyQqDetected = Boolean(legacyDbPath);
 
 		let walSizeBytes = 0;
 		if (msgDbPath && existsSync(`${msgDbPath}-wal`)) {
@@ -1115,11 +1583,16 @@ export class NtqqSyncService {
 		const pythonInfo = await this.resolvePython(config, assetsDir);
 
 		const missingReasons: string[] = [];
+		if (legacyQqDetected && legacyDbPath) {
+			missingReasons.push(formatLegacyQqGuidance(legacyDbPath));
+		}
 		if (!config.qqUin && !config.dbDir) {
 			missingReasons.push("尚未填写本人 QQ 号");
 		}
-		if (!msgDbExists) {
-			missingReasons.push("未找到本机 nt_msg.db（请确认 QQ 号或手动指定 nt_db 目录）");
+		if (!msgDbExists && !legacyQqDetected) {
+			missingReasons.push(
+				"未找到本机 nt_msg.db（若你的 QQ 聊天记录存放在 D 盘等自定义位置，请点击「选择目录」选定你的 QQ 文件夹，或确认 QQ 号）",
+			);
 		}
 		if (!groupDbExists) {
 			missingReasons.push("未找到本机 group_info.db");
@@ -1167,6 +1640,8 @@ export class NtqqSyncService {
 			dbDirAutoDetected,
 			msgDbExists,
 			groupDbExists,
+			legacyQqDetected,
+			legacyDbPath,
 			walSizeBytes,
 			resolvedKeyMapPath: keyMapInfo.exists ? keyMapInfo.path : null,
 			keyMapExists: keyMapInfo.exists,
@@ -1210,7 +1685,7 @@ export class NtqqSyncService {
 			// 防止 qq_dump_db.exe 写出 key_map.json 后误以为收到回车而启动数 GB 全量原地解密！
 			const child = spawn(params.command, args, {
 				cwd: this.dataDir,
-				env: this.currentEnv,
+				env: buildKeyDumpEnv(this.currentEnv, this.resolveAssetsDir(), this.currentPlatform),
 				windowsHide: true,
 				stdio: ["pipe", "pipe", "pipe"],
 			});
@@ -1407,6 +1882,37 @@ export class NtqqSyncService {
 				await atomicWriteJson(this.configPath, effectiveConfig);
 			}
 
+			const resolvedDbDir = effectiveConfig.dbDir
+				? resolveCustomDbDirCandidate(effectiveConfig.dbDir, qqUin)
+				: await autoDetectNtqqDbDir(qqUin, {
+						platform: this.currentPlatform,
+						homeDir: this.homeDirOverride,
+						env: this.envOverride,
+					});
+
+			const msgDbExists = Boolean(resolvedDbDir && existsSync(join(resolvedDbDir, "nt_msg.db")));
+			if (!msgDbExists) {
+				const allowSystemProbe = this.currentPlatform === "win32" && this.homeDirOverride === undefined;
+				const bases = await getNtqqRootCandidates(
+					this.currentPlatform,
+					this.homeDirOverride ?? homedir(),
+					this.currentEnv,
+					allowSystemProbe,
+				);
+				const legacyDbPath = await detectLegacyQqDb({
+					configDbDir: effectiveConfig.dbDir,
+					resolvedDbDir,
+					qqUin,
+					bases,
+				});
+				if (legacyDbPath) {
+					throw new Error(formatLegacyQqGuidance(legacyDbPath));
+				}
+				throw new Error(
+					`未在默认位置找到 QQ ${qqUin} 的消息库 nt_msg.db（若你的 QQ 聊天记录存放在 D 盘等自定义位置，请先点击上方「选择目录」选定你的 QQ 文件夹，再点一键提取密钥）`,
+				);
+			}
+
 			let dumpCommand: { bin: string; prefixArgs: string[] };
 			if (this.keyDumpCommandOverride) {
 				dumpCommand = {
@@ -1417,18 +1923,12 @@ export class NtqqSyncService {
 				const assetsDir = this.resolveAssetsDir();
 				const dumpExe = assetsDir ? join(assetsDir, "qq_dump_db.exe") : null;
 				if (!dumpExe || !existsSync(dumpExe)) {
-					throw new Error("未检测到密钥提取组件 qq_dump_db.exe，请手动导入已有 key_map.json");
+					throw new Error(
+						"未检测到密钥提取组件 qq_dump_db.exe（可能被 Windows 安全中心 / 360 / 电脑管家误隔离，请将司命目录加入信任区并恢复文件），或直接将群聊导出 .txt 放入世界目录 00-群聊收集/ 导入",
+					);
 				}
 				dumpCommand = { bin: dumpExe, prefixArgs: [] };
 			}
-
-			const resolvedDbDir = effectiveConfig.dbDir
-				? resolveCustomDbDirCandidate(effectiveConfig.dbDir)
-				: await autoDetectNtqqDbDir(qqUin, {
-						platform: this.currentPlatform,
-						homeDir: this.homeDirOverride,
-						env: this.envOverride,
-					});
 
 			const targetSalts: string[] = [];
 			if (resolvedDbDir && existsSync(resolvedDbDir)) {
@@ -1462,23 +1962,50 @@ export class NtqqSyncService {
 			const accumulatedRecovered: Record<string, string> = {};
 			let scannedPidCount = 0;
 			let lastDetail = "";
+			let hadAccessDenied = false;
 			let matched = false;
 
 			for (const pid of candidatePids) {
 				if (pid !== null) scannedPidCount += 1;
 				const tmpKeyMapPath = join(this.tmpDir, `key-dump-${randomUUID().slice(0, 8)}.json`);
 				try {
-					const attempt = await this.runKeyDumpForPid({
-						command: dumpCommand.bin,
-						prefixArgs: dumpCommand.prefixArgs,
-						qqUin,
-						resolvedDbDir,
-						pid,
-						targetSalts,
-						tmpKeyMapPath,
-						timeoutMs: this.keyExtractAttemptTimeoutMs,
-						pollIntervalMs: this.keyExtractPollIntervalMs,
-					});
+					let attempt: KeyDumpAttemptResult;
+					try {
+						attempt = await this.runKeyDumpForPid({
+							command: dumpCommand.bin,
+							prefixArgs: dumpCommand.prefixArgs,
+							qqUin,
+							resolvedDbDir,
+							pid,
+							targetSalts,
+							tmpKeyMapPath,
+							timeoutMs: this.keyExtractAttemptTimeoutMs,
+							pollIntervalMs: this.keyExtractPollIntervalMs,
+						});
+					} catch (spawnErr) {
+						const errCode = (spawnErr as NodeJS.ErrnoException)?.code ?? null;
+						const friendly = translateKeyDumpFailure({ spawnErrorCode: errCode });
+						if (friendly) {
+							throw new Error(friendly);
+						}
+						throw spawnErr;
+					}
+					if (
+						attempt.exitCode !== null &&
+						MISSING_VCPP_EXIT_CODES.has(attempt.exitCode) &&
+						Object.keys(attempt.entries).length === 0
+					) {
+						throw new Error(
+							translateKeyDumpFailure({ exitCode: attempt.exitCode }) ??
+								`密钥提取组件异常退出（exit=${attempt.exitCode}）`,
+						);
+					}
+					if (
+						Object.keys(attempt.entries).length === 0 &&
+						ACCESS_DENIED_RE.test(`${attempt.stdout}\n${attempt.stderr}\n${attempt.abortedReason ?? ""}`)
+					) {
+						hadAccessDenied = true;
+					}
 					Object.assign(accumulatedRecovered, attempt.entries);
 					if (attempt.abortedReason) {
 						lastDetail = attempt.abortedReason;
@@ -1510,6 +2037,12 @@ export class NtqqSyncService {
 			}
 
 			if (!matched) {
+				if (hadAccessDenied) {
+					throw new Error(
+						translateKeyDumpFailure({ stderr: "Access is denied" }) ??
+							"权限不足无法读取 QQ 进程，请尝试以管理员身份运行司命",
+					);
+				}
 				if (targetSalts.length > 0) {
 					const scannedHint =
 						scannedPidCount > 0

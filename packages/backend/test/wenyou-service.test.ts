@@ -6,7 +6,12 @@ import { inflateRawSync } from "node:zlib";
 import type { WenyouCanvasEvent } from "@percho/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import { computeCrc32 } from "../src/wenyou/docx-builder";
-import { inferGroupMeta, ingestExternalMessages, pullQqGroupsIncremental } from "../src/wenyou/qq-ingest";
+import {
+	decodeChatTextBuffer,
+	inferGroupMeta,
+	ingestExternalMessages,
+	pullQqGroupsIncremental,
+} from "../src/wenyou/qq-ingest";
 import { WenyouService } from "../src/wenyou/service";
 import {
 	assertPathInsideWorkspace,
@@ -825,5 +830,78 @@ describe("WenyouService 端到端领域闭环", () => {
 		]);
 		const afterRepair = await service.pullQq(root, "g2");
 		expect(afterRepair.unreportedMessages.map((m) => m.sourceId)).toEqual(["leg-d3"]);
+	});
+
+	it("v0.3.0 编码自适应解码（UTF-8/UTF-16LE/UTF-16BE/GB18030）、老版 QQ 表头群名提取与多目录地图扫描", async () => {
+		const sample = "消息对象:河朔主群(900001)\n2026-11-26 09:00:00 燕王(10001)\n常平仓春粮已入库";
+
+		// 1. decodeChatTextBuffer 全编码覆盖
+		const utf8Bom = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(sample, "utf8")]);
+		expect(decodeChatTextBuffer(utf8Bom)).toBe(sample);
+
+		const utf16lePayload = Buffer.from(sample, "utf16le");
+		const utf16leBom = Buffer.concat([Buffer.from([0xff, 0xfe]), utf16lePayload]);
+		expect(decodeChatTextBuffer(utf16leBom)).toBe(sample);
+
+		const utf16bePayload = Buffer.from(utf16lePayload);
+		utf16bePayload.swap16();
+		const utf16beBom = Buffer.concat([Buffer.from([0xfe, 0xff]), utf16bePayload]);
+		expect(decodeChatTextBuffer(utf16beBom)).toBe(sample);
+
+		// GB18030/GBK 字节流（"消息对象:河朔主群"）
+		// 消(CF FB) 息(CF A2) 对(B6 D4) 象(CF F3) :(3A) 河(BA D3) 朔(CB B7) 主(D6 F7) 群(C8 BA)
+		const gbkBytes = Buffer.from([
+			0xcf, 0xfb, 0xcf, 0xa2, 0xb6, 0xd4, 0xcf, 0xf3, 0x3a, 0xba, 0xd3, 0xcb, 0xb7, 0xd6, 0xf7, 0xc8, 0xba,
+		]);
+		expect(decodeChatTextBuffer(gbkBytes)).toBe("消息对象:河朔主群");
+
+		// 2. 端到端 pullQqGroupsIncremental：GBK 导出且文件名为泛化默认名「消息记录.txt」自动还原中文、提取真实群名并升级 role
+		const root = await mkdtemp(join(tmpdir(), "wenyou-v03-ingest-maps-"));
+		tempDirs.push(root);
+		const service = new WenyouService();
+		await service.initCampaign(root, { worldTitle: "编码与地图测试", currentEra: "T1" });
+
+		// 构造完整 GBK 聊天记录字节流
+		// 2026-11-26 09:00:00 北周(10001) -> 北(B1 B1) 周(D6 DC)
+		// 正文：清源(C7 E5 D4 B4)
+		const gbkFileBuf = Buffer.concat([
+			gbkBytes,
+			Buffer.from("\r\n2026-11-26 09:00:00 ", "ascii"),
+			Buffer.from([0xb1, 0xb1, 0xd6, 0xdc]),
+			Buffer.from("(10001)\r\n", "ascii"),
+			Buffer.from([0xc7, 0xe5, 0xd4, 0xb4]),
+			Buffer.from("\r\n", "ascii"),
+		]);
+		await writeFile(join(root, "00-群聊收集", "消息记录.txt"), gbkFileBuf);
+
+		const pulled = await pullQqGroupsIncremental(root);
+		expect(pulled.newlyIngested).toBe(1);
+		expect(pulled.unreportedMessages[0]?.groupName).toBe("河朔主群");
+		expect(pulled.unreportedMessages[0]?.sender).toBe("北周");
+		expect(pulled.unreportedMessages[0]?.text).toBe("清源");
+		const cursor = pulled.cursors.find((c) => c.groupName === "河朔主群");
+		expect(cursor?.role).toBe("main");
+
+		// 3. listMaps 扫描 05-沙盘与图集（排最前）、01-设定与国力实册、根目录顶层直属图片（含 jfif/avif/tif/tiff），并跳过 private/.wenyou
+		await writeFile(join(root, "05-沙盘与图集", "z-sandbox.png"), "png", "utf8");
+		await writeFile(join(root, "01-设定与国力实册", "a-setting-map.jfif"), "jfif", "utf8");
+		await writeFile(join(root, "00-root-map.avif"), "avif", "utf8");
+		await writeFile(join(root, "root-atlas.tif"), "tif", "utf8");
+		await writeFile(join(root, "root-atlas2.tiff"), "tiff", "utf8");
+		await writeFile(join(root, "private", "secret.png"), "secret", "utf8");
+		await writeFile(join(root, ".wenyou", "internal.png"), "internal", "utf8");
+		await mkdir(join(root, "other-folder"), { recursive: true });
+		await writeFile(join(root, "other-folder", "ignored.png"), "ignored", "utf8");
+
+		const maps = await service.listMaps(root);
+		const relPaths = maps.map((m) => m.relPath);
+		expect(relPaths[0]).toBe("05-沙盘与图集/z-sandbox.png");
+		expect(relPaths).toContain("01-设定与国力实册/a-setting-map.jfif");
+		expect(relPaths).toContain("00-root-map.avif");
+		expect(relPaths).toContain("root-atlas.tif");
+		expect(relPaths).toContain("root-atlas2.tiff");
+		expect(relPaths).not.toContain("private/secret.png");
+		expect(relPaths).not.toContain(".wenyou/internal.png");
+		expect(relPaths).not.toContain("other-folder/ignored.png");
 	});
 });

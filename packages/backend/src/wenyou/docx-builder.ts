@@ -272,7 +272,7 @@ function buildAppPropsXml(): string {
 	return [
 		'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
 		'<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties">',
-		"<Application>Wenyou Pro</Application>",
+		"<Application>司命</Application>",
 		"</Properties>",
 	].join("");
 }

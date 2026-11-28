@@ -198,7 +198,7 @@ const inspectMapParams = Type.Object({
 });
 
 /**
- * Wenyou Pro 核心内联扩展：
+ * 司命 (Siming) 核心内联扩展：
  * - 注册文游专职工具（采集/回查/记忆/局势书/国策.docx生成/双屏地图/地图快照核账/按需初始化）
  * - 在文游工作区内通过 before_agent_start 单调 Append-only 注入 <=80 字极简态势头（仅首次或变化时追加，保护 100% 前缀缓存）
  */
@@ -255,7 +255,7 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 						label: "初始化文游工作区",
 						annotations: { readOnlyHint: false, idempotentHint: true },
 						description:
-							"在当前项目目录初始化标准 Wenyou Pro 文游战役目录结构（00-群聊收集 至 05-沙盘与图集、private、.wenyou 及 manifest.json）。",
+							"在当前项目目录初始化标准司命 (Siming) 文游战役目录结构（00-群聊收集 至 05-沙盘与图集、private、.wenyou 及 manifest.json）。",
 						promptSnippet: "wenyou_init_campaign({worldTitle?, currentEra?})",
 						parameters: initCampaignParams,
 						execute: async (_id, params, _sig, _upd, ctx) => {
@@ -765,13 +765,17 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 						};
 						const left = matchMap(params.leftMap) ?? maps[0];
 						const right = matchMap(params.rightMap) ?? (maps.length > 1 ? maps[maps.length - 1] : maps[0]);
+						const effectiveMode =
+							maps.length === 0 && snapshots.length > 0 && params.mode !== "pixi-sandbox"
+								? "pixi-sandbox"
+								: params.mode;
 
 						const event: WenyouCanvasEvent = {
 							kind: "open_maps",
 							cwd: workDir,
-							mode: params.mode,
+							mode: effectiveMode,
 							...(left ? { leftMapPath: left.relPath } : {}),
-							...(right && (params.mode === "side-by-side" || params.mode === "slider")
+							...(right && (effectiveMode === "side-by-side" || effectiveMode === "slider")
 								? { rightMapPath: right.relPath }
 								: {}),
 							...(params.pixiUrl ? { pixiUrl: params.pixiUrl } : {}),
@@ -782,19 +786,22 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 							snapshots.length > 0
 								? ` 另检出 ${snapshots.length} 份结构化快照，可调 wenyou_inspect_map 读取政权方位、海港、邻国与跨回合疆域差分。`
 								: "";
+						const replyText =
+							effectiveMode !== params.mode
+								? `当前工作区暂无 PNG/JPG 等静态地图图片，但检出 ${snapshots.length} 份结构化沙盘文件，已自动在右侧画布切入动态沙盘展示。${snapshotHint}`
+								: effectiveMode === "pixi-sandbox"
+									? `已在右侧画布切入 wenyou-pixi-app 沙盘模式（共检出 ${maps.length} 张静态图集）。${snapshotHint}`
+									: `已在右侧画布打开地图模式「${effectiveMode}」：左图=${left?.relPath ?? "无"}，右图=${right?.relPath ?? "无"}（共 ${maps.length} 张地图可用）。${snapshotHint}`;
 						return {
 							content: [
 								{
 									type: "text",
-									text:
-										params.mode === "pixi-sandbox"
-											? `已在右侧画布切入 wenyou-pixi-app 沙盘模式（共检出 ${maps.length} 张静态图集）。${snapshotHint}`
-											: `已在右侧画布打开地图模式「${params.mode}」：左图=${left?.relPath ?? "无"}，右图=${right?.relPath ?? "无"}（共 ${maps.length} 张地图可用）。${snapshotHint}`,
+									text: replyText,
 								},
 							],
 							details: {
 								wenyouAction: "open_maps",
-								mode: params.mode,
+								mode: effectiveMode,
 								mapCount: maps.length,
 								snapshotCount: snapshots.length,
 							},
@@ -872,6 +879,12 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 								theaterId: params.theaterId,
 								factionQuery: params.faction,
 								maxBurgs: params.maxBurgs ?? 40,
+							});
+							service.emitCanvas({
+								kind: "open_maps",
+								cwd: workDir,
+								mode: "pixi-sandbox",
+								...(activeSessionId ? { sessionId: activeSessionId } : {}),
 							});
 							const baseLabel = res.baseKind === "image" ? "静态图片底图" : "FMG 矢量";
 							const scalePart =
@@ -953,6 +966,12 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 							};
 						}
 						const diff = await service.diffMaps(workDir, fromPath, toPath, params.theaterId);
+						service.emitCanvas({
+							kind: "open_maps",
+							cwd: workDir,
+							mode: "pixi-sandbox",
+							...(activeSessionId ? { sessionId: activeSessionId } : {}),
+						});
 						const lines: string[] = [
 							diff.summaryText,
 							`对比：${diff.fromRelPath} → ${diff.toRelPath}（战区 ${diff.theaterName} / ${diff.theaterId}）`,

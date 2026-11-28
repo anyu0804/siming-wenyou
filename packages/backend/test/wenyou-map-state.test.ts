@@ -754,4 +754,46 @@ describe("map-state 纯算法与多格式解析/跨回合差分/安全边界", (
 		const finalRaw = await readFile(join(mapDir, "concurrent.json"), "utf8");
 		expect(() => JSON.parse(finalRaw)).not.toThrow();
 	});
+
+	it("v0.3.0 listMapSnapshots 扫描工作区根目录顶层 .map 但绝不扫描根目录 .json（防止误扫 manifest.json）", async () => {
+		const root = await mkdtemp(join(tmpdir(), "wenyou-map-root-scan-"));
+		tempDirs.push(root);
+		await mkdir(join(root, "05-沙盘与图集"), { recursive: true });
+
+		const fmgLines = new Array<string>(32).fill("");
+		fmgLines[0] = "1.108.0|FMG|2026|1234|1000|800|root-map";
+		fmgLines[14] = JSON.stringify([
+			{ i: 0, name: "Neutrals" },
+			{ i: 1, name: "秦国", neighbors: [], capital: 1 },
+		]);
+		fmgLines[15] = JSON.stringify([
+			{},
+			{ i: 1, name: "咸阳", x: 500, y: 400, cell: 1, state: 1, capital: 1, port: 0, population: 25 },
+		]);
+		fmgLines[18] = "10,30,35";
+		fmgLines[25] = "0,1,1";
+		await writeFile(join(root, "00-world-root.map"), fmgLines.join("\n"), "utf8");
+		await writeFile(join(root, "manifest.json"), JSON.stringify({ title: "demo" }), "utf8");
+		await writeFile(
+			join(root, "root-project.json"),
+			makeProjectV4Json({
+				statesByCell: [1, 1],
+				burgs: [{ i: 1, name: "咸阳", x: 500, y: 400, cell: 0, state: 1, capital: 1, port: 0, population: 10 }],
+				garrisons: [],
+			}),
+			"utf8",
+		);
+		await writeFile(
+			join(root, "05-沙盘与图集", "z-sandbox.json"),
+			makeProjectV4Json({
+				statesByCell: [1, 1],
+				burgs: [{ i: 1, name: "清源", x: 500, y: 400, cell: 0, state: 1, capital: 1, port: 0, population: 10 }],
+				garrisons: [],
+			}),
+			"utf8",
+		);
+
+		const snapshots = await listMapSnapshots(root);
+		expect(snapshots.map((s) => s.relPath)).toEqual(["05-沙盘与图集/z-sandbox.json", "00-world-root.map"]);
+	});
 });

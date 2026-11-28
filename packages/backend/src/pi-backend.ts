@@ -739,7 +739,7 @@ export class PiBackend {
 	private readonly extensionNotifyEmitter = new Emitter<ExtensionNotifyEvent>();
 	private readonly extensionEditorTextEmitter = new Emitter<ExtensionEditorTextEvent>();
 	private readonly wenyouCanvasEmitter = new Emitter<WenyouCanvasEvent>();
-	/** Wenyou Pro 领域服务（多群采集/L0-L2记忆/国策门禁+.docx/双屏图集/档案发包） */
+	/** 司命 (Siming) 领域服务（多群采集/L0-L2记忆/国策文书+.docx/双屏图集/档案发包） */
 	readonly wenyou = new WenyouService((event) => this.wenyouCanvasEmitter.emit(event));
 	/** MCP 运行态变化（spec §4.8.1：面板刷新用） */
 	private readonly mcpServersChangedEmitter = new Emitter<McpServersChangedPayload>();
@@ -1142,7 +1142,7 @@ export class PiBackend {
 				}),
 			);
 		}
-		// Wenyou Pro 内置文游工具链与态势感知扩展
+		// 司命 (Siming) 内置文游工具链与态势感知扩展
 		factories.push(
 			makeWenyouExtension({
 				service: this.wenyou,

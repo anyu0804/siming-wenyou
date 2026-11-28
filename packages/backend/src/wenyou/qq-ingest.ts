@@ -145,6 +145,51 @@ export function computeEvidenceFingerprint(record: {
 	return `${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
 }
 
+/** 自适应解码群聊文本字节流：依次识别 UTF-8 BOM、UTF-16LE BOM、UTF-16BE BOM，无 BOM 时严格 UTF-8 优先并自动回退 GB18030 */
+export function decodeChatTextBuffer(buf: Buffer): string {
+	if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) {
+		return new TextDecoder("utf-8").decode(buf.subarray(3));
+	}
+	if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
+		return new TextDecoder("utf-16le").decode(buf.subarray(2));
+	}
+	if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
+		return new TextDecoder("utf-16be").decode(buf.subarray(2));
+	}
+	try {
+		return new TextDecoder("utf-8", { fatal: true }).decode(buf);
+	} catch {
+		return new TextDecoder("gb18030").decode(buf);
+	}
+}
+
+function inferGroupRoleFromText(raw: string): GroupRole {
+	const lower = raw.toLowerCase();
+	if (lower.includes("主群") || lower.includes("main")) {
+		return "main";
+	}
+	if (lower.includes("骰") || lower.includes("dice")) {
+		return "dice";
+	}
+	if (lower.includes("内阁") || lower.includes("密") || lower.includes("cabinet") || lower.includes("private")) {
+		return "cabinet";
+	}
+	if (lower.includes("外交") || lower.includes("diplomacy")) {
+		return "diplomacy";
+	}
+	return "other";
+}
+
+function isGenericGroupName(name: string): boolean {
+	const trimmed = name.trim();
+	if (!trimmed) return true;
+	if (/^\d{1,12}$/.test(trimmed)) return true;
+	const lower = trimmed.toLowerCase();
+	return /^(?:消息记录|聊天记录|群聊记录|导出的?消息|新建文本文档|chat|export|log|messages?|qq[-_\s]?chat|qq[-_\s]?export)(?:[-_\s()（）\d]*)$/.test(
+		lower,
+	);
+}
+
 export function inferGroupMeta(fileName: string): {
 	groupId: string;
 	groupName: string;
@@ -157,17 +202,7 @@ export function inferGroupMeta(fileName: string): {
 		.replace(/[^a-z0-9\u4e00-\u9fa5-]+/g, "-")
 		.replace(/^-+|-+$/g, "");
 	const groupId = idMatch?.[1]?.toLowerCase() ?? (fallbackSlug || stem.toLowerCase());
-	const lower = stem.toLowerCase();
-	let role: GroupRole = "other";
-	if (lower.includes("主群") || lower.includes("main")) {
-		role = "main";
-	} else if (lower.includes("骰") || lower.includes("dice")) {
-		role = "dice";
-	} else if (lower.includes("内阁") || lower.includes("密") || lower.includes("cabinet") || lower.includes("private")) {
-		role = "cabinet";
-	} else if (lower.includes("外交") || lower.includes("diplomacy")) {
-		role = "diplomacy";
-	}
+	const role = inferGroupRoleFromText(stem);
 	const groupName = stem.replace(/[_-]group-[a-z0-9-]+$/i, "").trim() || stem;
 	return { groupId, groupName, role };
 }
@@ -182,6 +217,20 @@ function parsePlainTextMessages(
 	meta: { groupId: string; groupName: string; role: GroupRole },
 ): ParsedEvidenceCandidate[] {
 	const lines = rawText.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").split("\n");
+	// 扫描前 25 行老版 PC QQ 导出表头「消息对象: xxx」：当文件名属于泛化默认名时自动采用真实群名并复核 role
+	for (let i = 0; i < Math.min(25, lines.length); i += 1) {
+		const headerMatch = lines[i]?.trim().match(/^消息对象[:：]\s*(.+)$/);
+		if (!headerMatch?.[1]) continue;
+		const rawObj = headerMatch[1].trim();
+		const cleanedObj = rawObj.replace(/\s*[（(]\d{5,15}[)）]$/, "").trim() || rawObj;
+		if (cleanedObj && isGenericGroupName(meta.groupName)) {
+			meta.groupName = cleanedObj;
+			if (meta.role === "other") {
+				meta.role = inferGroupRoleFromText(cleanedObj);
+			}
+		}
+		break;
+	}
 	const records: ParsedEvidenceCandidate[] = [];
 	let current: { sender: string; senderId?: string; timestamp: string; body: string[] } | null = null;
 	let lastSeenDate: string | undefined;
@@ -958,17 +1007,21 @@ export async function pullQqGroupsIncremental(cwd: string, groupIdFilter?: strin
 
 	const collectDir = join(cwd, "00-群聊收集");
 	const files = await listCollectFiles(collectDir);
+	const resolvedHeaderMetaByGroup = new Map<string, { groupName: string; role: GroupRole }>();
 
 	for (const file of files) {
 		const meta = inferGroupMeta(file.relPath);
 		const ext = extname(file.absPath).toLowerCase();
 		// .json / .jsonl 可能在文件内部声明 groupId 或 chatInfo.uin，不能在读取内容前仅凭文件名跳过
 		if (groupIdFilter && ext === ".txt" && meta.groupId !== groupIdFilter) continue;
-		const content = await readFile(file.absPath, "utf8");
+		const content = decodeChatTextBuffer(await readFile(file.absPath));
 		let parsed: ParsedEvidenceCandidate[] = [];
 
 		if (ext === ".txt") {
 			parsed = parsePlainTextMessages(content, meta);
+			if (parsed.length > 0 && !isGenericGroupName(meta.groupName)) {
+				resolvedHeaderMetaByGroup.set(meta.groupId, { groupName: meta.groupName, role: meta.role });
+			}
 		} else if (ext === ".json") {
 			try {
 				const doc = JSON.parse(content) as
@@ -1056,6 +1109,16 @@ export async function pullQqGroupsIncremental(cwd: string, groupIdFilter?: strin
 		await saveEvidenceRecords(cwd, merged);
 	}
 	const updatedCursors = refreshCursorStats(merged, cursors, sourceFilesByGroup);
+	for (const [gid, headerMeta] of resolvedHeaderMetaByGroup) {
+		const cur = updatedCursors[gid];
+		if (!cur) continue;
+		if (isGenericGroupName(cur.groupName) && headerMeta.groupName) {
+			cur.groupName = headerMeta.groupName;
+		}
+		if (cur.role === "other" && headerMeta.role !== "other") {
+			cur.role = headerMeta.role;
+		}
+	}
 	await saveCursors(cwd, updatedCursors);
 
 	const unreportedMessages = computeUnreportedMessages(merged, updatedCursors, groupIdFilter);

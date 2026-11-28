@@ -571,4 +571,60 @@ describe("makeWenyouExtension 8 工具注册与画布事件闭环", () => {
 		expect(memText).toContain("无时间残缺简报");
 		expect(memText).toContain("无 sourceRefs 台账");
 	});
+
+	it("v0.3.0 无静态图但有结构化沙盘时 wenyou_open_maps 自动切入 pixi-sandbox，且 wenyou_inspect_map(inspect/diff) 同步打开右侧沙盘", async () => {
+		const root = await mkdtemp(join(tmpdir(), "wenyou-ext-sandbox-auto-"));
+		tempDirs.push(root);
+		const events: WenyouCanvasEvent[] = [];
+		const service = new WenyouService((ev) => events.push(ev));
+		await service.initCampaign(root, { worldTitle: "沙盘自动切换测试", currentEra: "T1" });
+
+		const makeFmg = (cells: string) => {
+			const lines = new Array<string>(32).fill("");
+			lines[0] = "1.108.0|FMG|2026|100|1000|800|sandbox-auto";
+			lines[14] = JSON.stringify([
+				{ i: 0, name: "Neutrals" },
+				{ i: 1, name: "北周", neighbors: [2], capital: 1 },
+				{ i: 2, name: "南楚", neighbors: [1], capital: 2 },
+			]);
+			lines[15] = JSON.stringify([
+				{},
+				{ i: 1, name: "清源城", x: 500, y: 150, cell: 0, state: 1, capital: 1, port: 0, population: 12 },
+				{ i: 2, name: "江陵港", x: 800, y: 700, cell: 2, state: 2, capital: 1, port: 1, population: 15 },
+			]);
+			lines[18] = "25,25,25";
+			lines[25] = cells;
+			return lines.join("\n");
+		};
+		await writeFile(join(root, "05-沙盘与图集", "t1.map"), makeFmg("1,1,2"), "utf8");
+		await writeFile(join(root, "05-沙盘与图集", "t2.map"), makeFmg("1,2,2"), "utf8");
+
+		const ext = makeWenyouExtension({ service, cwd: root });
+		const tools = new Map<string, ToolDefinition<any, any, any>>();
+		const fakePi = {
+			registerTool: (tool: ToolDefinition<any, any, any>) => {
+				tools.set(tool.name, tool);
+			},
+			on: () => () => {},
+		} as unknown as ExtensionAPI;
+		if (typeof ext === "function") await ext(fakePi);
+		else await ext.factory(fakePi);
+		const ctx = { cwd: root } as never;
+
+		events.length = 0;
+		const openRes = await tools.get("wenyou_open_maps")!.execute("o1", { mode: "single" }, undefined, undefined, ctx);
+		expect((openRes.details as { mode: string }).mode).toBe("pixi-sandbox");
+		expect((openRes.content[0] as { text: string }).text).toContain("自动在右侧画布切入动态沙盘展示");
+		expect(events[events.length - 1]).toMatchObject({ kind: "open_maps", cwd: root, mode: "pixi-sandbox" });
+
+		events.length = 0;
+		await tools.get("wenyou_inspect_map")!.execute("i1", { action: "inspect", target: "t1.map" }, undefined, undefined, ctx);
+		expect(events).toContainEqual({ kind: "open_maps", cwd: root, mode: "pixi-sandbox" });
+
+		events.length = 0;
+		await tools
+			.get("wenyou_inspect_map")!
+			.execute("d1", { action: "diff", target: "t1.map", compareTo: "t2.map" }, undefined, undefined, ctx);
+		expect(events).toContainEqual({ kind: "open_maps", cwd: root, mode: "pixi-sandbox" });
+	});
 });
