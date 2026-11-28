@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type TestExtendedNtqqProbeStatus = NtqqProbeStatus & {
 	keyMatchedForCurrentDb?: boolean;
+	legacyQqDetected?: boolean;
+	legacyDbPath?: string | null;
 	detectedAccounts?: Array<{
 		qqUin: string;
 		dbDir: string;
@@ -69,7 +71,12 @@ vi.mock("../settings/providers/LoginDialog", () => ({
 }));
 
 import { useUiPreferencesStore } from "../../stores/ui-preferences";
-import { slugProviderId, WelcomeOnboardingDialog } from "./WelcomeOnboardingDialog";
+import {
+	sanitizeApiKeyInput,
+	sanitizeBaseUrlInput,
+	slugProviderId,
+	WelcomeOnboardingDialog,
+} from "./WelcomeOnboardingDialog";
 
 function makeNtqqSnapshot(
 	qqUin: string | null,
@@ -160,7 +167,7 @@ describe("WelcomeOnboardingDialog", () => {
 
 		const dialog = document.body.querySelector('[role="dialog"]');
 		expect(dialog).not.toBeNull();
-		expect(dialog?.textContent).toContain("欢迎使用 Wenyou Pro");
+		expect(dialog?.textContent).toContain("欢迎使用司命");
 		expect(dialog?.textContent).toContain("DeepSeek");
 
 		// Step 1A: 填写 API Key 并保存
@@ -488,5 +495,67 @@ describe("WelcomeOnboardingDialog", () => {
 		expect(dialog?.textContent).toContain("需导入当前账号密钥");
 		expect(dialog?.textContent).toContain("请重新导入包含当前账号的 key_map.json");
 		expect(dialog?.textContent).not.toContain("点击「一键提取密钥」");
+	});
+
+	it("自动剥离 API Key 的 Bearer 前缀与换行、剥离 Base URL 末尾 /chat/completions，并支持选择目录回填反推 QQ 与旧版 QQ 三步指引", async () => {
+		expect(sanitizeApiKeyInput("  Bearer sk-abc\r\n123  ")).toBe("sk-abc123");
+		expect(sanitizeApiKeyInput("bearer   sk-xyz\n")).toBe("sk-xyz");
+		expect(sanitizeBaseUrlInput(" https://relay.example.com/v1/chat/completions/ ")).toBe(
+			"https://relay.example.com/v1",
+		);
+
+		await act(async () => {
+			root.render(<WelcomeOnboardingDialog />);
+		});
+		const dialog = document.body.querySelector('[role="dialog"]');
+		expect(dialog).not.toBeNull();
+		const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+		const keyInput = dialog?.querySelector<HTMLInputElement>('input[type="password"]');
+		const urlInput = dialog?.querySelector<HTMLInputElement>('input[type="url"]');
+		await act(async () => {
+			setter?.call(keyInput, "  Bearer sk-clean-me  ");
+			keyInput?.dispatchEvent(new Event("input", { bubbles: true }));
+			setter?.call(urlInput, "https://proxy.example.com/v1/chat/completions");
+			urlInput?.dispatchEvent(new Event("input", { bubbles: true }));
+		});
+		const saveBtn = [...(dialog?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "保存配置");
+		await act(async () => {
+			saveBtn?.click();
+		});
+		expect(settingsState.setProviderBaseUrl).toHaveBeenCalledWith(
+			"deepseek",
+			"https://proxy.example.com/v1",
+			"sk-clean-me",
+		);
+
+		// 进入第 2 步验证选择目录传 qqInput、回填自动反推的 qqUin 以及老版 QQ 三步指引
+		piMocks.wenyouNtqqPickDbDir.mockResolvedValueOnce("D:\\MockQQData\\Tencent Files\\888888\\nt_qq\\nt_db");
+		piMocks.wenyouNtqqSaveConfig.mockResolvedValueOnce(
+			makeNtqqSnapshot("888888", false, {
+				msgDbExists: false,
+				groupDbExists: false,
+				legacyQqDetected: true,
+				legacyDbPath: "D:\\MockQQData\\Tencent Files\\888888\\Msg3.0.db",
+			}),
+		);
+		const nextBtn = [...(dialog?.querySelectorAll("button") ?? [])].find((b) =>
+			b.textContent?.includes("下一步"),
+		);
+		await act(async () => {
+			nextBtn?.click();
+		});
+		expect(dialog?.textContent).toContain("老版 QQ / TIM");
+
+		const pickDirBtn = [...(dialog?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "选择目录");
+		await act(async () => {
+			pickDirBtn?.click();
+		});
+		expect(piMocks.wenyouNtqqSaveConfig).toHaveBeenCalledWith({
+			dbDir: "D:\\MockQQData\\Tencent Files\\888888\\nt_qq\\nt_db",
+		});
+		const qqInput = dialog?.querySelector<HTMLInputElement>("#wenyou-qq-uin-input");
+		expect(qqInput?.value).toBe("888888");
+		expect(dialog?.textContent).toContain("检测到旧版架构 QQ / TIM（发现 Msg3.0.db");
+		expect(dialog?.textContent).toContain("00-群聊收集/");
 	});
 });

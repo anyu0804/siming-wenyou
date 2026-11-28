@@ -7,6 +7,10 @@ import { buildDiagnosticsText } from "../lib/diagnostics";
 const DESKTOP_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 
 const AUDITED_FILES = [
+	"src/renderer/index.html",
+	"src/renderer/src/splash-dom.ts",
+	"src/renderer/src/components/chat/EmptyState.tsx",
+	"src/renderer/src/components/onboarding/WelcomeOnboardingDialog.tsx",
 	"src/renderer/src/components/startup/StorageStartup.tsx",
 	"src/renderer/src/i18n/zh.ts",
 	"src/renderer/src/i18n/en.ts",
@@ -19,6 +23,10 @@ const AUDITED_FILES = [
 const ALLOWED_PATTERNS: RegExp[] = [
 	/https:\/\/github\.com\/Jaxton07\/percho/g,
 	/Jaxton07\/percho/g,
+	/https:\/\/github\.com\/anyu0804\/wenyou-pro/g,
+	/anyu0804\/wenyou-pro/g,
+	/\.wenyou-pro\b/g,
+	/\bWENYOU_[A-Za-z0-9_]*/g,
 	/@percho\//g,
 	/\bPerchoUI\b/g,
 	/\bperchoUi\b/g,
@@ -117,7 +125,12 @@ function findDisallowedBrandHits(source: string, isHtml = false): BrandViolation
 
 	for (let idx = 0; idx < cleanedLines.length; idx++) {
 		const line = cleanedLines[idx] ?? "";
-		if (/\bpercho\b/i.test(line) || /Percho/.test(line)) {
+		if (
+			/\bpercho\b/i.test(line) ||
+			/Percho/.test(line) ||
+			/\bwenyou\s+pro\b/i.test(line) ||
+			/文游\s*pro/i.test(line)
+		) {
 			violations.push({
 				line: idx + 1,
 				snippet: (originalLines[idx] ?? "").trim(),
@@ -129,21 +142,25 @@ function findDisallowedBrandHits(source: string, isHtml = false): BrandViolation
 }
 
 describe("brand cleanliness regression guard", () => {
-	it("detects user-visible Percho leaks while allowing internal identifiers and MIT attribution", () => {
+	it("detects user-visible Percho and Wenyou Pro leaks while allowing internal identifiers and MIT attribution", () => {
 		const leakySample = [
 			'import type { AppInfo } from "@percho/shared";',
-			"// Percho comment should be ignored",
+			"// Percho and Wenyou Pro comment should be ignored",
 			'const attribution = "https://github.com/Jaxton07/percho";',
+			'const repo = "https://github.com/anyu0804/wenyou-pro";',
 			'const notice = "Built on Jaxton07/percho (MIT License)";',
-			"const runtime = [window.PerchoUI, perchoUi, __percho_flag, PERCHO_DEBUG];",
+			'const dataDir = "~/.wenyou-pro/worlds";',
+			"const runtime = [window.PerchoUI, perchoUi, __percho_flag, PERCHO_DEBUG, WENYOU_ASSET_PROTOCOL];",
 			'const bad1 = "如何开始使用 Percho？";',
 			'const bad2 = "Ask percho (agent) to write a plugin";',
 			'const bad3 = "percho-update-diagnostics-2026-01-01.json";',
 			'const bad4 = "https://example.com/percho-leak";',
+			'const bad5 = "欢迎使用 Wenyou Pro";',
+			'const bad6 = "司命 · 文游 Pro";',
 		].join("\n");
 
 		const hits = findDisallowedBrandHits(leakySample);
-		expect(hits.map((h) => h.line)).toEqual([6, 7, 8, 9]);
+		expect(hits.map((h) => h.line)).toEqual([8, 9, 10, 11, 12, 13]);
 		const jsxApostropheSample = ["<p>It's ready</p>", "// Percho comment", "<p>Percho leak</p>"].join("\n");
 		expect(findDisallowedBrandHits(jsxApostropheSample).map((h) => h.line)).toEqual([3]);
 		const pluginDocsSample = [
@@ -154,11 +171,12 @@ describe("brand cleanliness regression guard", () => {
 		].join("\n");
 		expect(findDisallowedBrandHits(pluginDocsSample, true).map((h) => h.line)).toEqual([3, 4]);
 		expect(findDisallowedBrandHits("<!-- Percho --><title>Percho Remote</title>", true)).toHaveLength(1);
-		expect(findDisallowedBrandHits("<!-- Percho --><title>Wenyou Pro Remote</title>", true)).toHaveLength(0);
+		expect(findDisallowedBrandHits("<!-- Percho --><title>Wenyou Pro Remote</title>", true)).toHaveLength(1);
+		expect(findDisallowedBrandHits("<!-- Percho --><title>Siming Remote</title>", true)).toHaveLength(0);
 	});
 
 	for (const relPath of AUDITED_FILES) {
-		it(`has zero disallowed Percho remnants in ${relPath}`, () => {
+		it(`has zero disallowed Percho or Wenyou Pro remnants in ${relPath}`, () => {
 			const fullPath = resolve(DESKTOP_ROOT, relPath);
 			const content = readFileSync(fullPath, "utf8");
 			const violations = findDisallowedBrandHits(
@@ -200,21 +218,23 @@ describe("brand cleanliness regression guard", () => {
 			resolve(DESKTOP_ROOT, "src/renderer/src/components/settings/AboutPanel.tsx"),
 			"utf8",
 		);
+		const splashContent = readFileSync(resolve(DESKTOP_ROOT, "src/renderer/src/splash-dom.ts"), "utf8");
 
-		expect(startupContent).toContain("司命 · 文游 Pro");
-		expect(diagnosticsContent).toContain('"司命 · 文游 Pro 诊断信息"');
-		expect(watchdogContent).toContain('title: "司命 · 文游 Pro"');
-		expect(appIpcContent).toContain("wenyou-pro-update-diagnostics-");
-		expect(aboutContent).toContain('"司命 · 文游 Pro"');
+		expect(startupContent).toContain(">司命<");
+		expect(diagnosticsContent).toContain('"司命诊断信息"');
+		expect(watchdogContent).toContain('title: "司命"');
+		expect(appIpcContent).toContain("siming-update-diagnostics-");
+		expect(aboutContent).toContain('"司命"');
 		expect(aboutContent).toContain("#c83e37");
 		expect(aboutContent).toContain("<svg");
 		expect(aboutContent).toContain("h-12 w-12");
+		expect(splashContent).toContain("SIMING");
 
 		const diagText = buildDiagnosticsText(
 			{ sessionId: "sess-1", sessionFile: undefined, name: "测试" },
-			{ platform: "win32", appVersion: "0.2.4" },
+			{ platform: "win32", appVersion: "0.3.0" },
 		);
-		expect(diagText.split("\n")[0]).toBe("司命 · 文游 Pro 诊断信息");
-		expect(diagText).not.toMatch(/percho/i);
+		expect(diagText.split("\n")[0]).toBe("司命诊断信息");
+		expect(diagText).not.toMatch(/percho|wenyou pro|文游 pro/i);
 	});
 });

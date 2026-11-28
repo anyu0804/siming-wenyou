@@ -7,6 +7,7 @@ import {
 	type MapSnapshotSummary,
 	PIXI_SANDBOX_PRESET_URLS,
 	type SandboxProbeResult,
+	WENYOU_ASSET_PROTOCOL,
 	WENYOU_MAP_BRIDGE_PROTOCOL,
 	WENYOU_SANDBOX_PROTOCOL,
 	type WenyouBridgeHostMessage,
@@ -48,6 +49,23 @@ function resolveMapUrl(rawCwd: string | null, item: MapAssetItem | null): string
 	return item.assetUrl;
 }
 
+function appendPreviewParam(url: string): string {
+	if (url.includes("preview=1")) return url;
+	return `${url}${url.includes("?") ? "&" : "?"}preview=1`;
+}
+
+function isWenyouAssetUrl(url: string | null): url is string {
+	return Boolean(url && url.startsWith(`${WENYOU_ASSET_PROTOCOL}://`));
+}
+
+function isSandboxLoadableSnapshot(item: MapSnapshotSummary): boolean {
+	return item.format === "wenyou-project" || item.format === "fmg-map";
+}
+
+function isStructuredMapPath(relPath: string): boolean {
+	return /\.(map|json)$/i.test(relPath);
+}
+
 function isBuiltinSandboxUrl(rawUrl: string): boolean {
 	try {
 		return new URL(rawUrl).protocol === `${WENYOU_SANDBOX_PROTOCOL}:`;
@@ -87,11 +105,19 @@ function ZoomableMapStage({
 	label,
 	viewport,
 	onViewportChange,
+	onRevealOriginal,
+	onDeleteMap,
+	hasSnapshots,
+	onSwitchToSandbox,
 }: {
 	src: string | null;
 	label: string;
 	viewport: ViewportTransform;
 	onViewportChange: (next: ViewportTransform) => void;
+	onRevealOriginal?: () => void;
+	onDeleteMap?: () => void;
+	hasSnapshots?: boolean;
+	onSwitchToSandbox?: () => void;
 }) {
 	const containerRef = useRef<HTMLDivElement | null>(null);
 	const draggingRef = useRef(false);
@@ -99,11 +125,17 @@ function ZoomableMapStage({
 	const dragOriginRef = useRef({ clientX: 0, clientY: 0, x: 0, y: 0 });
 	const viewportRef = useRef(viewport);
 	viewportRef.current = viewport;
+	const [previewFallback, setPreviewFallback] = useState(false);
+	const [previewLoaded, setPreviewLoaded] = useState(false);
 	const [loadError, setLoadError] = useState(false);
 
 	useEffect(() => {
+		setPreviewFallback(false);
+		setPreviewLoaded(false);
 		setLoadError(false);
 	}, [src]);
+
+	const effectiveSrc = src ? (previewFallback ? appendPreviewParam(src) : src) : null;
 
 	useEffect(() => {
 		const el = containerRef.current;
@@ -145,7 +177,8 @@ function ZoomableMapStage({
 	}, [finishDrag]);
 
 	const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-		if (e.button !== 0 || !src) return;
+		if (e.button !== 0 || !effectiveSrc || loadError) return;
+		if ((e.target as HTMLElement).closest("button")) return;
 		draggingRef.current = true;
 		pointerIdRef.current = e.pointerId;
 		dragOriginRef.current = {
@@ -183,25 +216,96 @@ function ZoomableMapStage({
 			className="relative flex h-full min-h-[260px] w-full flex-1 cursor-grab items-center justify-center overflow-hidden rounded-xl border border-border bg-hover/50 active:cursor-grabbing"
 			style={{ touchAction: "none" }}
 		>
-			<div className="pointer-events-none absolute top-2 left-2 z-10 rounded-md bg-canvas/85 px-2 py-0.5 text-ui-11 font-medium text-ink shadow-soft backdrop-blur-xs">
-				{label}
+			<div className="pointer-events-none absolute top-2 left-2 z-10 flex items-center gap-1.5 rounded-md bg-canvas/85 px-2 py-0.5 text-ui-11 font-medium text-ink shadow-soft backdrop-blur-xs">
+				<span>{label}</span>
+				{previewFallback && previewLoaded && !loadError && (
+					<>
+						<span className="rounded bg-hover px-1 py-0.2 text-ui-10 font-normal text-ink-dim">
+							超大图预览
+						</span>
+						{onRevealOriginal && (
+							<button
+								type="button"
+								onPointerDown={(e) => e.stopPropagation()}
+								onClick={(e) => {
+									e.stopPropagation();
+									onRevealOriginal();
+								}}
+								className="pointer-events-auto rounded border border-border bg-surface px-1.5 py-0.2 text-ui-10 font-normal text-ink-2 transition-colors hover:bg-hover hover:text-ink"
+							>
+								定位原图
+							</button>
+						)}
+					</>
+				)}
 			</div>
-			{!src ? (
+			{!effectiveSrc ? (
 				<span className="text-ui-12 text-ink-faint">未选择地图</span>
 			) : loadError ? (
-				<span className="px-4 text-center text-ui-12 text-err">地图加载失败，请确认文件位于工作区允许目录内</span>
+				<div className="flex max-w-sm flex-col items-center gap-2.5 px-4 text-center">
+					<p className="text-ui-12 font-medium text-err">地图图像过大或格式特殊，当前窗口无法直接解码</p>
+					<div className="flex flex-wrap items-center justify-center gap-2">
+						{onRevealOriginal && (
+							<button
+								type="button"
+								onPointerDown={(e) => e.stopPropagation()}
+								onClick={onRevealOriginal}
+								className="rounded-lg bg-ink px-3 py-1.5 text-ui-11 font-medium text-on-ink transition-opacity hover:opacity-90"
+							>
+								在文件夹中定位原图（用系统看图器打开）
+							</button>
+						)}
+						{onDeleteMap && (
+							<button
+								type="button"
+								onPointerDown={(e) => e.stopPropagation()}
+								onClick={onDeleteMap}
+								className="rounded-lg border border-err/40 bg-err/8 px-3 py-1.5 text-ui-11 text-err transition-colors hover:bg-err/15"
+							>
+								删除此图
+							</button>
+						)}
+						{hasSnapshots && onSwitchToSandbox && (
+							<button
+								type="button"
+								onPointerDown={(e) => e.stopPropagation()}
+								onClick={onSwitchToSandbox}
+								className="rounded-lg border border-border bg-surface px-3 py-1.5 text-ui-11 text-ink-2 transition-colors hover:bg-hover hover:text-ink"
+							>
+								切到动态沙盘
+							</button>
+						)}
+					</div>
+				</div>
 			) : (
-				<img
-					src={src}
-					alt={label}
-					draggable={false}
-					onError={() => setLoadError(true)}
-					className="h-full w-full select-none object-contain will-change-transform"
-					style={{
-						transform: `translate3d(${viewport.x}px, ${viewport.y}px, 0) scale(${viewport.scale})`,
-						transformOrigin: "center center",
-					}}
-				/>
+				<>
+					{previewFallback && !previewLoaded && (
+						<div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-canvas/55 px-4 text-center text-ui-12 text-ink-dim backdrop-blur-xs">
+							正在为超大尺寸地图生成流畅预览…
+						</div>
+					)}
+					<img
+						src={effectiveSrc}
+						alt={label}
+						draggable={false}
+						onLoad={() => {
+							if (previewFallback) setPreviewLoaded(true);
+						}}
+						onError={() => {
+							if (!previewFallback && isWenyouAssetUrl(src)) {
+								setPreviewFallback(true);
+								setPreviewLoaded(false);
+							} else {
+								setLoadError(true);
+							}
+						}}
+						className="h-full w-full select-none object-contain will-change-transform"
+						style={{
+							transform: `translate3d(${viewport.x}px, ${viewport.y}px, 0) scale(${viewport.scale})`,
+							transformOrigin: "center center",
+						}}
+					/>
+				</>
 			)}
 		</div>
 	);
@@ -215,6 +319,11 @@ function SliderCompareStage({
 	rightLabel,
 	viewport,
 	onViewportChange,
+	onRevealLeft,
+	onRevealRight,
+	onDeleteLeft,
+	hasSnapshots,
+	onSwitchToSandbox,
 }: {
 	leftSrc: string | null;
 	rightSrc: string | null;
@@ -222,10 +331,19 @@ function SliderCompareStage({
 	rightLabel: string;
 	viewport: ViewportTransform;
 	onViewportChange: (next: ViewportTransform) => void;
+	onRevealLeft?: () => void;
+	onRevealRight?: () => void;
+	onDeleteLeft?: () => void;
+	hasSnapshots?: boolean;
+	onSwitchToSandbox?: () => void;
 }) {
 	const [splitPct, setSplitPct] = useState(50);
 	const [leftDims, setLeftDims] = useState<ImageDimensions | null>(null);
 	const [rightDims, setRightDims] = useState<ImageDimensions | null>(null);
+	const [leftPreviewFallback, setLeftPreviewFallback] = useState(false);
+	const [leftPreviewLoaded, setLeftPreviewLoaded] = useState(false);
+	const [rightPreviewFallback, setRightPreviewFallback] = useState(false);
+	const [rightPreviewLoaded, setRightPreviewLoaded] = useState(false);
 	const [leftError, setLeftError] = useState(false);
 	const [rightError, setRightError] = useState(false);
 	const containerRef = useRef<HTMLDivElement | null>(null);
@@ -237,13 +355,20 @@ function SliderCompareStage({
 
 	useEffect(() => {
 		setLeftDims(null);
+		setLeftPreviewFallback(false);
+		setLeftPreviewLoaded(false);
 		setLeftError(false);
 	}, [leftSrc]);
 
 	useEffect(() => {
 		setRightDims(null);
+		setRightPreviewFallback(false);
+		setRightPreviewLoaded(false);
 		setRightError(false);
 	}, [rightSrc]);
+
+	const effectiveLeftSrc = leftSrc ? (leftPreviewFallback ? appendPreviewParam(leftSrc) : leftSrc) : null;
+	const effectiveRightSrc = rightSrc ? (rightPreviewFallback ? appendPreviewParam(rightSrc) : rightSrc) : null;
 
 	useEffect(() => {
 		const el = containerRef.current;
@@ -299,12 +424,16 @@ function SliderCompareStage({
 	};
 
 	const hasAnyError = leftError || rightError;
+	const generatingPreview =
+		(leftPreviewFallback && !leftPreviewLoaded && !leftError) ||
+		(rightPreviewFallback && !rightPreviewLoaded && !rightError);
 
 	return (
 		<div
 			ref={containerRef}
 			onPointerDown={(e) => {
 				if (e.button !== 0) return;
+				if ((e.target as HTMLElement).closest("button")) return;
 				const isSplit = (e.target as HTMLElement).closest("[data-slider-divider]") !== null;
 				draggingRef.current = isSplit ? "split" : "pan";
 				pointerIdRef.current = e.pointerId;
@@ -343,61 +472,154 @@ function SliderCompareStage({
 			className="relative flex h-full min-h-[280px] w-full flex-1 cursor-grab overflow-hidden rounded-xl border border-border bg-hover/50 active:cursor-grabbing"
 			style={{ touchAction: "none" }}
 		>
-			{rightSrc && !rightError && (
+			{effectiveRightSrc && !rightError && (
 				<div className="pointer-events-none absolute inset-0 flex items-center justify-center">
 					<img
-						src={rightSrc}
+						src={effectiveRightSrc}
 						alt={rightLabel}
 						draggable={false}
-						onLoad={(e) =>
+						onLoad={(e) => {
+							if (rightPreviewFallback) setRightPreviewLoaded(true);
 							setRightDims({
 								width: e.currentTarget.naturalWidth,
 								height: e.currentTarget.naturalHeight,
-							})
-						}
-						onError={() => setRightError(true)}
+							});
+						}}
+						onError={() => {
+							if (!rightPreviewFallback && isWenyouAssetUrl(rightSrc)) {
+								setRightPreviewFallback(true);
+								setRightPreviewLoaded(false);
+							} else {
+								setRightError(true);
+							}
+						}}
 						className="h-full w-full select-none object-contain will-change-transform"
 						style={transformStyle}
 					/>
 				</div>
 			)}
-			{leftSrc && !leftError && (
+			{effectiveLeftSrc && !leftError && (
 				<div
 					className="pointer-events-none absolute inset-0 flex items-center justify-center"
 					style={{ clipPath: `inset(0 ${100 - splitPct}% 0 0)` }}
 				>
 					<img
-						src={leftSrc}
+						src={effectiveLeftSrc}
 						alt={leftLabel}
 						draggable={false}
-						onLoad={(e) =>
+						onLoad={(e) => {
+							if (leftPreviewFallback) setLeftPreviewLoaded(true);
 							setLeftDims({
 								width: e.currentTarget.naturalWidth,
 								height: e.currentTarget.naturalHeight,
-							})
-						}
-						onError={() => setLeftError(true)}
+							});
+						}}
+						onError={() => {
+							if (!leftPreviewFallback && isWenyouAssetUrl(leftSrc)) {
+								setLeftPreviewFallback(true);
+								setLeftPreviewLoaded(false);
+							} else {
+								setLeftError(true);
+							}
+						}}
 						className="h-full w-full select-none object-contain will-change-transform"
 						style={transformStyle}
 					/>
 				</div>
 			)}
 
-			{hasAnyError && (
-				<div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center px-4 text-center text-ui-12 text-err">
-					{leftError && rightError
-						? "左右两张地图均加载失败，请检查工作区路径"
-						: leftError
-							? `左图加载失败：${leftLabel}`
-							: `右图加载失败：${rightLabel}`}
+			{generatingPreview && (
+				<div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-canvas/55 px-4 text-center text-ui-12 text-ink-dim backdrop-blur-xs">
+					正在为超大尺寸地图生成流畅预览…
 				</div>
 			)}
 
-			<div className="pointer-events-none absolute top-2 left-2 z-10 rounded-md bg-canvas/85 px-2 py-0.5 text-ui-11 font-medium text-ink shadow-soft">
-				左：{leftLabel}
+			{hasAnyError && (
+				<div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2.5 bg-canvas/75 px-4 text-center backdrop-blur-xs">
+					<p className="text-ui-12 font-medium text-err">
+						地图图像过大或格式特殊，当前窗口无法直接解码
+						{leftError && rightError
+							? ""
+							: leftError
+								? `（左图：${leftLabel}）`
+								: `（右图：${rightLabel}）`}
+					</p>
+					<div className="flex flex-wrap items-center justify-center gap-2">
+						{(leftError ? onRevealLeft : onRevealRight) && (
+							<button
+								type="button"
+								onPointerDown={(e) => e.stopPropagation()}
+								onClick={leftError ? onRevealLeft : onRevealRight}
+								className="rounded-lg bg-ink px-3 py-1.5 text-ui-11 font-medium text-on-ink transition-opacity hover:opacity-90"
+							>
+								在文件夹中定位原图（用系统看图器打开）
+							</button>
+						)}
+						{leftError && onDeleteLeft && (
+							<button
+								type="button"
+								onPointerDown={(e) => e.stopPropagation()}
+								onClick={onDeleteLeft}
+								className="rounded-lg border border-err/40 bg-err/8 px-3 py-1.5 text-ui-11 text-err transition-colors hover:bg-err/15"
+							>
+								删除此图
+							</button>
+						)}
+						{hasSnapshots && onSwitchToSandbox && (
+							<button
+								type="button"
+								onPointerDown={(e) => e.stopPropagation()}
+								onClick={onSwitchToSandbox}
+								className="rounded-lg border border-border bg-surface px-3 py-1.5 text-ui-11 text-ink-2 transition-colors hover:bg-hover hover:text-ink"
+							>
+								切到动态沙盘
+							</button>
+						)}
+					</div>
+				</div>
+			)}
+
+			<div className="pointer-events-none absolute top-2 left-2 z-10 flex items-center gap-1.5 rounded-md bg-canvas/85 px-2 py-0.5 text-ui-11 font-medium text-ink shadow-soft">
+				<span>左：{leftLabel}</span>
+				{leftPreviewFallback && leftPreviewLoaded && !leftError && (
+					<>
+						<span className="rounded bg-hover px-1 text-ui-10 font-normal text-ink-dim">超大图预览</span>
+						{onRevealLeft && (
+							<button
+								type="button"
+								onPointerDown={(e) => e.stopPropagation()}
+								onClick={(e) => {
+									e.stopPropagation();
+									onRevealLeft();
+								}}
+								className="pointer-events-auto rounded border border-border bg-surface px-1.5 text-ui-10 font-normal text-ink-2 hover:bg-hover hover:text-ink"
+							>
+								定位原图
+							</button>
+						)}
+					</>
+				)}
 			</div>
-			<div className="pointer-events-none absolute top-2 right-2 z-10 rounded-md bg-canvas/85 px-2 py-0.5 text-ui-11 font-medium text-ink shadow-soft">
-				右：{rightLabel}
+			<div className="pointer-events-none absolute top-2 right-2 z-10 flex items-center gap-1.5 rounded-md bg-canvas/85 px-2 py-0.5 text-ui-11 font-medium text-ink shadow-soft">
+				<span>右：{rightLabel}</span>
+				{rightPreviewFallback && rightPreviewLoaded && !rightError && (
+					<>
+						<span className="rounded bg-hover px-1 text-ui-10 font-normal text-ink-dim">超大图预览</span>
+						{onRevealRight && (
+							<button
+								type="button"
+								onPointerDown={(e) => e.stopPropagation()}
+								onClick={(e) => {
+									e.stopPropagation();
+									onRevealRight();
+								}}
+								className="pointer-events-auto rounded border border-border bg-surface px-1.5 text-ui-10 font-normal text-ink-2 hover:bg-hover hover:text-ink"
+							>
+								定位原图
+							</button>
+						)}
+					</>
+				)}
 			</div>
 
 			{aspectInfo?.mismatched && (
@@ -463,6 +685,7 @@ export function AtlasComparePanel() {
 	const [diffError, setDiffError] = useState<string | null>(null);
 	const [selectedSandboxSnapshot, setSelectedSandboxSnapshot] = useState<string>("");
 	const [importingFile, setImportingFile] = useState(false);
+	const [deletingAsset, setDeletingAsset] = useState(false);
 
 	// Pixi 沙盘探测与双向桥接状态
 	const [pixiDraftUrl, setPixiDraftUrl] = useState(pixiUrl);
@@ -483,6 +706,9 @@ export function AtlasComparePanel() {
 	const autoRestoreSeqRef = useRef(0);
 	const loadSnapshotSeqRef = useRef(0);
 	const pendingExportRef = useRef(false);
+	const pendingResetRef = useRef(false);
+	const pendingSnapshotLoadRef = useRef<{ targetCwd: string | null; relPath: string } | null>(null);
+	const autoSwitchedSandboxWorldsRef = useRef<Set<string>>(new Set());
 	const pendingImageTheaterRef = useRef<{
 		targetCwd: string | null;
 		name: string;
@@ -518,6 +744,7 @@ export function AtlasComparePanel() {
 			bridgeTimerRef.current = window.setTimeout(() => {
 				bridgeTimerRef.current = null;
 				pendingExportRef.current = false;
+				pendingResetRef.current = false;
 				setBridgeBusy(false);
 				setBridgeStatus(timeoutMessage);
 			}, 8000);
@@ -535,6 +762,8 @@ export function AtlasComparePanel() {
 		autoRestoreSeqRef.current += 1;
 		loadSnapshotSeqRef.current += 1;
 		pendingImageTheaterRef.current = null;
+		pendingSnapshotLoadRef.current = null;
+		pendingResetRef.current = false;
 		queuedAutosaveRef.current = null;
 		pendingExportRef.current = false;
 		silentAutoLoadRef.current = false;
@@ -576,9 +805,11 @@ export function AtlasComparePanel() {
 					? prev
 					: (list[list.length - 1]?.relPath ?? list[0]?.relPath ?? ""),
 			);
-			const jsonList = list.filter((s) => s.format === "wenyou-project");
+			const loadableList = list.filter(isSandboxLoadableSnapshot);
 			setSelectedSandboxSnapshot((prev) =>
-				prev && jsonList.some((s) => s.relPath === prev) ? prev : (jsonList[jsonList.length - 1]?.relPath ?? ""),
+				prev && loadableList.some((s) => s.relPath === prev)
+					? prev
+					: (loadableList[loadableList.length - 1]?.relPath ?? ""),
 			);
 		} catch {
 			if (seq !== snapshotsSeqRef.current || cwdRef.current !== targetCwd) return;
@@ -648,33 +879,82 @@ export function AtlasComparePanel() {
 		setRightMapPath(l);
 	};
 
-	const handleImportMapFile = async () => {
-		if (!rawCwd || !localWorkspace || importingFile) return;
-		const requestCwd = cwd;
-		const requestRawCwd = rawCwd;
-		const requestWorldGen = worldGenRef.current;
-		setImportingFile(true);
-		try {
-			const imported = await getPi().wenyouImportMapFileDialog({ cwd: requestRawCwd });
-			if (!mountedRef.current || !imported) return;
-			pushExtensionToast("info", `已导入至 ${imported.relPath}`, "Wenyou Pro");
-			if (cwdRef.current !== requestCwd || worldGenRef.current !== requestWorldGen) return;
-			await refreshOverview(requestCwd, { silent: true });
-			if (!mountedRef.current || cwdRef.current !== requestCwd || worldGenRef.current !== requestWorldGen) {
-				return;
+	const handleRevealMapFile = useCallback(
+		async (relPath: string | null | undefined) => {
+			if (!rawCwd || !localWorkspace || !relPath) return;
+			try {
+				await getPi().wenyouRevealFile({ cwd: rawCwd, relPath });
+			} catch (error) {
+				pushExtensionToast(
+					"error",
+					`定位地图文件失败：${error instanceof Error ? error.message : String(error)}`,
+					"司命",
+				);
 			}
-			await reloadSnapshots();
-		} catch (error) {
-			if (!mountedRef.current) return;
-			pushExtensionToast(
-				"error",
-				`导入地图失败：${error instanceof Error ? error.message : String(error)}`,
-				"Wenyou Pro",
-			);
-		} finally {
-			if (mountedRef.current) setImportingFile(false);
-		}
-	};
+		},
+		[rawCwd, localWorkspace],
+	);
+
+	const handleTrashMapAsset = useCallback(
+		async (relPath: string | null | undefined, kind: "map" | "snapshot") => {
+			if (!rawCwd || !localWorkspace || !relPath || deletingAsset) return;
+			const requestCwd = cwd;
+			const requestRawCwd = rawCwd;
+			const requestWorldGen = worldGenRef.current;
+			setDeletingAsset(true);
+			try {
+				const res = await getPi().wenyouTrashMapAssetDialog({ cwd: requestRawCwd, relPath });
+				if (!mountedRef.current || !res?.trashed) return;
+				if (kind === "map") {
+					const remaining = maps.filter((m) => m.relPath !== relPath);
+					const fallbackPath = remaining[0]?.relPath ?? null;
+					if (leftMapPath === relPath || leftMap?.relPath === relPath) {
+						setLeftMapPath(fallbackPath);
+					}
+					if (rightMapPath === relPath || rightMap?.relPath === relPath) {
+						setRightMapPath(remaining[1]?.relPath ?? fallbackPath);
+					}
+					pushExtensionToast("info", "已将地图移入回收站", "司命");
+				} else {
+					if (selectedSandboxSnapshot === relPath) {
+						setSelectedSandboxSnapshot("");
+					}
+					pushExtensionToast("info", "已将快照移入回收站", "司命");
+				}
+				if (cwdRef.current !== requestCwd || worldGenRef.current !== requestWorldGen) return;
+				await refreshOverview(requestCwd, { silent: true });
+				if (!mountedRef.current || cwdRef.current !== requestCwd || worldGenRef.current !== requestWorldGen) {
+					return;
+				}
+				await reloadSnapshots();
+			} catch (error) {
+				if (!mountedRef.current) return;
+				pushExtensionToast(
+					"error",
+					`删除文件失败：${error instanceof Error ? error.message : String(error)}`,
+					"司命",
+				);
+			} finally {
+				if (mountedRef.current) setDeletingAsset(false);
+			}
+		},
+		[
+			rawCwd,
+			localWorkspace,
+			deletingAsset,
+			cwd,
+			maps,
+			leftMapPath,
+			rightMapPath,
+			leftMap?.relPath,
+			rightMap?.relPath,
+			selectedSandboxSnapshot,
+			setLeftMapPath,
+			setRightMapPath,
+			refreshOverview,
+			reloadSnapshots,
+		],
+	);
 
 	const sanitizedPixiUrl = useMemo(() => sanitizePixiSandboxUrl(pixiUrl), [pixiUrl]);
 	sandboxSessionKeyRef.current = `${cwd ?? ""}::${sanitizedPixiUrl ?? ""}::${pixiNonce}::${mapMode}`;
@@ -754,6 +1034,130 @@ export function AtlasComparePanel() {
 		[targetOrigin],
 	);
 
+	const dispatchLoadSnapshotByPath = useCallback(
+		async (requestCwd: string, requestRelPath: string, options?: { silent?: boolean }) => {
+			const requestWorldGen = worldGenRef.current;
+			const requestSeq = ++loadSnapshotSeqRef.current;
+			const requestSessionKey = sandboxSessionKeyRef.current;
+			const isStale = () =>
+				!mountedRef.current ||
+				cwdRef.current !== requestCwd ||
+				worldGenRef.current !== requestWorldGen ||
+				loadSnapshotSeqRef.current !== requestSeq ||
+				sandboxSessionKeyRef.current !== requestSessionKey;
+			setBridgeBusy(true);
+			try {
+				const raw = await getExecutionApi(requestCwd).wenyouReadMapSnapshotRaw({
+					cwd: requestCwd,
+					relPath: requestRelPath,
+				});
+				// 异步读取期间若已切换世界、卸载或重建沙盘，立即中止，绝不向新世界 iframe 发送 forceOverwrite load_project
+				if (isStale()) return;
+				silentAutoLoadRef.current = options?.silent === true;
+				const ok = sendHostMessage({
+					protocol: WENYOU_MAP_BRIDGE_PROTOCOL,
+					type: "load_project",
+					requestId: `load-${Date.now()}`,
+					payload: {
+						fileName: raw.fileName,
+						projectJson: raw.content,
+						forceOverwrite: true,
+					},
+				});
+				if (!ok) {
+					silentAutoLoadRef.current = false;
+					setBridgeBusy(false);
+					if (!options?.silent) {
+						pushExtensionToast("warning", "沙盘尚未就绪，无法发送快照", "司命");
+					}
+					return;
+				}
+				setBridgeStatus(`正在载入 ${raw.fileName}…`);
+				armBridgeTimeout("载入快照超时，请确认沙盘已更新至支持桥接的版本");
+			} catch (error) {
+				if (isStale()) return;
+				silentAutoLoadRef.current = false;
+				clearBridgeTimer();
+				setBridgeBusy(false);
+				if (!options?.silent) {
+					pushExtensionToast(
+						"error",
+						`读取快照失败：${error instanceof Error ? error.message : String(error)}`,
+						"司命",
+					);
+				}
+			}
+		},
+		[sendHostMessage, armBridgeTimeout, clearBridgeTimer],
+	);
+
+	const ensureSandboxUrlReady = useCallback(() => {
+		if (!sanitizedPixiUrl || (!isBuiltinSandbox && isHttpTarget && activeProbe?.reachable !== true)) {
+			setPixiUrl(BUILTIN_PIXI_SANDBOX_URL);
+			setPixiDraftUrl(BUILTIN_PIXI_SANDBOX_URL);
+		}
+	}, [sanitizedPixiUrl, isBuiltinSandbox, isHttpTarget, activeProbe?.reachable, setPixiUrl]);
+
+	const openSnapshotInSandbox = useCallback(
+		(relPath: string) => {
+			if (!cwd || !relPath) return;
+			setSelectedSandboxSnapshot(relPath);
+			ensureSandboxUrlReady();
+			if (mapMode === "pixi-sandbox" && bridgeReadyRef.current) {
+				pendingSnapshotLoadRef.current = null;
+				void dispatchLoadSnapshotByPath(cwd, relPath);
+			} else {
+				pendingSnapshotLoadRef.current = { targetCwd: cwd, relPath };
+				setMapMode("pixi-sandbox");
+			}
+		},
+		[cwd, mapMode, ensureSandboxUrlReady, dispatchLoadSnapshotByPath, setMapMode],
+	);
+
+	const handleImportMapFile = async () => {
+		if (!rawCwd || !localWorkspace || importingFile) return;
+		const requestCwd = cwd;
+		const requestRawCwd = rawCwd;
+		const requestWorldGen = worldGenRef.current;
+		setImportingFile(true);
+		try {
+			const imported = await getPi().wenyouImportMapFileDialog({ cwd: requestRawCwd });
+			if (!mountedRef.current || !imported) return;
+			pushExtensionToast("info", `已导入至 ${imported.relPath}`, "司命");
+			if (cwdRef.current !== requestCwd || worldGenRef.current !== requestWorldGen) return;
+			await refreshOverview(requestCwd, { silent: true });
+			if (!mountedRef.current || cwdRef.current !== requestCwd || worldGenRef.current !== requestWorldGen) {
+				return;
+			}
+			await reloadSnapshots();
+			if (!mountedRef.current || cwdRef.current !== requestCwd || worldGenRef.current !== requestWorldGen) {
+				return;
+			}
+			if (isStructuredMapPath(imported.relPath)) {
+				setSelectedSandboxSnapshot(imported.relPath);
+				ensureSandboxUrlReady();
+				if (mapMode === "pixi-sandbox" && bridgeReadyRef.current && requestCwd) {
+					pendingSnapshotLoadRef.current = null;
+					void dispatchLoadSnapshotByPath(requestCwd, imported.relPath);
+				} else {
+					pendingSnapshotLoadRef.current = { targetCwd: requestCwd, relPath: imported.relPath };
+					setMapMode("pixi-sandbox");
+				}
+			} else {
+				setLeftMapPath(imported.relPath);
+			}
+		} catch (error) {
+			if (!mountedRef.current) return;
+			pushExtensionToast(
+				"error",
+				`导入地图失败：${error instanceof Error ? error.message : String(error)}`,
+				"司命",
+			);
+		} finally {
+			if (mountedRef.current) setImportingFile(false);
+		}
+	};
+
 	const dispatchCreateImageTheater = useCallback(
 		(req: {
 			name: string;
@@ -829,7 +1233,9 @@ export function AtlasComparePanel() {
 				cwdRef.current !== targetCwd ||
 				worldGenRef.current !== requestWorldGen ||
 				sandboxSessionKeyRef.current !== requestSessionKey ||
-				Boolean(pendingImageTheaterRef.current);
+				Boolean(pendingImageTheaterRef.current) ||
+				Boolean(pendingSnapshotLoadRef.current) ||
+				pendingResetRef.current;
 			try {
 				const list = await getExecutionApi(targetCwd).wenyouListMapSnapshots({ cwd: targetCwd });
 				if (isStale()) return;
@@ -838,10 +1244,10 @@ export function AtlasComparePanel() {
 						s.format === "wenyou-project" &&
 						(s.relPath === "05-沙盘与图集/active-sandbox.json" || s.name === "active-sandbox"),
 				);
-				const latestProject = [...list]
-					.filter((s) => s.format === "wenyou-project")
+				const latestLoadable = [...list]
+					.filter(isSandboxLoadableSnapshot)
 					.sort((a, b) => b.modifiedAt - a.modifiedAt)[0];
-				const target = activeFile ?? latestProject;
+				const target = activeFile ?? latestLoadable;
 				if (!target) return;
 				const raw = await getExecutionApi(targetCwd).wenyouReadMapSnapshotRaw({
 					cwd: targetCwd,
@@ -912,52 +1318,7 @@ export function AtlasComparePanel() {
 
 	const handleLoadSnapshotToSandbox = async () => {
 		if (!cwd || !selectedSandboxSnapshot || bridgeBusy) return;
-		const requestCwd = cwd;
-		const requestRelPath = selectedSandboxSnapshot;
-		const requestWorldGen = worldGenRef.current;
-		const requestSeq = ++loadSnapshotSeqRef.current;
-		const requestSessionKey = sandboxSessionKeyRef.current;
-		const isStale = () =>
-			!mountedRef.current ||
-			cwdRef.current !== requestCwd ||
-			worldGenRef.current !== requestWorldGen ||
-			loadSnapshotSeqRef.current !== requestSeq ||
-			sandboxSessionKeyRef.current !== requestSessionKey;
-		setBridgeBusy(true);
-		try {
-			const raw = await getExecutionApi(requestCwd).wenyouReadMapSnapshotRaw({
-				cwd: requestCwd,
-				relPath: requestRelPath,
-			});
-			// 异步读取期间若已切换世界、卸载或重建沙盘，立即中止，绝不向新世界 iframe 发送 forceOverwrite load_project
-			if (isStale()) return;
-			const ok = sendHostMessage({
-				protocol: WENYOU_MAP_BRIDGE_PROTOCOL,
-				type: "load_project",
-				requestId: `load-${Date.now()}`,
-				payload: {
-					fileName: raw.fileName,
-					projectJson: raw.content,
-					forceOverwrite: true,
-				},
-			});
-			if (!ok) {
-				setBridgeBusy(false);
-				pushExtensionToast("warning", "沙盘尚未就绪，无法发送快照", "Wenyou Pro");
-				return;
-			}
-			setBridgeStatus(`正在载入 ${raw.fileName}…`);
-			armBridgeTimeout("载入快照超时，请确认沙盘已更新至支持桥接的版本");
-		} catch (error) {
-			if (isStale()) return;
-			clearBridgeTimer();
-			setBridgeBusy(false);
-			pushExtensionToast(
-				"error",
-				`读取快照失败：${error instanceof Error ? error.message : String(error)}`,
-				"Wenyou Pro",
-			);
-		}
+		await dispatchLoadSnapshotByPath(cwd, selectedSandboxSnapshot);
 	};
 
 	const handleExportSandboxToWorkspace = () => {
@@ -972,11 +1333,53 @@ export function AtlasComparePanel() {
 		if (!ok) {
 			pendingExportRef.current = false;
 			setBridgeBusy(false);
-			pushExtensionToast("warning", "沙盘尚未连接", "Wenyou Pro");
+			pushExtensionToast("warning", "沙盘尚未连接", "司命");
 			return;
 		}
 		setBridgeStatus("正在从沙盘导出工程…");
 		armBridgeTimeout("导出工程超时，请确认沙盘已更新至支持桥接的版本");
+	};
+
+	const handleResetSandbox = () => {
+		if (bridgeBusy) return;
+		const restoreKey = `${cwd ?? ""}::${sanitizedPixiUrl ?? ""}::${pixiNonce}`;
+		autoRestoreSeqRef.current += 1;
+		autoRestoredKeyRef.current = restoreKey;
+		pendingSnapshotLoadRef.current = null;
+		pendingImageTheaterRef.current = null;
+		pendingResetRef.current = true;
+		setBridgeBusy(true);
+		const ok = sendHostMessage({
+			protocol: WENYOU_MAP_BRIDGE_PROTOCOL,
+			type: "reset_sandbox",
+			requestId: `reset-${Date.now()}`,
+		});
+		if (!ok) {
+			pendingResetRef.current = false;
+			setBridgeBusy(false);
+			pushExtensionToast("warning", "沙盘尚未连接", "司命");
+			return;
+		}
+		setBridgeStatus("正在清空沙盘…");
+		armBridgeTimeout("清空沙盘超时，请稍后重试");
+		if (
+			localWorkspace &&
+			rawCwd &&
+			snapshots.some((s) => s.relPath === "05-沙盘与图集/active-sandbox.json")
+		) {
+			void getPi()
+				.wenyouTrashMapAssetDialog({
+					cwd: rawCwd,
+					relPath: "05-沙盘与图集/active-sandbox.json",
+					silent: true,
+				})
+				.then((res) => {
+					if (res?.trashed && mountedRef.current) {
+						void reloadSnapshots();
+					}
+				})
+				.catch(() => undefined);
+		}
 	};
 
 	useEffect(() => {
@@ -1005,6 +1408,16 @@ export function AtlasComparePanel() {
 				case "pong": {
 					setBridgeReady(true);
 					postBridgeContext(true);
+					if (pendingResetRef.current && data.type === "ready") {
+						clearBridgeTimer();
+						pendingResetRef.current = false;
+						setBridgeBusy(false);
+						setSelectionHint(null);
+						autoRestoredKeyRef.current = restoreKey;
+						setBridgeStatus("已清空当前沙盘");
+						pushExtensionToast("info", "已清空当前沙盘", "司命");
+						break;
+					}
 					const mapPart = data.payload.mapName ? ` · ${data.payload.mapName}` : "";
 					setBridgeStatus(`已握手 v${data.payload.version}${mapPart}`);
 					if (pendingImageTheaterRef.current) {
@@ -1013,6 +1426,13 @@ export function AtlasComparePanel() {
 						if (req.targetCwd === cwdRef.current) {
 							autoRestoredKeyRef.current = restoreKey;
 							dispatchCreateImageTheater(req);
+						}
+					} else if (pendingSnapshotLoadRef.current) {
+						const req = pendingSnapshotLoadRef.current;
+						pendingSnapshotLoadRef.current = null;
+						if (req.targetCwd && req.targetCwd === cwdRef.current) {
+							autoRestoredKeyRef.current = restoreKey;
+							void dispatchLoadSnapshotByPath(req.targetCwd, req.relPath);
 						}
 					} else if (
 						data.type === "ready" &&
@@ -1039,13 +1459,13 @@ export function AtlasComparePanel() {
 						const name = data.payload.mapName || data.payload.activeMapId || "快照";
 						setBridgeStatus(wasAutoLoad ? `已自动恢复沙盘：${name}` : `已载入沙盘：${name}`);
 						if (!wasAutoLoad) {
-							pushExtensionToast("info", `已载入沙盘：${name}`, "Wenyou Pro");
+							pushExtensionToast("info", `已载入沙盘：${name}`, "司命");
 						}
 					} else {
 						const reason = data.payload.error || "未知错误";
 						setBridgeStatus(`载入失败：${reason}`);
 						if (!wasAutoLoad) {
-							pushExtensionToast("error", `沙盘载入失败：${reason}`, "Wenyou Pro");
+							pushExtensionToast("error", `沙盘载入失败：${reason}`, "司命");
 						}
 					}
 					if (pendingImageTheaterRef.current) {
@@ -1064,11 +1484,11 @@ export function AtlasComparePanel() {
 						const name = data.payload.mapName || data.payload.activeMapId || "图片战区";
 						const cellPart = typeof data.payload.cellCount === "number" ? `（${data.payload.cellCount} 格）` : "";
 						setBridgeStatus(`已导入图片沙盘：${name}${cellPart}`);
-						pushExtensionToast("info", `已将「${name}」载入动态沙盘${cellPart}`, "Wenyou Pro");
+						pushExtensionToast("info", `已将「${name}」载入动态沙盘${cellPart}`, "司命");
 					} else {
 						const reason = data.payload.error || "未知错误";
 						setBridgeStatus(`导入图片失败：${reason}`);
-						pushExtensionToast("error", `导入图片沙盘失败：${reason}`, "Wenyou Pro");
+						pushExtensionToast("error", `导入图片沙盘失败：${reason}`, "司命");
 					}
 					break;
 				}
@@ -1087,7 +1507,7 @@ export function AtlasComparePanel() {
 					if (!data.payload.ok || !data.payload.projectJson) {
 						const reason = data.payload.error || "沙盘未返回工程数据";
 						setBridgeStatus(`导出失败：${reason}`);
-						pushExtensionToast("error", `沙盘导出失败：${reason}`, "Wenyou Pro");
+						pushExtensionToast("error", `沙盘导出失败：${reason}`, "司命");
 						break;
 					}
 					if (!shouldSave || !cwd || !matchesWorkspaceKey(data.payload.workspaceKey)) break;
@@ -1105,7 +1525,7 @@ export function AtlasComparePanel() {
 								return;
 							}
 							setBridgeStatus(`已存回 ${saved.relPath}`);
-							pushExtensionToast("info", `沙盘工程已存回 ${saved.relPath}`, "Wenyou Pro");
+							pushExtensionToast("info", `沙盘工程已存回 ${saved.relPath}`, "司命");
 							await refreshOverview(targetCwd, { silent: true });
 							if (!mountedRef.current || cwdRef.current !== targetCwd || worldGenRef.current !== exportWorldGen) {
 								return;
@@ -1118,7 +1538,7 @@ export function AtlasComparePanel() {
 							}
 							const msg = err instanceof Error ? err.message : String(err);
 							setBridgeStatus(`存回失败：${msg}`);
-							pushExtensionToast("error", `存回工作区失败：${msg}`, "Wenyou Pro");
+							pushExtensionToast("error", `存回工作区失败：${msg}`, "司命");
 						});
 					break;
 				}
@@ -1157,6 +1577,7 @@ export function AtlasComparePanel() {
 		reloadSnapshots,
 		clearBridgeTimer,
 		dispatchCreateImageTheater,
+		dispatchLoadSnapshotByPath,
 		attemptAutoRestoreSnapshot,
 		flushAutosave,
 		postBridgeContext,
@@ -1169,10 +1590,18 @@ export function AtlasComparePanel() {
 		{ id: "pixi-sandbox", label: "动态沙盘" },
 	];
 
-	const jsonSnapshots = useMemo(
-		() => snapshots.filter((s) => s.format === "wenyou-project"),
-		[snapshots],
-	);
+	const loadableSnapshots = useMemo(() => snapshots.filter(isSandboxLoadableSnapshot), [snapshots]);
+
+	// 当某世界仅有结构化 .map/.json 沙盘地图而无静态图片时，首次进入自动切到动态沙盘
+	useEffect(() => {
+		if (!cwd || overview === null) return;
+		if (maps.length === 0 && loadableSnapshots.length > 0 && !autoSwitchedSandboxWorldsRef.current.has(cwd)) {
+			autoSwitchedSandboxWorldsRef.current.add(cwd);
+			if (mapMode !== "pixi-sandbox") {
+				setMapMode("pixi-sandbox");
+			}
+		}
+	}, [cwd, overview, maps.length, loadableSnapshots.length, mapMode, setMapMode]);
 
 	const leftSrc = resolveMapUrl(rawCwd, leftMap);
 	const rightSrc = resolveMapUrl(rawCwd, rightMap);
@@ -1374,22 +1803,58 @@ export function AtlasComparePanel() {
 					)}
 				</div>
 			) : (
-				maps.length > 0 && (
+				(maps.length > 0 || loadableSnapshots.length > 0) && (
 					<div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-hover/35 px-4 py-2">
 						<select
 							aria-label="选择主图或左侧地图"
 							value={leftMap?.relPath ?? ""}
-							onChange={(e) => setLeftMapPath(e.target.value)}
+							onChange={(e) => {
+								const nextVal = e.target.value;
+								if (nextVal.startsWith("snapshot:")) {
+									openSnapshotInSandbox(nextVal.slice("snapshot:".length));
+								} else if (nextVal) {
+									setLeftMapPath(nextVal);
+								}
+							}}
 							className="min-w-0 flex-1 rounded-lg border border-border bg-surface px-2 py-1 text-ui-12 text-ink outline-none focus:border-accent"
 						>
-							{maps.map((m) => (
-								<option key={m.relPath} value={m.relPath}>
-									{m.name}
-									{m.yearLabel ? ` (${m.yearLabel})` : ""} · {formatFileSize(m.sizeBytes)}
+							{maps.length === 0 && (
+								<option value="" disabled>
+									选择沙盘地图（.map / .json）在动态沙盘中查看…
 								</option>
-							))}
+							)}
+							{maps.length > 0 && (
+								<optgroup label="静态地图（图片）">
+									{maps.map((m) => (
+										<option key={m.relPath} value={m.relPath}>
+											{m.name}
+											{m.yearLabel ? ` (${m.yearLabel})` : ""} · {formatFileSize(m.sizeBytes)}
+										</option>
+									))}
+								</optgroup>
+							)}
+							{loadableSnapshots.length > 0 && (
+								<optgroup label="沙盘地图（.map / .json · 选中自动打开动态沙盘）">
+									{loadableSnapshots.map((s) => (
+										<option key={s.relPath} value={`snapshot:${s.relPath}`}>
+											{s.name} ({s.format === "fmg-map" ? ".map" : ".json"}) · {formatFileSize(s.sizeBytes)}
+										</option>
+									))}
+								</optgroup>
+							)}
 						</select>
-						{(mapMode === "side-by-side" || mapMode === "slider") && (
+						{localWorkspace && leftMap && (
+							<button
+								type="button"
+								disabled={deletingAsset}
+								onClick={() => void handleTrashMapAsset(leftMap.relPath, "map")}
+								className="shrink-0 rounded-lg border border-border px-2 py-1 text-ui-11 text-ink-dim transition-colors hover:border-err/40 hover:bg-err/10 hover:text-err disabled:opacity-40"
+								title="将当前选中的地图文件移入系统回收站（可随时恢复）"
+							>
+								删除此图
+							</button>
+						)}
+						{(mapMode === "side-by-side" || mapMode === "slider") && maps.length > 0 && (
 							<>
 								<button
 									type="button"
@@ -1513,31 +1978,79 @@ export function AtlasComparePanel() {
 								{selectionHint ? ` · ${selectionHint}` : ""}
 							</span>
 							{canMountIframe && (
-								<div className="flex items-center gap-1.5">
-									{jsonSnapshots.length > 0 && (
+								<div className="flex flex-wrap items-center gap-1.5">
+									{(loadableSnapshots.length > 0 || maps.length > 0) && (
+										<select
+											aria-label="选择要载入沙盘的工作区快照"
+											value={selectedSandboxSnapshot}
+											onChange={(e) => {
+												const val = e.target.value;
+												if (val.startsWith("map:")) {
+													setLeftMapPath(val.slice("map:".length));
+													setMapMode("single");
+												} else {
+													setSelectedSandboxSnapshot(val);
+												}
+											}}
+											className="max-w-40 rounded border border-border bg-surface px-1.5 py-0.5 text-ui-11 text-ink outline-none"
+										>
+											{loadableSnapshots.length === 0 && (
+												<option value="" disabled>
+													暂无沙盘快照
+												</option>
+											)}
+											{loadableSnapshots.length > 0 && (
+												<optgroup label="沙盘地图（.map / .json）">
+													{loadableSnapshots.map((s) => (
+														<option key={s.relPath} value={s.relPath}>
+															{s.name} ({s.format === "fmg-map" ? ".map" : ".json"})
+														</option>
+													))}
+												</optgroup>
+											)}
+											{maps.length > 0 && (
+												<optgroup label="静态底图（切回单图查看）">
+													{maps.map((m) => (
+														<option key={m.relPath} value={`map:${m.relPath}`}>
+															{m.name}
+														</option>
+													))}
+												</optgroup>
+											)}
+										</select>
+									)}
+									{loadableSnapshots.length > 0 && (
 										<>
-											<select
-												aria-label="选择要载入沙盘的工作区快照"
-												value={selectedSandboxSnapshot}
-												onChange={(e) => setSelectedSandboxSnapshot(e.target.value)}
-												className="max-w-36 rounded border border-border bg-surface px-1.5 py-0.5 text-ui-11 text-ink outline-none"
-											>
-												{jsonSnapshots.map((s) => (
-													<option key={s.relPath} value={s.relPath}>
-														{s.name}
-													</option>
-												))}
-											</select>
 											<button
 												type="button"
-												disabled={!bridgeReady || bridgeBusy}
+												disabled={!bridgeReady || bridgeBusy || !selectedSandboxSnapshot}
 												onClick={() => void handleLoadSnapshotToSandbox()}
 												className="rounded border border-border px-2 py-0.5 text-ui-11 text-ink-2 hover:bg-hover hover:text-ink disabled:opacity-40"
 											>
 												载入快照
 											</button>
+											{localWorkspace && selectedSandboxSnapshot && (
+												<button
+													type="button"
+													disabled={deletingAsset}
+													onClick={() => void handleTrashMapAsset(selectedSandboxSnapshot, "snapshot")}
+													className="rounded border border-border px-2 py-0.5 text-ui-11 text-ink-dim hover:border-err/40 hover:bg-err/10 hover:text-err disabled:opacity-40"
+													title="将选中的 .map 或 .json 快照移入系统回收站"
+												>
+													删除快照
+												</button>
+											)}
 										</>
 									)}
+									<button
+										type="button"
+										disabled={!bridgeReady || bridgeBusy}
+										onClick={handleResetSandbox}
+										className="rounded border border-border px-2 py-0.5 text-ui-11 text-ink-dim hover:border-err/40 hover:bg-err/10 hover:text-err disabled:opacity-40"
+										title="清空当前沙盘中已载入的战区缓存与自动暂存"
+									>
+										清空沙盘
+									</button>
 									<button
 										type="button"
 										disabled={!bridgeReady || bridgeBusy || !cwd}
@@ -1606,7 +2119,7 @@ export function AtlasComparePanel() {
 								key={`${sanitizedPixiUrl}::${cwd ?? ""}::${pixiNonce}`}
 								ref={iframeRef}
 								src={effectiveIframeSrc}
-								title="Wenyou Pixi 互动沙盘"
+								title="司命 Pixi 互动沙盘"
 								sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-modals"
 								onLoad={handleIframeLoad}
 								className="min-h-[300px] w-full flex-1 rounded-xl border border-border bg-surface"
@@ -1621,12 +2134,25 @@ export function AtlasComparePanel() {
 							<code className="font-mono">05-沙盘与图集/</code> 即可比对与查图。
 						</p>
 						<div className="flex flex-wrap items-center justify-center gap-2">
+							{loadableSnapshots.length > 0 && (
+								<button
+									type="button"
+									onClick={() => setMapMode("pixi-sandbox")}
+									className="rounded-lg bg-ink px-3 py-1.5 text-ui-12 font-medium text-on-ink hover:opacity-90"
+								>
+									已检测到 {loadableSnapshots.length} 份结构化沙盘地图，点击在动态沙盘中查看
+								</button>
+							)}
 							{localWorkspace && (
 								<button
 									type="button"
 									disabled={importingFile}
 									onClick={() => void handleImportMapFile()}
-									className="rounded-lg bg-ink px-3 py-1.5 text-ui-12 font-medium text-on-ink hover:opacity-90 disabled:opacity-50"
+									className={
+										loadableSnapshots.length > 0
+											? "rounded-lg border border-border px-3 py-1.5 text-ui-12 text-ink-2 transition-colors hover:bg-hover hover:text-ink disabled:opacity-50"
+											: "rounded-lg bg-ink px-3 py-1.5 text-ui-12 font-medium text-on-ink hover:opacity-90 disabled:opacity-50"
+									}
 								>
 									{importingFile ? "导入中…" : "导入地图 / 快照"}
 								</button>
@@ -1648,7 +2174,7 @@ export function AtlasComparePanel() {
 					<div className="flex flex-1 flex-col items-center justify-center gap-2.5 rounded-xl border border-border bg-surface p-6 text-center">
 						<p className="text-ui-13 font-medium text-ink">SSH 远端工作区暂不支持本地静态图片直读</p>
 						<p className="max-w-sm text-ui-12 leading-relaxed text-ink-dim">
-							当前工作区位于 SSH 远端环境，本地 <code className="font-mono">wenyou-asset://</code> 协议与「在沙盘中编辑此图」仅支持本机战役目录；你仍可使用上方的结构化快照差分或切换到「动态沙盘」载入 JSON 工程。
+							当前工作区位于 SSH 远端环境，本地 <code className="font-mono">wenyou-asset://</code> 协议与「在沙盘中编辑此图」仅支持本机战役目录；你仍可使用上方的结构化快照差分或切换到「动态沙盘」载入 JSON / .map 工程。
 						</p>
 					</div>
 				) : mapMode === "single" ? (
@@ -1657,6 +2183,10 @@ export function AtlasComparePanel() {
 						label={leftMap?.name ?? "主图"}
 						viewport={leftViewport}
 						onViewportChange={handleLeftViewport}
+						onRevealOriginal={leftMap ? () => void handleRevealMapFile(leftMap.relPath) : undefined}
+						onDeleteMap={leftMap ? () => void handleTrashMapAsset(leftMap.relPath, "map") : undefined}
+						hasSnapshots={loadableSnapshots.length > 0}
+						onSwitchToSandbox={() => setMapMode("pixi-sandbox")}
 					/>
 				) : mapMode === "side-by-side" ? (
 					<div className="grid min-h-0 flex-1 grid-cols-2 gap-2.5">
@@ -1665,12 +2195,20 @@ export function AtlasComparePanel() {
 							label={leftMap?.name ?? "左图"}
 							viewport={leftViewport}
 							onViewportChange={handleLeftViewport}
+							onRevealOriginal={leftMap ? () => void handleRevealMapFile(leftMap.relPath) : undefined}
+							onDeleteMap={leftMap ? () => void handleTrashMapAsset(leftMap.relPath, "map") : undefined}
+							hasSnapshots={loadableSnapshots.length > 0}
+							onSwitchToSandbox={() => setMapMode("pixi-sandbox")}
 						/>
 						<ZoomableMapStage
 							src={rightSrc}
 							label={rightMap?.name ?? "右图"}
 							viewport={rightViewport}
 							onViewportChange={handleRightViewport}
+							onRevealOriginal={rightMap ? () => void handleRevealMapFile(rightMap.relPath) : undefined}
+							onDeleteMap={rightMap ? () => void handleTrashMapAsset(rightMap.relPath, "map") : undefined}
+							hasSnapshots={loadableSnapshots.length > 0}
+							onSwitchToSandbox={() => setMapMode("pixi-sandbox")}
 						/>
 					</div>
 				) : (
@@ -1681,6 +2219,11 @@ export function AtlasComparePanel() {
 						rightLabel={rightMap?.name ?? "后期"}
 						viewport={leftViewport}
 						onViewportChange={handleLeftViewport}
+						onRevealLeft={leftMap ? () => void handleRevealMapFile(leftMap.relPath) : undefined}
+						onRevealRight={rightMap ? () => void handleRevealMapFile(rightMap.relPath) : undefined}
+						onDeleteLeft={leftMap ? () => void handleTrashMapAsset(leftMap.relPath, "map") : undefined}
+						hasSnapshots={loadableSnapshots.length > 0}
+						onSwitchToSandbox={() => setMapMode("pixi-sandbox")}
 					/>
 				)}
 

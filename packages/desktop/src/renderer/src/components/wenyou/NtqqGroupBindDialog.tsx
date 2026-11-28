@@ -292,10 +292,10 @@ export function NtqqGroupBindDialog({ onClose }: { onClose: () => void }) {
 				pushExtensionToast(
 					"info",
 					`本机 NTQQ 同步完成（${Math.round(syncRes.elapsedMs)} ms，0 Token）：新入库 ${syncRes.newlyIngested} 条，去重 ${syncRes.skippedDuplicates} 条，待汇报 ${syncRes.unreportedCount} 条`,
-					"Wenyou Pro",
+					"司命",
 				);
 			} else {
-				pushExtensionToast("info", `已保存本战役的 ${saved.length} 个 QQ 群绑定`, "Wenyou Pro");
+				pushExtensionToast("info", `已保存本战役的 ${saved.length} 个 QQ 群绑定`, "司命");
 			}
 			await refreshOverview(cwd, { silent: true });
 			if (mountedRef.current) onClose();
@@ -348,7 +348,7 @@ export function NtqqGroupBindDialog({ onClose }: { onClose: () => void }) {
 			if (!mountedRef.current) return;
 			setSnapshot(nextSnapshot);
 			if (nextSnapshot.status.ready) {
-				pushExtensionToast("info", extractRes.message || `已提取 QQ ${targetQq} 解密密钥`, "Wenyou Pro");
+				pushExtensionToast("info", extractRes.message || `已提取 QQ ${targetQq} 解密密钥`, "司命");
 				const seq = ++groupsSeqRef.current;
 				setLoadingGroups(true);
 				try {

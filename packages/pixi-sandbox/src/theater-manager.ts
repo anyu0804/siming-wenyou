@@ -158,17 +158,41 @@ export async function resetSandboxFromBridge(): Promise<void> {
   }
 }
 
-/** 供宿主桥接无弹窗导入推演工程 JSON；共用切换锁与自动暂存边界。 */
+/** 供宿主桥接无弹窗导入推演工程 JSON 或 Azgaar `.map`；共用切换锁与自动暂存边界。 */
 export async function importProjectFromBridge(
-  projectJson: string,
-  options?: { forceOverwrite?: boolean; notifyHost?: boolean },
+  rawContent: string,
+  options?: { fileName?: string; forceOverwrite?: boolean; notifyHost?: boolean },
 ): Promise<BridgeProjectResult> {
   if (appStore.isSwitchingMap) {
     throw new Error('正在切换战区，请稍后再导入推演工程');
   }
-  const project = parseProject(projectJson);
   const forceOverwrite = options?.forceOverwrite !== false;
   const shouldNotifyHost = options?.notifyHost === true;
+  const trimmedStart = rawContent.trimStart();
+  const isFmgMap = Boolean(options?.fileName?.toLowerCase().endsWith('.map')) || !trimmedStart.startsWith('{');
+  const fileStem = options?.fileName ? options.fileName.replace(/\.map$/i, '').trim() : undefined;
+
+  let theatersToSave: TheaterState[];
+  let activeMapId: string;
+  let next: TheaterState;
+  let isSingleMapImport = false;
+
+  if (isFmgMap) {
+    const mapData = parseWorkingMap(rawContent, fileStem);
+    if (fileStem) {
+      mapData.source.name = fileStem;
+    }
+    next = newTheater(mapData);
+    theatersToSave = [next];
+    activeMapId = mapData.source.mapId;
+    isSingleMapImport = true;
+  } else {
+    const project = parseProject(rawContent);
+    theatersToSave = project.theaters;
+    activeMapId = project.activeMapId;
+    next = project.theaters.find(state => state.mapData.source.mapId === project.activeMapId)!;
+  }
+
   appStore.isSwitchingMap = true;
   switcherHooks?.setBusy(true);
   let previous: TheaterState | undefined;
@@ -180,7 +204,7 @@ export async function importProjectFromBridge(
     await switcherHooks?.waitSaving();
     if (!forceOverwrite) {
       const existing = await listTheaters();
-      const conflicts = existing.filter(entry => project.theaters.some(state => state.mapData.source.mapId === entry.mapId));
+      const conflicts = existing.filter(entry => theatersToSave.some(state => state.mapData.source.mapId === entry.mapId));
       if (conflicts.length > 0) {
         throw new Error(`目标战区已存在且未允许覆盖：${conflicts.map(entry => entry.name).join('、')}`);
       }
@@ -190,14 +214,22 @@ export async function importProjectFromBridge(
       await saveTheater(previous);
       switcherHooks?.markSaved();
     }
-    const next = project.theaters.find(state => state.mapData.source.mapId === project.activeMapId)!;
-    await saveTheaters(project.theaters, project.activeMapId);
+    if (isSingleMapImport) {
+      replaceBaseOnNextSave(activeMapId);
+      await saveTheater(next);
+    } else {
+      await saveTheaters(theatersToSave, activeMapId);
+    }
     appStore.emit('map:loading');
     publishing = true;
     publishTheater(next);
     switcherHooks?.markSaved();
     const theaters = await listTheaters();
-    await switcherHooks?.refreshUi('已从 Wenyou 宿主载入推演工程');
+    await switcherHooks?.refreshUi(
+      isSingleMapImport
+        ? `已从宿主载入 .map 地图「${next.mapData.source.name}」`
+        : '已从宿主载入推演工程',
+    );
     succeeded = true;
     return {
       activeMapId: appStore.mapId || null,

@@ -341,12 +341,12 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 			});
 			if (seq !== initCampaignRequestSeq || !sameDirectoryPath(get().cwd, targetCwd)) return;
 			set({ overview, loading: false, error: null });
-			pushExtensionToast("info", `已初始化标准文游工作区：${overview.worldTitle}`, "Wenyou Pro");
+			pushExtensionToast("info", `已初始化标准文游工作区：${overview.worldTitle}`, "司命");
 		} catch (error) {
 			if (seq !== initCampaignRequestSeq || !sameDirectoryPath(get().cwd, targetCwd)) return;
 			const message = error instanceof Error ? error.message : String(error);
 			set({ loading: false, error: message });
-			pushExtensionToast("error", `初始化文游工作区失败：${message}`, "Wenyou Pro");
+			pushExtensionToast("error", `初始化文游工作区失败：${message}`, "司命");
 		}
 	},
 
@@ -377,7 +377,7 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 			pushExtensionToast(
 				res.ntqqWarning ? "warning" : "info",
 				`群聊增量扫描完成：新入库 ${res.newlyIngested} 条${res.ntqqSyncedCount ? `（NTQQ 直读 ${res.ntqqSyncedCount} 条）` : ""}，去重 ${res.skippedDuplicates} 条，待汇报 ${unreportedCount} 条${res.ntqqWarning ? `；提示：${res.ntqqWarning}` : ""}`,
-				"Wenyou Pro",
+				"司命",
 			);
 			await get().refreshOverview(targetCwd, { silent: true });
 		} catch (error) {
@@ -386,7 +386,7 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 			pushExtensionToast(
 				"error",
 				`扫描群聊增量失败：${error instanceof Error ? error.message : String(error)}`,
-				"Wenyou Pro",
+				"司命",
 			);
 		}
 	},
@@ -484,7 +484,7 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 			pushExtensionToast(
 				"warning",
 				"沙盘仅支持内置 wenyou-sandbox://app 或有效的 http:// / https:// 地址",
-				"Wenyou Pro",
+				"司命",
 			);
 			return;
 		}

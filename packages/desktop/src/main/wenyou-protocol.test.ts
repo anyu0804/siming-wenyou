@@ -86,6 +86,70 @@ describe("wenyou-protocol (wenyou-asset://)", () => {
 		expect(webpRes.headers.get("content-type")).toBe("image/webp");
 	});
 
+	it("未传自定义 fetchFile 时走 Node 原生文件流读取，并通过文件头魔数校准错误后缀的 MIME", async () => {
+		const cwd = await makeTempWorkspace();
+		// 实际为 JPEG 魔数，但玩家误改为 .png 后缀
+		const fakePngButJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]);
+		await writeFile(join(cwd, "05-沙盘与图集", "renamed-as-png.png"), fakePngButJpeg);
+		// 即使内容含 <script> 标签，魔数检测也不得将其识别为 HTML/JS
+		await writeFile(join(cwd, "05-沙盘与图集", "weird.png"), Buffer.from("<script>alert(1)</script>"));
+		// 支持 .jfif / .avif / .tif 扩展名
+		await writeFile(join(cwd, "05-沙盘与图集", "photo.jfif"), fakePngButJpeg);
+
+		const streamRes = await handleWenyouAssetRequest({
+			url: buildWenyouAssetUrl(cwd, "05-沙盘与图集/renamed-as-png.png"),
+			method: "GET",
+		});
+		expect(streamRes.status).toBe(200);
+		expect(streamRes.headers.get("content-type")).toBe("image/jpeg");
+		expect(streamRes.headers.get("x-content-type-options")).toBe("nosniff");
+		expect(Buffer.from(await streamRes.arrayBuffer())).toEqual(fakePngButJpeg);
+
+		const weirdRes = await handleWenyouAssetRequest({
+			url: buildWenyouAssetUrl(cwd, "05-沙盘与图集/weird.png"),
+			method: "GET",
+		});
+		expect(weirdRes.status).toBe(200);
+		expect(weirdRes.headers.get("content-type")).toBe("image/png");
+
+		const jfifRes = await handleWenyouAssetRequest({
+			url: buildWenyouAssetUrl(cwd, "05-沙盘与图集/photo.jfif"),
+			method: "HEAD",
+		});
+		expect(jfifRes.status).toBe(200);
+		expect(jfifRes.headers.get("content-type")).toBe("image/jpeg");
+	});
+
+	it("支持 ?preview=1 参数生成并缓存 JPEG 预览图（损坏图片返回 422 而非重传坏流）", async () => {
+		const cwd = await makeTempWorkspace();
+		// 1x1 合法 PNG 字节流
+		const valid1x1Png = Buffer.from(
+			"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7Z0YQAAAAASUVORK5CYII=",
+			"base64",
+		);
+		await writeFile(join(cwd, "05-沙盘与图集", "valid-large.png"), valid1x1Png);
+		await writeFile(join(cwd, "05-沙盘与图集", "corrupt.png"), Buffer.from("not-an-image"));
+
+		const corruptRes = await handleWenyouAssetRequest({
+			url: `${buildWenyouAssetUrl(cwd, "05-沙盘与图集/corrupt.png")}&preview=1`,
+			method: "GET",
+		});
+		expect(corruptRes.status).toBe(422);
+
+		if (process.platform === "win32" || process.platform === "darwin") {
+			const previewRes = await handleWenyouAssetRequest({
+				url: `${buildWenyouAssetUrl(cwd, "05-沙盘与图集/valid-large.png")}&preview=1`,
+				method: "GET",
+			});
+			expect(previewRes.status).toBe(200);
+			expect(previewRes.headers.get("content-type")).toBe("image/jpeg");
+			expect(previewRes.headers.get("x-siming-map-preview")).toBe("1");
+			const bytes = Buffer.from(await previewRes.arrayBuffer());
+			expect(bytes[0]).toBe(0xff);
+			expect(bytes[1]).toBe(0xd8);
+		}
+	});
+
 	it("仅放行 GET / HEAD，拒绝 POST/DELETE", async () => {
 		const cwd = await makeTempWorkspace();
 		const res = await handleWenyouAssetRequest(

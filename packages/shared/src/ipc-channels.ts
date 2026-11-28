@@ -1373,6 +1373,10 @@ export const WENYOU_DESKTOP_CHANNELS = {
 		{ cwd: string },
 		{ relPath: string; name: string } | null
 	>(),
+	wenyouTrashMapAssetDialog: ch("wenyou:trashMapAssetDialog", "desktop", "mutation")<
+		{ cwd: string; relPath: string; silent?: boolean },
+		{ trashed: boolean; relPath: string }
+	>(),
 } as const;
 
 export const CHANNEL_TABLE = {

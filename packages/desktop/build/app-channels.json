@@ -1,18 +1,18 @@
 {
 	"stable": {
-		"name": "Wenyou Pro",
+		"name": "Siming",
 		"appId": "io.github.anyu.wenyou-pro",
 		"badge": "",
 		"badgeColor": ""
 	},
 	"beta": {
-		"name": "Wenyou Pro Beta",
+		"name": "Siming Beta",
 		"appId": "io.github.anyu.wenyou-pro.beta",
 		"badge": "BETA",
 		"badgeColor": "#c47417"
 	},
 	"dev": {
-		"name": "Wenyou Pro Dev",
+		"name": "Siming Dev",
 		"appId": "io.github.anyu.wenyou-pro.dev",
 		"badge": "DEV",
 		"badgeColor": "#5271c4"

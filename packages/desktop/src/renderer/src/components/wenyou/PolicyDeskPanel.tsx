@@ -196,7 +196,7 @@ export function PolicyDeskPanel() {
 	const handleExportDocx = async () => {
 		if (!rawCwd || !currentPolicy?.docxPath) return;
 		if (remote) {
-			pushExtensionToast("warning", "远端项目的 .docx 文件请在服务器上直接获取", "Wenyou Pro");
+			pushExtensionToast("warning", "远端项目的 .docx 文件请在服务器上直接获取", "司命");
 			return;
 		}
 		setExporting(true);
@@ -208,13 +208,13 @@ export function PolicyDeskPanel() {
 				defaultName,
 			});
 			if (savedPath) {
-				pushExtensionToast("info", `已另存为 Word 文档：${savedPath}`, "Wenyou Pro");
+				pushExtensionToast("info", `已另存为 Word 文档：${savedPath}`, "司命");
 			}
 		} catch (error) {
 			pushExtensionToast(
 				"error",
 				`导出 Word 文档失败：${error instanceof Error ? error.message : String(error)}`,
-				"Wenyou Pro",
+				"司命",
 			);
 		} finally {
 			setExporting(false);
@@ -224,7 +224,7 @@ export function PolicyDeskPanel() {
 	const handleRevealFile = async () => {
 		if (!rawCwd || !currentPolicy) return;
 		if (remote) {
-			pushExtensionToast("warning", "远端文件不支持在本地文件管理器定位", "Wenyou Pro");
+			pushExtensionToast("warning", "远端文件不支持在本地文件管理器定位", "司命");
 			return;
 		}
 		try {
@@ -236,7 +236,7 @@ export function PolicyDeskPanel() {
 			pushExtensionToast(
 				"error",
 				`打开目录失败：${error instanceof Error ? error.message : String(error)}`,
-				"Wenyou Pro",
+				"司命",
 			);
 		}
 	};

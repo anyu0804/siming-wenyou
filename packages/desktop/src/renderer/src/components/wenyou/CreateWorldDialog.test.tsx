@@ -450,7 +450,7 @@ describe("CreateWorldDialog", () => {
 		expect(toastMock).toHaveBeenCalledWith(
 			"info",
 			expect.stringContaining("已同步 42 条群聊（0 Token）"),
-			"Wenyou Pro",
+			"司命",
 		);
 	});
 
@@ -506,7 +506,7 @@ describe("CreateWorldDialog", () => {
 		expect(toastMock).toHaveBeenCalledWith(
 			"warning",
 			expect.stringContaining("所选日期内暂无有效群聊消息"),
-			"Wenyou Pro",
+			"司命",
 		);
 		expect(useWenyouCanvasStore.getState().open).toBe(true);
 	});
@@ -631,7 +631,7 @@ describe("CreateWorldDialog", () => {
 				pythonPath: "/usr/bin/python3",
 				pythonVersion: "3.12.4",
 				pythonBundled: false,
-				assetsDir: "/Applications/Wenyou Pro.app/Contents/Resources/ntqq-vfs",
+				assetsDir: "/Applications/Siming.app/Contents/Resources/ntqq-vfs",
 				missingReasons: ["当前系统暂不支持一键提取本机 QQ 密钥"],
 			}),
 		);

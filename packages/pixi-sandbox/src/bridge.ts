@@ -163,7 +163,10 @@ export interface InitMapBridgeOptions {
   earlyMessages?: MessageEvent[];
   listTheaters?: () => Promise<{ mapId: string; name: string }[]>;
   readTheater?: (mapId: string) => Promise<TheaterState | undefined>;
-  importProject?: (projectJson: string, options?: { forceOverwrite?: boolean }) => Promise<BridgeProjectResult>;
+  importProject?: (
+    projectJson: string,
+    options?: { fileName?: string; forceOverwrite?: boolean },
+  ) => Promise<BridgeProjectResult>;
   exportProject?: () => Promise<BridgeProjectExportResult>;
   createImageTheater?: (payload: BridgeCreateImageTheaterPayload) => Promise<BridgeImageTheaterResult>;
   resetSandbox?: () => Promise<void>;
@@ -408,7 +411,12 @@ export function initMapBridge(options: InitMapBridgeOptions = {}): MapBridgeHand
         return;
       }
       const forceOverwrite = payload.forceOverwrite !== false;
-      void doImportProject(payload.projectJson, { forceOverwrite }).then(
+      const fileName =
+        typeof payload.fileName === 'string' && payload.fileName.trim() ? payload.fileName.trim() : undefined;
+      void doImportProject(payload.projectJson, {
+        ...(fileName !== undefined ? { fileName } : {}),
+        forceOverwrite,
+      }).then(
         (result) => {
           postToParent(
             {

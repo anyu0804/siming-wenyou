@@ -100,7 +100,7 @@ export function attachRendererWatchdog(backendSource: RendererWatchdogBackend): 
 				const win = BrowserWindow.fromWebContents?.(contents) ?? null;
 				const options: Electron.MessageBoxOptions = {
 					type: "error",
-					title: "司命 · 文游 Pro",
+					title: "司命",
 					message: "界面进程反复崩溃",
 					detail: "自动恢复已暂停，避免崩溃循环。可重试加载或退出（后台任务不受影响）。",
 					buttons: ["重新加载", "退出"],
