@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, realpath } from "node:fs/promises";
+import { copyFile, mkdir, realpath, stat } from "node:fs/promises";
 import { basename, extname, join, relative, resolve } from "node:path";
 import {
 	assertPathInsideWorkspace,
@@ -21,12 +21,18 @@ const ALLOWED_IMPORT_MAP_EXTS = new Set([
 	".png",
 	".jpg",
 	".jpeg",
+	".jfif",
 	".webp",
+	".avif",
 	".gif",
 	".bmp",
+	".tif",
+	".tiff",
 	".json",
 	".map",
 ]);
+
+const AUTO_SAVED_SANDBOX_REL_PATH = "05-沙盘与图集/active-sandbox.json";
 
 function stripControlChars(input: string): string {
 	let out = "";
@@ -64,6 +70,79 @@ function sanitizeImportedStem(rawStem: string): string {
 	if (!cleaned) return "imported-map";
 	if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(cleaned)) return `${cleaned}-map`;
 	return cleaned;
+}
+
+/** 校验并将工作区内的地图或快照文件移入系统回收站（严禁物理 unlink 硬删） */
+export async function trashMapAssetDialogInWorkspace({
+	cwd,
+	relPath,
+	silent = false,
+}: {
+	cwd: string;
+	relPath: string;
+	silent?: boolean;
+}): Promise<{ trashed: boolean; relPath: string }> {
+	const normalized = normalizeVaultPath(relPath);
+	if (!normalized || normalized.split("/").includes("..") || isPrivateVaultPath(normalized)) {
+		throw new Error("仅允许删除工作区内非私有目录的地图或快照文件");
+	}
+	const ext = extname(normalized).toLowerCase();
+	if (!ALLOWED_IMPORT_MAP_EXTS.has(ext)) {
+		throw new Error(`不支持删除该扩展名的文件：${ext || "(无)"}`);
+	}
+
+	const allowSilent = silent === true && normalized === AUTO_SAVED_SANDBOX_REL_PATH;
+	const realRoot = await realpath(resolve(cwd));
+	let realTarget: string;
+	try {
+		realTarget = await resolveRealPathInsideWorkspace(cwd, normalized);
+	} catch (error) {
+		if (allowSilent && (error as NodeJS.ErrnoException)?.code === "ENOENT") {
+			return { trashed: false, relPath: normalized };
+		}
+		throw error;
+	}
+	const realRel = normalizeVaultPath(relative(realRoot, realTarget));
+	if (
+		!realRel ||
+		realRel.split("/").includes("..") ||
+		isPrivateVaultPath(realRel) ||
+		!ALLOWED_IMPORT_MAP_EXTS.has(extname(realTarget).toLowerCase())
+	) {
+		throw new Error("目标地图文件越界或位于受限目录");
+	}
+	const info = await stat(realTarget);
+	if (!info.isFile()) {
+		throw new Error("目标路径不是普通文件，无法移入回收站");
+	}
+
+	if (!(allowSilent && realRel === AUTO_SAVED_SANDBOX_REL_PATH)) {
+		const window = BrowserWindow.getAllWindows()[0];
+		const options: Electron.MessageBoxOptions = {
+			type: "warning",
+			buttons: ["移入回收站", "取消"],
+			defaultId: 0,
+			cancelId: 1,
+			noLink: true,
+			title: "删除地图文件",
+			message: `确认删除地图「${basename(realTarget)}」？`,
+			detail: "文件将移入系统回收站（废纸篓），需要时仍可从回收站恢复。",
+		};
+		const { response } = window
+			? await dialog.showMessageBox(window, options)
+			: await dialog.showMessageBox(options);
+		if (response !== 0) {
+			return { trashed: false, relPath: realRel };
+		}
+	}
+
+	await shell.trashItem(realTarget);
+	sendToRenderer(IpcChannels.WenyouCanvasEvent, {
+		kind: "workspace_changed",
+		cwd,
+		reason: "map_file_trashed",
+	});
+	return { trashed: true, relPath: realRel };
 }
 
 /** 文游领域 IPC：执行域全部委派 createExecutionHandlers，本机原生域处理导出对话框与目录定位 */
@@ -167,10 +246,10 @@ export function registerWenyouIpc(backend: PiBackend): void {
 				filters: [
 					{
 						name: "地图与沙盘文件",
-						extensions: ["png", "jpg", "jpeg", "webp", "svg", "gif", "bmp", "json", "map"],
+						extensions: ["png", "jpg", "jpeg", "jfif", "webp", "avif", "svg", "gif", "bmp", "tif", "tiff", "json", "map"],
 					},
 					{ name: "沙盘工程与底图 (.json / .map)", extensions: ["json", "map"] },
-					{ name: "静态地图图片", extensions: ["png", "jpg", "jpeg", "webp", "svg", "gif", "bmp"] },
+					{ name: "静态地图图片", extensions: ["png", "jpg", "jpeg", "jfif", "webp", "avif", "svg", "gif", "bmp", "tif", "tiff"] },
 				],
 				properties: ["openFile"],
 			};
@@ -220,5 +299,8 @@ export function registerWenyouIpc(backend: PiBackend): void {
 			});
 			return { relPath, name: candidateName.slice(0, -ext.length) };
 		},
+
+		wenyouTrashMapAssetDialog: async ({ cwd, relPath, silent }) =>
+			trashMapAssetDialogInWorkspace({ cwd, relPath, silent }),
 	});
 }

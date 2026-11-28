@@ -149,7 +149,7 @@ describe("NtqqGroupBindDialog", () => {
 		expect(toastMocks.pushExtensionToast).toHaveBeenCalledWith(
 			"info",
 			"已补充 QQ 20002 解密密钥",
-			"Wenyou Pro",
+			"司命",
 		);
 		expect(onClose).not.toHaveBeenCalled();
 		expect(dialog?.textContent).toContain("高卢战记主群");

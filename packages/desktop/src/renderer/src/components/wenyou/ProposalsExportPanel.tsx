@@ -35,7 +35,7 @@ export function ProposalsExportPanel() {
 			const msg = error instanceof Error ? error.message : String(error);
 			setPreviewDocContent(null);
 			setPreviewError(msg);
-			pushExtensionToast("error", `读取档案失败：${msg}`, "Wenyou Pro");
+			pushExtensionToast("error", `读取档案失败：${msg}`, "司命");
 		} finally {
 			if (seq === previewRequestSeqRef.current) {
 				setPreviewLoading(false);

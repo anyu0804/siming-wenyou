@@ -45,10 +45,10 @@ describe("after-pack.cjs locale pruning", () => {
 	it("macOS 下裁剪 .app 与 Electron Framework 中多余的 .lproj 目录（含大写后缀与符号链接）", async () => {
 		const appOutDir = await mkdtemp(join(tmpdir(), "wenyou-after-pack-mac-"));
 		tempDirs.push(appOutDir);
-		const appResources = join(appOutDir, "Wenyou Pro.app", "Contents", "Resources");
+		const appResources = join(appOutDir, "Siming.app", "Contents", "Resources");
 		const fwResources = join(
 			appOutDir,
-			"Wenyou Pro.app",
+			"Siming.app",
 			"Contents",
 			"Frameworks",
 			"Electron Framework.framework",

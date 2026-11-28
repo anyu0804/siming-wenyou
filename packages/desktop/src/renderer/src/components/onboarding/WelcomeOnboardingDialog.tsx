@@ -58,9 +58,26 @@ export function slugProviderId(raw: string): string {
 	return clean ? `${clean}-${suffix}` : `custom-relay-${suffix}`;
 }
 
+/** 清洗误粘的前导 `Bearer `、首尾空白与内部换行，防止新手复制密钥时带入无效字符 */
+export function sanitizeApiKeyInput(raw: string): string {
+	return raw
+		.replace(/[\r\n]+/g, "")
+		.trim()
+		.replace(/^(?:bearer\s+)+/i, "")
+		.trim();
+}
+
+/** 清洗自定义 Base URL：去除首尾空白及末尾误粘的 `/chat/completions` */
+export function sanitizeBaseUrlInput(raw: string): string {
+	return raw
+		.trim()
+		.replace(/\/chat\/completions\/?$/i, "")
+		.replace(/\/+$/, "");
+}
+
 /**
- * Wenyou Pro 两步首次启动向导：
- *   第 1 步：选择填写 API Key / 自定义中转站 或 接入订阅账号（复用 Percho 原生认证与 OAuth）
+ * 司命两步首次启动向导：
+ *   第 1 步：选择填写 API Key / 自定义中转站 或 接入订阅账号（复用底层原生认证与 OAuth）
  *   第 2 步：填写本人 QQ 号并探测本机 NTQQ 只读消息库与密钥
  *
  * 视觉严格沿用 SettingsDialog / StartupSheet 的配色、字号与浅嵌套规范（z-50，LoginDialog z-[60] 浮于其上）。
@@ -184,47 +201,66 @@ function WelcomeOnboardingBody({
 		setApiFeedback(null);
 	}, [selectedProvider?.id]);
 
-	const handleSaveBuiltinApi = async () => {
-		if (!selectedProvider) return;
-		const trimmedKey = apiKey.trim();
-		const trimmedUrl = baseUrl.trim();
-		if (!trimmedKey && !trimmedUrl && !selectedProvider.configured) {
+	const handleSaveBuiltinApi = async (): Promise<boolean> => {
+		if (!selectedProvider) return false;
+		const cleanedKey = sanitizeApiKeyInput(apiKey);
+		const cleanedUrl = sanitizeBaseUrlInput(baseUrl);
+		if (cleanedUrl !== baseUrl) setBaseUrl(cleanedUrl);
+		if (!cleanedKey && !cleanedUrl && !selectedProvider.configured) {
 			setApiFeedback({ kind: "error", text: "请先粘贴 API Key" });
-			return;
+			return false;
 		}
 		setSavingApi(true);
 		setApiFeedback(null);
 		try {
-			if (trimmedUrl || selectedProvider.overridesBuiltin) {
-				await setProviderBaseUrl(selectedProvider.id, trimmedUrl, trimmedKey || undefined);
-			} else if (trimmedKey) {
-				await saveKey(selectedProvider.id, trimmedKey);
+			if (cleanedUrl || selectedProvider.overridesBuiltin) {
+				await setProviderBaseUrl(selectedProvider.id, cleanedUrl, cleanedKey || undefined);
+			} else if (cleanedKey) {
+				await saveKey(selectedProvider.id, cleanedKey);
 			}
 			await useSessionsStore.getState().loadModels(LOCAL_ENVIRONMENT);
 			setApiKey("");
 			setApiFeedback({ kind: "info", text: `已保存 ${selectedProvider.name} 配置，可点「测试连接」验证` });
+			return true;
 		} catch (error) {
 			setApiFeedback({ kind: "error", text: stripInvokePrefix(error) });
+			return false;
 		} finally {
 			setSavingApi(false);
 		}
 	};
 
+	const handleTestBuiltinApi = async () => {
+		if (!selectedProvider) return;
+		const cleanedKey = sanitizeApiKeyInput(apiKey);
+		const cleanedUrl = sanitizeBaseUrlInput(baseUrl);
+		const urlChanged = cleanedUrl !== (selectedProvider.baseUrl ?? "");
+		if (cleanedKey || urlChanged) {
+			const saved = await handleSaveBuiltinApi();
+			if (!saved) return;
+		}
+		await testProvider(selectedProvider.id);
+	};
+
 	const handleFetchUpstreamModels = async () => {
-		if (!customBaseUrl.trim()) {
+		const cleanedUrl = sanitizeBaseUrlInput(customBaseUrl);
+		const cleanedKey = sanitizeApiKeyInput(customApiKey);
+		if (!cleanedUrl) {
 			setCustomFeedback({ kind: "error", text: "请先填写中转站 API 地址" });
 			return;
 		}
+		if (cleanedUrl !== customBaseUrl) setCustomBaseUrl(cleanedUrl);
+		if (cleanedKey !== customApiKey) setCustomApiKey(cleanedKey);
 		setFetchingUpstream(true);
 		setCustomFeedback(null);
 		try {
 			const res = await listUpstreamModels({
-				baseUrl: customBaseUrl.trim(),
+				baseUrl: cleanedUrl,
 				api: "openai-completions",
-				apiKey: customApiKey.trim() || undefined,
+				apiKey: cleanedKey || undefined,
 			});
 			setUpstreamModels(res.models);
-			if (res.baseUrl && res.baseUrl !== customBaseUrl.trim()) {
+			if (res.baseUrl && res.baseUrl !== cleanedUrl) {
 				setCustomBaseUrl(res.baseUrl);
 			}
 			if (!customModelId.trim() && res.models[0]?.id) {
@@ -240,8 +276,11 @@ function WelcomeOnboardingBody({
 
 	const handleSaveCustomRelay = async () => {
 		const name = customName.trim() || "自定义中转站";
-		const url = customBaseUrl.trim();
+		const url = sanitizeBaseUrlInput(customBaseUrl);
+		const cleanedKey = sanitizeApiKeyInput(customApiKey);
 		const modelId = customModelId.trim();
+		if (url !== customBaseUrl) setCustomBaseUrl(url);
+		if (cleanedKey !== customApiKey) setCustomApiKey(cleanedKey);
 		if (!url) {
 			setCustomFeedback({ kind: "error", text: "请填写 API Base URL" });
 			return;
@@ -259,7 +298,7 @@ function WelcomeOnboardingBody({
 				name,
 				baseUrl: url,
 				api: "openai-completions",
-				apiKey: customApiKey.trim() || undefined,
+				apiKey: cleanedKey || undefined,
 				models: [
 					{
 						id: modelId,
@@ -304,13 +343,13 @@ function WelcomeOnboardingBody({
 				className="fixed inset-0 z-50 flex items-center justify-center bg-ink/20 px-4"
 				role="dialog"
 				aria-modal="true"
-				aria-label="Wenyou Pro 初次配置向导"
+				aria-label="司命初次配置向导"
 			>
 				<div className="flex max-h-[min(86vh,680px)] w-[660px] max-w-full flex-col overflow-hidden rounded-2xl border border-border bg-surface text-ink shadow-dialog">
 					{/* 顶栏 */}
 					<div className="flex shrink-0 items-start justify-between gap-4 border-b border-border px-6 pt-5 pb-4">
 						<div>
-							<h2 className="text-ui-16 font-semibold text-ink">欢迎使用 Wenyou Pro</h2>
+							<h2 className="text-ui-16 font-semibold text-ink">欢迎使用司命</h2>
 							<p className="mt-1 text-ui-12 text-ink-dim">
 								两步完成模型接入与 QQ 号绑定，随时可在「设置」中修改
 							</p>
@@ -518,8 +557,8 @@ function WelcomeOnboardingBody({
 													{selectedProvider.configured && (
 														<button
 															type="button"
-															disabled={currentTestResult === "testing"}
-															onClick={() => void testProvider(selectedProvider.id)}
+															disabled={currentTestResult === "testing" || savingApi}
+															onClick={() => void handleTestBuiltinApi()}
 															className="rounded-lg border border-border bg-surface px-3 py-1.5 text-ui-12 text-ink-2 transition-colors hover:bg-hover hover:text-ink disabled:opacity-40"
 														>
 															{currentTestResult === "testing" ? "测试中…" : "测试连接"}
@@ -700,7 +739,8 @@ function WelcomeOnboardingBody({
 						) : (
 							<div className="space-y-3">
 								<p className="rounded-lg bg-hover/50 px-3 py-2 text-ui-12 text-ink-dim">
-									已内置运行环境，日常游玩与抓群无需安装 Python 或 Git。
+									已内置运行环境，日常游玩与抓群无需安装 Python 或 Git；使用老版 QQ / TIM 时也可直接从消息管理器导出{" "}
+									<code className="font-mono">.txt</code> 放入世界目录 <code className="font-mono">00-群聊收集/</code> 离线导入。
 								</p>
 								<NtqqConfigSection
 									onDraftQqChange={(val) => {

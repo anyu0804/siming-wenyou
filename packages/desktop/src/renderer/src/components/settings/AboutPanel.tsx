@@ -81,9 +81,9 @@ export function AboutPanel() {
 					: t("update.checkForUpdates");
 
 	const displayAppName =
-		info?.name && (info.name.startsWith("Wenyou Pro ") || info.name.startsWith("司命 · 文游 Pro"))
+		info?.name && (info.name.startsWith("Siming ") || info.name.startsWith("司命 "))
 			? info.name
-			: "司命 · 文游 Pro";
+			: "司命";
 	const upstreamUrl = "https://github.com/Jaxton07/percho";
 
 	return (

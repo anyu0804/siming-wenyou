@@ -49,8 +49,8 @@ describe("application channel identity", () => {
 		const identity = await import("./app-identity");
 		identity.configureAppIdentity();
 		expect(identity.supportsUpdates).toBe(false);
-		expect(fake.setName).toHaveBeenCalledWith("Wenyou Pro Beta");
-		expect(fake.setPath).toHaveBeenCalledWith("userData", join("/isolated/support", "Wenyou Pro Beta"));
+		expect(fake.setName).toHaveBeenCalledWith("Siming Beta");
+		expect(fake.setPath).toHaveBeenCalledWith("userData", join("/isolated/support", "Siming Beta"));
 	});
 	it("honors an explicit beta test profile", async () => {
 		fake.channel = "beta";
@@ -65,8 +65,8 @@ describe("application channel identity", () => {
 		identity.configureAppIdentity();
 		expect(identity.releaseChannel).toBe("dev");
 		expect(identity.supportsUpdates).toBe(false);
-		expect(fake.setName).toHaveBeenCalledWith("Wenyou Pro Dev");
-		expect(fake.setPath).toHaveBeenCalledWith("userData", join("/isolated/support", "Wenyou Pro Dev"));
+		expect(fake.setName).toHaveBeenCalledWith("Siming Dev");
+		expect(fake.setPath).toHaveBeenCalledWith("userData", join("/isolated/support", "Siming Dev"));
 		expect(fake.setName.mock.invocationCallOrder[0]!).toBeLessThan(fake.setPath.mock.invocationCallOrder[0]!);
 	});
 	it("honors an explicit dev --user-data-dir override", async () => {
@@ -74,7 +74,7 @@ describe("application channel identity", () => {
 		fake.custom = "/isolated/custom-dev-profile";
 		const identity = await import("./app-identity");
 		identity.configureAppIdentity();
-		expect(fake.setName).toHaveBeenCalledWith("Wenyou Pro Dev");
+		expect(fake.setName).toHaveBeenCalledWith("Siming Dev");
 		expect(fake.setPath).toHaveBeenCalledWith("userData", fake.custom);
 	});
 	it("rejects unknown packaged identities instead of silently selecting stable", async () => {

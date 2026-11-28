@@ -1,19 +1,33 @@
-import { existsSync } from "node:fs";
-import { realpath, stat } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { createReadStream, existsSync } from "node:fs";
+import { mkdir, open, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
+import { Readable } from "node:stream";
 import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 import { isPrivateVaultPath, normalizeVaultPath, resolveRealPathInsideWorkspace } from "@percho/backend";
 import { WENYOU_ASSET_PROTOCOL, WENYOU_SANDBOX_PROTOCOL } from "@percho/shared";
-import { app, net, protocol } from "electron";
+import { app, nativeImage, net, protocol } from "electron";
+
+const execFileAsync = promisify(execFile);
+const PREVIEW_MAX_EDGE = 4096;
+const PREVIEW_TIMEOUT_MS = 30_000;
+const inflightPreviews = new Map<string, Promise<string | null>>();
 
 export const WENYOU_ASSET_MIME_MAP: Readonly<Record<string, string>> = {
 	".svg": "image/svg+xml; charset=utf-8",
 	".png": "image/png",
 	".jpg": "image/jpeg",
 	".jpeg": "image/jpeg",
+	".jfif": "image/jpeg",
 	".webp": "image/webp",
+	".avif": "image/avif",
 	".gif": "image/gif",
 	".bmp": "image/bmp",
+	".tif": "image/tiff",
+	".tiff": "image/tiff",
 };
 
 export const WENYOU_SANDBOX_MIME_MAP: Readonly<Record<string, string>> = {
@@ -114,17 +128,203 @@ function resolveCorsOriginHeader(request: WenyouAssetRequest): string | null {
 	return isAllowedCorsOrigin(trimmed) ? trimmed : null;
 }
 
+const WPF_RESIZE_SCRIPT =
+	"$ErrorActionPreference='Stop'; Add-Type -AssemblyName PresentationCore,WindowsBase; " +
+	"$fs=[IO.File]::OpenRead($env:SRC); try { " +
+	"$dec=[Windows.Media.Imaging.BitmapDecoder]::Create($fs,[Windows.Media.Imaging.BitmapCreateOptions]::IgnoreColorProfile,[Windows.Media.Imaging.BitmapCacheOption]::None); " +
+	"$f=$dec.Frames[0]; $maxSide=[Math]::Max($f.PixelWidth,$f.PixelHeight); " +
+	"$scale=if($maxSide -gt 4096){4096.0/$maxSide}else{1.0}; " +
+	"$tb=New-Object Windows.Media.Imaging.TransformedBitmap($f,(New-Object Windows.Media.ScaleTransform($scale,$scale))); " +
+	"$enc=New-Object Windows.Media.Imaging.JpegBitmapEncoder; $enc.QualityLevel=88; " +
+	"$enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($tb)); " +
+	"$out=[IO.File]::Create($env:DST); try { $enc.Save($out) } finally { $out.Close() } " +
+	"} finally { $fs.Close() }";
+
+/**
+ * 读取光栅图片前 32 字节魔数，仅允许校准为白名单安全光栅图片 MIME（严禁识别或升格为任何 HTML/JS/文本类型），
+ * 防止玩家误改图片后缀名（如实际 JPEG/BMP 改为 .png）配合 `X-Content-Type-Options: nosniff` 被解码器拒收。
+ */
+export async function detectRasterMimeFromHeader(filePath: string, fallbackMime: string): Promise<string> {
+	if (fallbackMime.startsWith("image/svg+xml")) {
+		return fallbackMime;
+	}
+	let handle: Awaited<ReturnType<typeof open>> | null = null;
+	try {
+		handle = await open(filePath, "r");
+		const buf = Buffer.alloc(32);
+		const { bytesRead } = await handle.read(buf, 0, 32, 0);
+		if (bytesRead >= 4 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+			return "image/png";
+		}
+		if (bytesRead >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+			return "image/jpeg";
+		}
+		if (bytesRead >= 4 && buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) {
+			return "image/gif";
+		}
+		if (bytesRead >= 2 && buf[0] === 0x42 && buf[1] === 0x4d) {
+			return "image/bmp";
+		}
+		if (bytesRead >= 12 && buf.toString("ascii", 0, 4) === "RIFF" && buf.toString("ascii", 8, 12) === "WEBP") {
+			return "image/webp";
+		}
+		if (
+			bytesRead >= 4 &&
+			((buf[0] === 0x49 && buf[1] === 0x49 && buf[2] === 0x2a && buf[3] === 0x00) ||
+				(buf[0] === 0x4d && buf[1] === 0x4d && buf[2] === 0x00 && buf[3] === 0x2a))
+		) {
+			return "image/tiff";
+		}
+		if (bytesRead >= 12 && buf.toString("ascii", 4, 8) === "ftyp") {
+			const brand = buf.toString("ascii", 8, 12);
+			if (brand === "avif" || brand === "avis") {
+				return "image/avif";
+			}
+		}
+		return fallbackMime;
+	} catch {
+		return fallbackMime;
+	} finally {
+		await handle?.close().catch(() => undefined);
+	}
+}
+
+async function generatePreviewViaSystemDecoder(realTarget: string, tmpOutPath: string): Promise<boolean> {
+	if (process.platform === "win32") {
+		const env = { ...process.env, SRC: realTarget, DST: tmpOutPath };
+		for (const shellExe of ["pwsh", "powershell"] as const) {
+			try {
+				await execFileAsync(shellExe, ["-NoProfile", "-NonInteractive", "-Command", WPF_RESIZE_SCRIPT], {
+					env,
+					timeout: PREVIEW_TIMEOUT_MS,
+					windowsHide: true,
+				});
+				if (existsSync(tmpOutPath) && (await stat(tmpOutPath)).size > 0) {
+					return true;
+				}
+			} catch (error) {
+				const code = (error as NodeJS.ErrnoException)?.code;
+				if (code === "ENOENT") continue;
+				break;
+			}
+		}
+		return false;
+	}
+	if (process.platform === "darwin") {
+		try {
+			await execFileAsync(
+				"/usr/bin/sips",
+				["-Z", String(PREVIEW_MAX_EDGE), "-s", "format", "jpeg", "--out", tmpOutPath, realTarget],
+				{ timeout: PREVIEW_TIMEOUT_MS },
+			);
+			return existsSync(tmpOutPath) && (await stat(tmpOutPath)).size > 0;
+		} catch {
+			return false;
+		}
+	}
+	return false;
+}
+
+/**
+ * 为超大尺寸光栅图（或 TIFF 等浏览器不可直解格式）生成最长边 `<= 4096` 的磁盘缓存预览图：
+ * 1) 先试 Electron `nativeImage.createFromPath`；
+ * 2) 超出 Chromium 位图上限时，Windows 回退 `.NET WPF PresentationCore` 流式缩放器，macOS 回退 `sips`。
+ */
+export async function getOrCreateMapPreview(
+	realTarget: string,
+	size: number,
+	mtimeMs: number,
+): Promise<string | null> {
+	const cacheDir = join(tmpdir(), "siming-map-previews");
+	const key = createHash("sha256").update(`${realTarget}:${size}:${mtimeMs}`).digest("hex").slice(0, 24);
+	const cachePath = join(cacheDir, `${key}.jpg`);
+
+	if (existsSync(cachePath)) {
+		try {
+			const cached = await stat(cachePath);
+			if (cached.isFile() && cached.size > 0) return cachePath;
+		} catch {
+			// 缓存损坏或被清理，重新生成
+		}
+	}
+
+	const existingJob = inflightPreviews.get(cachePath);
+	if (existingJob) return existingJob;
+
+	const job = (async (): Promise<string | null> => {
+		const tmpOutPath = `${cachePath}.${process.pid}.${Date.now()}.tmp`;
+		try {
+			await mkdir(cacheDir, { recursive: true });
+			let generated = false;
+
+			// 1) 优先尝试 Electron nativeImage（单测 mock 未提供时静默跳过）
+			try {
+				const img = nativeImage?.createFromPath?.(realTarget);
+				if (img && !img.isEmpty()) {
+					const dims = img.getSize();
+					if (dims.width > 0 && dims.height > 0) {
+						const resized =
+							dims.width > PREVIEW_MAX_EDGE || dims.height > PREVIEW_MAX_EDGE
+								? dims.width >= dims.height
+									? img.resize({ width: PREVIEW_MAX_EDGE, quality: "best" })
+									: img.resize({ height: PREVIEW_MAX_EDGE, quality: "best" })
+								: img;
+						const jpeg = resized.toJPEG(88);
+						if (jpeg && jpeg.length > 0) {
+							await writeFile(tmpOutPath, jpeg);
+							generated = true;
+						}
+					}
+				}
+			} catch {
+				// nativeImage 失败时继续走系统级解码器兜底
+			}
+
+			// 2) 回退系统级流式解码缩放器（绕过 Chromium 1 GiB 位图上限）
+			if (!generated) {
+				generated = await generatePreviewViaSystemDecoder(realTarget, tmpOutPath);
+			}
+
+			if (!generated || !existsSync(tmpOutPath)) return null;
+			const outStat = await stat(tmpOutPath);
+			if (!outStat.isFile() || outStat.size <= 0) return null;
+
+			try {
+				await rename(tmpOutPath, cachePath);
+			} catch {
+				if (existsSync(cachePath) && (await stat(cachePath)).size > 0) {
+					await unlink(tmpOutPath).catch(() => undefined);
+					return cachePath;
+				}
+				return null;
+			}
+			return cachePath;
+		} catch {
+			return null;
+		} finally {
+			if (existsSync(tmpOutPath)) {
+				await unlink(tmpOutPath).catch(() => undefined);
+			}
+			inflightPreviews.delete(cachePath);
+		}
+	})();
+
+	inflightPreviews.set(cachePath, job);
+	return job;
+}
+
 /**
  * 处理单次 `wenyou-asset://vault?cwd=<encoded>&path=<encoded>` 请求（纯逻辑可单测）：
  * 1. 仅放行 GET / HEAD，严格校验 `wenyou-asset:` 协议与 `vault` 主机；
  * 2. 路径归一与 pre-check 拒绝 `..` 及 `private/` / `.wenyou/`；
  * 3. 拦截 `cwd` 直接指向私有目录/内部目录的绕过尝试；
  * 4. `realpath` 解析后复检目标落在工作区内、真实相对路径不命中 `private/` / `.wenyou/`、扩展名合法且为常规文件；
- * 5. 透传文件流并显式覆写 MIME、精确 CORS Origin + `Vary: Origin`、`X-Content-Type-Options: nosniff`、`Cache-Control: no-cache`。
+ * 5. 支持 `?preview=1` 超大图系统级降采样缓存兜底与文件头魔数 MIME 校准；
+ * 6. 运行态默认采用 Node 原生文件流直传（避免 `net.fetch(file://)` 大文件缓冲问题），显式传入 `fetchFile` 时兼容单测注入。
  */
 export async function handleWenyouAssetRequest(
 	request: WenyouAssetRequest,
-	fetchFile: WenyouFileFetcher = (fileUrl) => net.fetch(fileUrl),
+	fetchFile?: WenyouFileFetcher,
 ): Promise<Response> {
 	const method = (request.method || "GET").toUpperCase();
 	if (method !== "GET" && method !== "HEAD") {
@@ -163,7 +363,8 @@ export async function handleWenyouAssetRequest(
 		if (!realRel || realRel.split("/").includes("..") || isPrivateVaultPath(realRel)) {
 			return new Response("forbidden asset path", { status: 403 });
 		}
-		const realMime = WENYOU_ASSET_MIME_MAP[extname(realTarget).toLowerCase()];
+		const realExt = extname(realTarget).toLowerCase();
+		const realMime = WENYOU_ASSET_MIME_MAP[realExt];
 		if (!realMime) {
 			return new Response("unsupported asset extension", { status: 403 });
 		}
@@ -173,13 +374,44 @@ export async function handleWenyouAssetRequest(
 		}
 
 		const corsOrigin = resolveCorsOriginHeader(request);
+		const wantsPreview = url.searchParams.get("preview") === "1";
+		const isRaster = realExt !== ".svg";
+
+		let servePath = realTarget;
+		let serveSize = info.size;
+		let serveMime = realMime;
+		let isPreviewResponse = false;
+
+		if (wantsPreview && isRaster) {
+			const previewPath = await getOrCreateMapPreview(realTarget, info.size, info.mtimeMs);
+			if (!previewPath) {
+				const errHeaders = new Headers({
+					"Vary": "Origin",
+					"X-Content-Type-Options": "nosniff",
+					"Cache-Control": "no-cache",
+				});
+				if (corsOrigin) errHeaders.set("Access-Control-Allow-Origin", corsOrigin);
+				return new Response("map preview unavailable", { status: 422, headers: errHeaders });
+			}
+			const previewInfo = await stat(previewPath);
+			servePath = previewPath;
+			serveSize = previewInfo.size;
+			serveMime = "image/jpeg";
+			isPreviewResponse = true;
+		} else if (info.size > 0 && isRaster) {
+			serveMime = await detectRasterMimeFromHeader(realTarget, realMime);
+		}
+
 		const headers = new Headers({
-			"Content-Type": realMime,
+			"Content-Type": serveMime,
 			"Vary": "Origin",
 			"X-Content-Type-Options": "nosniff",
 			"Cache-Control": "no-cache",
-			"Content-Length": String(info.size),
+			"Content-Length": String(serveSize),
 		});
+		if (isPreviewResponse) {
+			headers.set("X-Siming-Map-Preview", "1");
+		}
 		if (corsOrigin) {
 			headers.set("Access-Control-Allow-Origin", corsOrigin);
 		}
@@ -188,12 +420,17 @@ export async function handleWenyouAssetRequest(
 			return new Response(null, { status: 200, headers });
 		}
 
-		const upstream = await fetchFile(pathToFileURL(realTarget).toString());
-		return new Response(upstream.body, {
-			status: upstream.status,
-			statusText: upstream.statusText,
-			headers,
-		});
+		if (fetchFile) {
+			const upstream = await fetchFile(pathToFileURL(servePath).toString());
+			return new Response(upstream.body, {
+				status: upstream.status,
+				statusText: upstream.statusText,
+				headers,
+			});
+		}
+
+		const stream = Readable.toWeb(createReadStream(servePath)) as unknown as ReadableStream;
+		return new Response(stream, { status: 200, headers });
 	} catch (error) {
 		const code = (error as NodeJS.ErrnoException)?.code;
 		if (code === "ENOENT") return new Response("asset not found", { status: 404 });

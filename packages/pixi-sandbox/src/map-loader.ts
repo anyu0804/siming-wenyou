@@ -348,7 +348,7 @@ function rebuildPackCells(
 // ---------------------------------------------------------------------------
 
 /** 解析 `.map` 文本（或 wenyouImageBase JSON 描述）为渲染所需的 `MapData`（纯函数，便于失败时定位） */
-export function parseWorkingMap(text: string): MapData {
+export function parseWorkingMap(text: string, fallbackName?: string): MapData {
   if (isImageBaseSource(text)) {
     return buildImageHexMapData(parseImageBaseSpec(text));
   }
@@ -476,7 +476,13 @@ export function parseWorkingMap(text: string): MapData {
   const provinces = parseProvinces(rest[24], cells);
 
   const map: MapData = {
-    source: { mapId: `${mapSeed}-${mapId}-${width}x${height}`, name: mapName || 'working-map', coords, originalMap, baseKind: 'fmg' },
+    source: {
+      mapId: `${mapSeed}-${mapId}-${width}x${height}`,
+      name: mapName || fallbackName || 'working-map',
+      coords,
+      originalMap,
+      baseKind: 'fmg',
+    },
     width,
     height,
     cells,

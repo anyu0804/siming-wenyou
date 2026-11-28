@@ -15,6 +15,8 @@ type DetectedNtqqAccount = {
 type ExtendedNtqqProbeStatus = NtqqProbeStatus & {
 	keyMatchedForCurrentDb?: boolean;
 	detectedAccounts?: DetectedNtqqAccount[];
+	legacyQqDetected?: boolean;
+	legacyDbPath?: string | null;
 };
 
 function formatMb(bytes: number): string {
@@ -39,7 +41,7 @@ export interface NtqqConfigSectionProps {
 
 /**
  * 本机 QQ 号与 NTQQ 只读解库状态配置块（首开引导第 2 步与设置页通用面板共用）。
- * 保持单层轻边框 + 分割线结构，与 Percho/Wenyou Pro 设置页风格完全一致。
+ * 保持单层轻边框 + 分割线结构，与司命设置页风格完全一致。
  */
 export function NtqqConfigSection({
 	onDraftQqChange,
@@ -161,13 +163,24 @@ export function NtqqConfigSection({
 			const picked = await getPi().wenyouNtqqPickDbDir();
 			if (!picked) return;
 			setSaving(true);
-			const res = await getPi().wenyouNtqqSaveConfig({ dbDir: picked });
+			const trimmedQq = qqInput.trim();
+			const res = await getPi().wenyouNtqqSaveConfig({
+				dbDir: picked,
+				...(/^\d{5,12}$/.test(trimmedQq) ? { qqUin: trimmedQq } : {}),
+			});
 			applySnapshot(res);
+			if (res.config.qqUin && res.config.qqUin !== qqInput) {
+				setQqInput(res.config.qqUin);
+				onDraftQqChangeRef.current?.(res.config.qqUin);
+			}
+			const nextStatus = res.status as ExtendedNtqqProbeStatus;
 			setFeedback({
 				kind: res.status.msgDbExists ? "info" : "error",
 				text: res.status.msgDbExists
 					? "已定位本机 NTQQ 数据库目录"
-					: "所选目录下未检测到 nt_msg.db，请选择到 QQ号目录 / nt_qq / nt_db 任意一层",
+					: nextStatus.legacyQqDetected
+						? "检测到旧版架构 QQ / TIM（Msg3.0.db），请按下方指引导出 .txt 放入 00-群聊收集/"
+						: "所选目录下未检测到 nt_msg.db，请选择到 QQ号目录 / nt_qq / nt_db 任意一层",
 			});
 		} catch (error) {
 			setFeedback({ kind: "error", text: stripInvokePrefix(error) });
@@ -447,6 +460,22 @@ export function NtqqConfigSection({
 					</div>
 				</div>
 			</div>
+
+			{status?.legacyQqDetected && !status?.msgDbExists && (
+				<div className="space-y-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-ui-11 leading-relaxed text-amber-800 dark:text-amber-200">
+					<p className="text-ui-12 font-medium">
+						检测到旧版架构 QQ / TIM（发现 Msg3.0.db，未检测到新版 NTQQ）
+					</p>
+					<p>
+						一键直采仅支持新版 NT 架构电脑版 QQ（9.9+）；旧版 QQ / TIM 无需提取密钥，三步即可 0 Token 离线导入：
+					</p>
+					<ol className="list-decimal space-y-0.5 pl-4">
+						<li>打开 QQ「消息管理器」，右键目标文游群并选择「导出消息记录」为 .txt 文本</li>
+						<li>将导出的 .txt 文件复制到战役世界目录下的 00-群聊收集/ 文件夹</li>
+						<li>在司命右侧画布点击「拉取群聊」即可自动识别编码入库（或升级登录新版电脑版 QQ 9.9+）</li>
+					</ol>
+				</div>
+			)}
 
 			{feedback && (
 				<p

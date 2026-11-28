@@ -396,7 +396,7 @@ export async function bootstrapCampaignWorld(
 		pushExtensionToast(
 			"info",
 			`空白世界「${finalTitle}」已创建完成（你已切换到其他会话，未覆盖当前视图）`,
-			"Wenyou Pro",
+			"司命",
 		);
 		return { cwd, worldTitle: finalTitle, syncResult, syncWarning, agentTriggered: "skipped" };
 	}
@@ -433,7 +433,7 @@ export async function bootstrapCampaignWorld(
 			syncedCount > 0 || input.bindings.length > 0
 				? `已同步 ${syncedCount} 条群聊（0 Token），可在右侧直接搜索原文或使用沙盘`
 				: `已创建空白世界「${finalTitle}」（0 Token），可在右侧直接搜索原文或使用沙盘`,
-			"Wenyou Pro",
+			"司命",
 		);
 		return { cwd, worldTitle: finalTitle, syncResult, syncWarning, agentTriggered: "skipped" };
 	}
@@ -446,7 +446,7 @@ export async function bootstrapCampaignWorld(
 		pushExtensionToast(
 			"info",
 			`空白世界「${finalTitle}」已创建完成（你已切换到其他会话，未自动新建会话）`,
-			"Wenyou Pro",
+			"司命",
 		);
 		return { cwd, worldTitle: finalTitle, syncResult, syncWarning, agentTriggered: "skipped" };
 	}
@@ -482,7 +482,7 @@ export async function bootstrapCampaignWorld(
 		pushExtensionToast(
 			"warning",
 			`${digest.emptyReason}${since ? `（自 ${since} 起）` : ""}，暂未唤起司命消耗 Token；可在右侧调整日期或手动补抓`,
-			"Wenyou Pro",
+			"司命",
 		);
 		return { cwd, worldTitle: finalTitle, syncResult, syncWarning, agentTriggered: "skipped" };
 	}
@@ -502,7 +502,7 @@ export async function bootstrapCampaignWorld(
 		pushExtensionToast(
 			"warning",
 			`已创建世界「${finalTitle}」并填好抓群建档指令；请先在设置中配置可用模型后回车发送`,
-			"Wenyou Pro",
+			"司命",
 		);
 		return { cwd, worldTitle: finalTitle, syncResult, syncWarning, agentTriggered: "prefilled" };
 	}
@@ -516,7 +516,7 @@ export async function bootstrapCampaignWorld(
 			pushExtensionToast(
 				"warning",
 				`已创建世界「${finalTitle}」，未能自动建会话；抓群建档指令已填入输入框，直接回车即可开始`,
-				"Wenyou Pro",
+				"司命",
 			);
 			return { cwd, worldTitle: finalTitle, syncResult, syncWarning, agentTriggered: "prefilled" };
 		}
@@ -532,7 +532,7 @@ export async function bootstrapCampaignWorld(
 			syncResult
 				? `已创建「${finalTitle}」（同步 ${syncResult.newlyIngested} 条消息），司命已开始${modeLabel}`
 				: `已创建「${finalTitle}」，司命已开始${modeLabel}`,
-			"Wenyou Pro",
+			"司命",
 		);
 		return { cwd, worldTitle: finalTitle, syncResult, syncWarning, agentTriggered: "sent" };
 	} catch (error) {
@@ -545,7 +545,7 @@ export async function bootstrapCampaignWorld(
 		pushExtensionToast(
 			"warning",
 			`世界「${finalTitle}」已创建，自动发送建档指令失败（${message}）；已填入输入框，可随时重试发送`,
-			"Wenyou Pro",
+			"司命",
 		);
 		return { cwd, worldTitle: finalTitle, syncResult, syncWarning, agentTriggered: "prefilled" };
 	}

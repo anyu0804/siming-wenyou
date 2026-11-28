@@ -57,7 +57,7 @@ const WENYOU_QUICK_CARDS: QuickPromptCard[] = [
 	},
 ];
 
-/** 空态：居中 Wenyou Pro 品牌标语、输入框、项目/分支选择，以及空世界引导或 4 张文游快捷指令卡 */
+/** 空态：居中司命品牌标语、输入框、项目/分支选择，以及空世界引导或 4 张文游快捷指令卡 */
 export function EmptyState() {
 	const t = useT();
 	const load = useProjectsStore((s) => s.load);
@@ -77,7 +77,7 @@ export function EmptyState() {
 			<div className="flex min-h-16 w-full max-w-[760px] flex-col items-center justify-center gap-1.5 min-[721px]:mb-1 min-[721px]:min-h-20">
 				<h1 className="text-center text-ui-28 min-[721px]:text-ui-32 font-normal leading-[1.35] tracking-[-0.015em] text-ink">
 					<span className="mr-3 inline-block text-ui-36 min-[721px]:text-ui-40 font-medium text-ink-faint">
-						Wenyou Pro
+						{t("emptyState.brand")}
 					</span>{" "}
 					{t("emptyState.slogan")}
 				</h1>

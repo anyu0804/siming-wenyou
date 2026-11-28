@@ -1,8 +1,8 @@
 {
 	"name": "@percho/desktop",
-	"version": "0.2.8",
+	"version": "0.3.0",
 	"private": true,
-	"description": "司命 · 文游 Pro (Wenyou Pro) Desktop Workbench",
+	"description": "司命 (Siming) Desktop Workbench",
 	"author": "安钰 (Based on Percho MIT)",
 	"license": "MIT",
 	"type": "module",

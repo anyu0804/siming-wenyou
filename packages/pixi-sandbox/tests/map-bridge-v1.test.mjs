@@ -574,6 +574,69 @@ test('theater-manager 桥接导出入口在空沙盘与非法 JSON 时显式抛�
   await assert.rejects(() => exportProjectForBridge(), /尚未导入地图/);
 });
 
+test('bridge load_project 透传 fileName 并支持直接载入 Azgaar .map 原始文本', async () => {
+  resetAppStore();
+  const capturedCalls = [];
+  const { win, parent, sent } = createMockWindow(true);
+  const bridge = initMapBridge({
+    win,
+    doc: null,
+    listTheaters: async () => (appStore.mapData ? [{ mapId: appStore.mapId, name: appStore.mapData.source.name }] : []),
+    importProject: async (rawContent, options) => {
+      capturedCalls.push({ rawContent, options });
+      const parsedMap = parseWorkingMap(rawContent, options?.fileName?.replace(/\.map$/i, ''));
+      if (options?.fileName) {
+        parsedMap.source.name = options.fileName.replace(/\.map$/i, '');
+      }
+      appStore.mapData = parsedMap;
+      appStore.mapId = parsedMap.source.mapId;
+      return {
+        activeMapId: parsedMap.source.mapId,
+        mapName: parsedMap.source.name,
+        theaterCount: 1,
+      };
+    },
+  });
+  await flushMicrotasks();
+  sent.length = 0;
+
+  win.dispatchMessage({
+    source: parent,
+    origin: 'wenyou-sandbox://app',
+    data: {
+      protocol: WENYOU_MAP_BRIDGE_PROTOCOL,
+      type: 'load_project',
+      requestId: 'req-fmg-map-1',
+      payload: {
+        fileName: '高卢战区.map',
+        projectJson: fixtureSource,
+        forceOverwrite: true,
+      },
+    },
+  });
+  await flushMicrotasks();
+
+  assert.equal(capturedCalls.length, 1);
+  assert.equal(capturedCalls[0].options?.fileName, '高卢战区.map');
+  assert.equal(capturedCalls[0].options?.forceOverwrite, true);
+  const loaded = sent.find(item => item.message.type === 'project_loaded');
+  assert.ok(loaded, '应回复 project_loaded');
+  assert.equal(loaded.message.requestId, 'req-fmg-map-1');
+  assert.equal(loaded.message.payload.ok, true);
+  assert.equal(loaded.message.payload.mapName, '高卢战区');
+  assert.ok(loaded.message.payload.activeMapId);
+
+  // 同时验证 parseWorkingMap fallbackName 与 importProjectFromBridge .map 分支签名兼容
+  const fallbackMap = parseWorkingMap(fixtureSource, '自定义底图名');
+  assert.ok(fallbackMap.source.mapId);
+  await assert.rejects(
+    () => importProjectFromBridge('not-a-valid-fmg-map', { fileName: 'broken.map' }),
+    /FMG|行数不足/,
+  );
+
+  bridge.destroy();
+});
+
 test('workspace 隔离库名解析：无参数保持原库名，不同 workspace 物理隔离', () => {
   assert.equal(resolveWorkspaceScopeFromUrl(''), null);
   assert.equal(resolveWorkspaceScopeFromUrl('?foo=bar'), null);

@@ -25,10 +25,10 @@ import { useUpdateStore } from "../../stores/update";
 import { AboutPanel } from "./AboutPanel";
 
 const baseInfo: AppInfo = {
-	name: "司命 · 文游 Pro",
+	name: "司命",
 	releaseChannel: "stable",
 	supportsUpdates: false,
-	version: "0.2.4",
+	version: "0.3.0",
 	electron: "35.0.0",
 	chrome: "134.0.0",
 	node: "22.0.0",
@@ -93,7 +93,7 @@ describe("release-links & AboutPanel", () => {
 		});
 		expect(host.textContent).toContain("Releases");
 
-		// 源码与反馈打开 Wenyou Pro 仓库，底部致谢卡片保留上游 Jaxton07/percho MIT 链接
+		// 源码与反馈打开司命仓库，底部致谢卡片保留上游 Jaxton07/percho MIT 链接
 		const sourceBtn = buttons.find((b) => b.textContent === "源码与反馈");
 		expect(sourceBtn).toBeDefined();
 		await act(async () => {
