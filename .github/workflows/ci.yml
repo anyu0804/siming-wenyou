@@ -1,4 +1,4 @@
-name: Wenyou Pro CI
+name: Siming CI
 
 on:
   push:

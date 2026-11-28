@@ -1,8 +1,8 @@
 {
 	"name": "percho",
 	"private": true,
-	"version": "0.2.8",
-	"description": "司命 · 文游 Pro (Wenyou Pro) standalone desktop workbench (based on Percho MIT)",
+	"version": "0.3.0",
+	"description": "司命 (Siming) standalone desktop workbench (based on Percho MIT)",
 	"license": "MIT",
 	"author": "安钰 (Based on Percho by Jaxton07)",
 	"repository": {

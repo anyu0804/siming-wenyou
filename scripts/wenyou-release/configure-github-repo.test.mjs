@@ -35,7 +35,7 @@ async function writeRepoFixture(rootDir, overrides = {}) {
 	const files = {
 		".github/CODEOWNERS": "# Maintainer: 安钰\n* @anyu0804\n",
 		".github/workflows/ci.yml": [
-			"name: Wenyou Pro CI",
+			"name: Siming CI",
 			"on:",
 			"  push:",
 			"    branches: [main]",
@@ -88,9 +88,9 @@ async function writeRepoFixture(rootDir, overrides = {}) {
 		].join("\n"),
 		"packages/desktop/electron-builder.wenyou.yml": [
 			"appId: io.github.anyu.wenyou-pro",
-			"productName: Wenyou Pro",
+			"productName: Siming",
 			"extraMetadata:",
-			"  version: 0.2.5",
+			"  version: 0.3.0",
 			"  disableAutoUpdate: true",
 			"publish: null",
 		].join("\n"),
@@ -140,7 +140,7 @@ describe("configure-github-repo CLI argument parsing", () => {
 });
 
 describe("configure-github-repo --verify static anti-lockout gate", () => {
-	test("passes against the actual Wenyou Pro repository and CLI exits 0 with clean JSON", async () => {
+	test("passes against the actual Siming repository and CLI exits 0 with clean JSON", async () => {
 		const report = await verifyRepository({ rootDir: REPO_ROOT });
 		assert.equal(report.ok, true, `Unexpected violations: ${JSON.stringify(report.violations)}`);
 		assert.equal(report.checks.codeowners.ok, true);

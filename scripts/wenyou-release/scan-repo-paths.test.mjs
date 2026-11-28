@@ -49,8 +49,8 @@ describe("scanTextForPathLeaks positive and negative gates", () => {
 	test("blocks unmasked user paths in production code including fictional usernames, while allowing sanitized placeholders", () => {
 		const safeProd = [
 			"Home config: ~/.wenyou-pro/config.json",
-			"macOS support: ~/Library/Application Support/Wenyou Pro/",
-			"Env vars: $HOME/.wenyou-pro and %USERPROFILE%\\.wenyou-pro and %APPDATA%\\Wenyou Pro",
+			"macOS support: ~/Library/Application Support/Siming/",
+			"Env vars: $HOME/.wenyou-pro and %USERPROFILE%\\.wenyou-pro and %APPDATA%\\Siming",
 			"System dirs: C:\\Users\\Public\\Documents, C:\\Users\\Default\\AppData, C:\\Users\\Default User\\Desktop, C:\\Users\\All Users\\Shared",
 			"Placeholders: C:\\Users\\<user>\\Desktop, /Users/<user>/Documents, /home/${USER}/work, C:\\Users\\%USERNAME%\\.wenyou",
 			'Upstream UI input: placeholder="/home/user/project"',

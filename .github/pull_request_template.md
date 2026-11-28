@@ -1,10 +1,10 @@
 ## What does this PR do?
 
-<!-- A short description of the change to Wenyou Pro and why it's needed. Link the issue if there is one: Fixes #123 -->
+<!-- A short description of the change to 司命 (Siming) and why it's needed. Link the issue if there is one: Fixes #123 -->
 
 ## How was it tested?
 
-<!-- e.g. npm run typecheck, npm run test:release, npm run test --workspaces --if-present, or manual steps in Wenyou Pro -->
+<!-- e.g. npm run typecheck, npm run test:release, npm run test --workspaces --if-present, or manual steps in 司命 (Siming) -->
 
 ## Checklist
 

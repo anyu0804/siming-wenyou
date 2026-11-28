@@ -1,4 +1,4 @@
-# Contributing to Wenyou Pro (司命 · 文游 Pro)
+# Contributing to Siming (司命)
 
 Thanks for your interest in contributing to [`anyu0804/wenyou-pro`](https://github.com/anyu0804/wenyou-pro)! This document covers the development workflow, mandatory privacy/safety gates, and architectural conventions that keep the codebase maintainable.
 
@@ -33,7 +33,7 @@ npm run test          # 发布门禁与全工作区单元测试
 
 When modifying `packages/pixi-sandbox/`, also run `npm --prefix packages/pixi-sandbox run test:ci` and `npm --prefix packages/pixi-sandbox run build:desktop`.
 
-4. Open a PR against `main` in [`anyu0804/wenyou-pro`](https://github.com/anyu0804/wenyou-pro/pulls). `Wenyou Pro CI` (`.github/workflows/ci.yml`) runs the automated gate suite — path sanitization (`check:paths`), cloud anti-lockout verification (`repo:guard`), `pixi-sandbox` pure-Node unit tests (`test:ci`) and desktop build, workspace TypeScript `typecheck`, release & `wenyou-release` script tests (`test:release` + `scripts/wenyou-release/*.test.mjs`), and workspace unit tests (`npm run test --workspaces --if-present`) — and must be green before merge (`npm run lint` remains a local code-style check command).
+4. Open a PR against `main` in [`anyu0804/wenyou-pro`](https://github.com/anyu0804/wenyou-pro/pulls). `Siming CI` (`.github/workflows/ci.yml`) runs the automated gate suite — path sanitization (`check:paths`), cloud anti-lockout verification (`repo:guard`), `pixi-sandbox` pure-Node unit tests (`test:ci`) and desktop build, workspace TypeScript `typecheck`, release & `wenyou-release` script tests (`test:release` + `scripts/wenyou-release/*.test.mjs`), and workspace unit tests (`npm run test --workspaces --if-present`) — and must be green before merge (`npm run lint` remains a local code-style check command).
 5. PRs are merged with squash merge — please write a clear Conventional Commit PR title, since it becomes the squashed commit message.
 
 ## Commit messages
@@ -63,11 +63,11 @@ These are hard-won invariants — please follow them strictly:
 
 ## Releasing
 
-Cross-platform Wenyou Pro releases are built by `.github/workflows/wenyou-release.yml` and published to [`anyu0804/wenyou-pro/releases`](https://github.com/anyu0804/wenyou-pro/releases):
+Cross-platform Siming (司命) releases are built by `.github/workflows/wenyou-release.yml` and published to [`anyu0804/wenyou-pro/releases`](https://github.com/anyu0804/wenyou-pro/releases):
 
 1. Bump `version` consistently across `package.json`, `packages/shared/package.json`, `packages/backend/package.json`, `packages/desktop/package.json`, `package-lock.json`, and `packages/desktop/electron-builder.wenyou.yml`, then commit.
 2. Run `npm run check:paths && npm run repo:guard && npm run typecheck && npm run test` locally.
-3. Push a release tag matching `wenyou-vX.Y.Z` (`git tag wenyou-vX.Y.Z && git push origin wenyou-vX.Y.Z`) or trigger `Wenyou Pro Release Build` via `workflow_dispatch`.
+3. Push a release tag matching `wenyou-vX.Y.Z` (`git tag wenyou-vX.Y.Z && git push origin wenyou-vX.Y.Z`) or trigger `Siming Release Build` via `workflow_dispatch`.
 4. To inspect or idempotently configure cloud Actions permissions and the Anti-Lockout branch ruleset on GitHub, use `node scripts/wenyou-release/configure-github-repo.mjs --dry-run` and `--apply`.
 
 ## Reporting bugs

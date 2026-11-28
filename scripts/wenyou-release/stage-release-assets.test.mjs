@@ -25,24 +25,24 @@ async function writeFixtureFile(filePath, content) {
 }
 
 describe("stage-release-assets: Bug #1 nested directory collection & anti-empty release gate", () => {
-	test("collects artifacts from nested actions/upload-artifact@v4 subdirectories (wenyou-pro-<ver>-mac & -win-x64)", async (t) => {
+	test("collects artifacts from nested actions/upload-artifact@v4 subdirectories (siming-<ver>-mac & -win-x64)", async (t) => {
 		const base = await createTempDir(t);
 		const macDir = join(base, "release-staging/mac");
 		const winDir = join(base, "release-staging/win");
 		const outDir = join(base, "release-upload");
 
 		// Reproduce exact actions/upload-artifact@v4 nested structure that broke flat globs
-		const macNested = join(macDir, "wenyou-pro-0.2.6-mac");
-		await writeFixtureFile(join(macNested, "Wenyou-Pro-0.2.6-mac-arm64.dmg"), "DMG-ARM64");
-		await writeFixtureFile(join(macNested, "Wenyou-Pro-0.2.6-mac-arm64.zip"), "ZIP-ARM64");
-		await writeFixtureFile(join(macNested, "Wenyou-Pro-0.2.6-mac-x64.dmg"), "DMG-X64");
-		await writeFixtureFile(join(macNested, "Wenyou-Pro-0.2.6-mac-x64.zip"), "ZIP-X64");
+		const macNested = join(macDir, "siming-0.3.0-mac");
+		await writeFixtureFile(join(macNested, "Siming-0.3.0-mac-arm64.dmg"), "DMG-ARM64");
+		await writeFixtureFile(join(macNested, "Siming-0.3.0-mac-arm64.zip"), "ZIP-ARM64");
+		await writeFixtureFile(join(macNested, "Siming-0.3.0-mac-x64.dmg"), "DMG-X64");
+		await writeFixtureFile(join(macNested, "Siming-0.3.0-mac-x64.zip"), "ZIP-X64");
 		await writeFixtureFile(join(macNested, "SHA256SUMS.txt"), "mac-sha256\n");
 		await writeFixtureFile(join(macNested, "使用说明.txt"), "\uFEFFmac-notes\n");
 
-		const winNested = join(winDir, "wenyou-pro-0.2.6-win-x64");
-		await writeFixtureFile(join(winNested, "Wenyou-Pro-Setup-0.2.6-x64.exe"), "EXE-SETUP");
-		await writeFixtureFile(join(winNested, "Wenyou-Pro-Portable-0.2.6-x64.zip"), "ZIP-PORTABLE");
+		const winNested = join(winDir, "siming-0.3.0-win-x64");
+		await writeFixtureFile(join(winNested, "Siming-Setup-0.3.0-x64.exe"), "EXE-SETUP");
+		await writeFixtureFile(join(winNested, "Siming-Portable-0.3.0-x64.zip"), "ZIP-PORTABLE");
 		await writeFixtureFile(join(winNested, "SHA256SUMS.txt"), "win-sha256\n");
 		await writeFixtureFile(join(winNested, "使用说明.txt"), "\uFEFFwin-notes\n");
 
@@ -55,17 +55,17 @@ describe("stage-release-assets: Bug #1 nested directory collection & anti-empty 
 
 		assert.equal(result.ok, true);
 		assert.deepEqual(result.mac.dmg, [
-			"Wenyou-Pro-0.2.6-mac-arm64.dmg",
-			"Wenyou-Pro-0.2.6-mac-x64.dmg",
+			"Siming-0.3.0-mac-arm64.dmg",
+			"Siming-0.3.0-mac-x64.dmg",
 		]);
 		assert.deepEqual(result.mac.zip, [
-			"Wenyou-Pro-0.2.6-mac-arm64.zip",
-			"Wenyou-Pro-0.2.6-mac-x64.zip",
+			"Siming-0.3.0-mac-arm64.zip",
+			"Siming-0.3.0-mac-x64.zip",
 		]);
 		assert.equal(result.mac.sha256, "SHA256SUMS-macOS.txt");
 		assert.equal(result.mac.readme, "README-macOS.txt");
-		assert.deepEqual(result.win.exe, ["Wenyou-Pro-Setup-0.2.6-x64.exe"]);
-		assert.deepEqual(result.win.zip, ["Wenyou-Pro-Portable-0.2.6-x64.zip"]);
+		assert.deepEqual(result.win.exe, ["Siming-Setup-0.3.0-x64.exe"]);
+		assert.deepEqual(result.win.zip, ["Siming-Portable-0.3.0-x64.zip"]);
 		assert.equal(result.win.sha256, "SHA256SUMS-Windows-x64.txt");
 		assert.equal(result.win.readme, "README-Windows-x64.txt");
 
@@ -83,8 +83,8 @@ describe("stage-release-assets: Bug #1 nested directory collection & anti-empty 
 		const macFlat = join(base, "flat-mac");
 		const outFlat = join(base, "out-flat");
 
-		await writeFixtureFile(join(macFlat, "Wenyou-Pro-0.2.6-mac-arm64.dmg"), "DMG");
-		await writeFixtureFile(join(macFlat, "deep/sub/Wenyou-Pro-0.2.6-mac-arm64.zip"), "ZIP");
+		await writeFixtureFile(join(macFlat, "Siming-0.3.0-mac-arm64.dmg"), "DMG");
+		await writeFixtureFile(join(macFlat, "deep/sub/Siming-0.3.0-mac-arm64.zip"), "ZIP");
 		await writeFixtureFile(join(macFlat, "SHA256SUMS.txt"), "sha\n");
 		await writeFixtureFile(join(macFlat, "nested/使用说明.txt"), "\uFEFFnotes\n");
 
@@ -99,8 +99,8 @@ describe("stage-release-assets: Bug #1 nested directory collection & anti-empty 
 		assert.deepEqual(result.stagedFiles, [
 			"README-macOS.txt",
 			"SHA256SUMS-macOS.txt",
-			"Wenyou-Pro-0.2.6-mac-arm64.dmg",
-			"Wenyou-Pro-0.2.6-mac-arm64.zip",
+			"Siming-0.3.0-mac-arm64.dmg",
+			"Siming-0.3.0-mac-arm64.zip",
 		]);
 	});
 

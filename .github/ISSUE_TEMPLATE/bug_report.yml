@@ -1,5 +1,5 @@
 name: Bug report
-description: Report a bug in Wenyou Pro
+description: Report a bug in 司命 (Siming)
 title: "[Bug] "
 labels: [bug]
 body:
@@ -11,7 +11,7 @@ body:
     id: version
     attributes:
       label: App version
-      description: e.g. 0.2.5 — shown in Wenyou Pro or the release you downloaded
+      description: e.g. 0.3.0 — shown in 司命 (Siming) or the release you downloaded
     validations:
       required: true
   - type: input

@@ -157,7 +157,7 @@ describe("buildElectronBuilderConfigOverride and buildElectronBuilderArgs", () =
 		assert.deepEqual(winOverride, {
 			extends: "electron-builder.wenyou.yml",
 			directories: {
-				output: "../../dist/wenyou-pro-0.9.4-win-x64/raw",
+				output: "../../dist/siming-0.9.4-win-x64/raw",
 			},
 			extraMetadata: {
 				version: "0.9.4",
@@ -180,7 +180,7 @@ describe("buildElectronBuilderConfigOverride and buildElectronBuilderArgs", () =
 		assert.deepEqual(macOverride, {
 			extends: "electron-builder.wenyou.yml",
 			directories: {
-				output: "../../dist/wenyou-pro-0.9.4-mac/raw",
+				output: "../../dist/siming-0.9.4-mac/raw",
 			},
 			extraMetadata: {
 				version: "0.9.4",
@@ -213,7 +213,7 @@ describe("buildElectronBuilderConfigOverride and buildElectronBuilderArgs", () =
 		]);
 
 		const linuxPaths = resolveReleasePaths("/tmp/repo", "0.2.4", { platform: "linux", arch: "x64" });
-		assert.deepEqual(linuxPaths.expectedArtifacts, ["Wenyou-Pro-0.2.4-linux-x86_64.AppImage"]);
+		assert.deepEqual(linuxPaths.expectedArtifacts, ["Siming-0.2.4-linux-x86_64.AppImage"]);
 	});
 });
 
@@ -459,8 +459,8 @@ describe("sanitizeTextForLog and resolveNpmCommand", () => {
 });
 
 describe("formatReleaseNotes, formatMacReleaseNotes, formatLinuxReleaseNotes, and formatSha256Sums", () => {
-	test("generates UTF-8 BOM + CRLF Windows notes with v0.2.5 brand, repo URL, MIT attribution, and sanitized paths", () => {
-		const notes = formatReleaseNotes("0.2.5");
+	test("generates UTF-8 BOM + CRLF Windows notes with Siming brand, beginner guide, repo URL, MIT attribution, and sanitized paths", () => {
+		const notes = formatReleaseNotes("0.3.0");
 		const buf = Buffer.from(notes, "utf8");
 
 		assert.deepEqual([...buf.subarray(0, 3)], [0xef, 0xbb, 0xbf]);
@@ -471,10 +471,12 @@ describe("formatReleaseNotes, formatMacReleaseNotes, formatLinuxReleaseNotes, an
 		assert.equal(body.replace(/\r\n/g, "").includes("\r"), false, "notes must not contain bare CR");
 		assert.ok(body.endsWith("\r\n"), "notes must end with CRLF");
 
-		assert.ok(body.includes("司命 · 文游 Pro"));
-		assert.ok(body.includes("Wenyou Pro v0.2.5"));
-		assert.ok(body.includes("Wenyou-Pro-Setup-0.2.5-x64.exe"));
-		assert.ok(body.includes("Wenyou-Pro-Portable-0.2.5-x64.zip"));
+		assert.ok(body.includes("司命（Siming v0.3.0 Windows x64）使用说明"));
+		assert.ok(body.includes("Siming-Setup-0.3.0-x64.exe"));
+		assert.ok(body.includes("Siming-Portable-0.3.0-x64.zip"));
+		assert.ok(body.includes("Siming.exe"));
+		assert.equal(body.includes("Wenyou Pro"), false, "notes must not self-reference Wenyou Pro");
+		assert.equal(body.includes("司命 · 文游 Pro"), false, "notes must not self-reference legacy brand");
 		assert.ok(body.includes("制作与整理：安钰"));
 		assert.ok(body.includes("https://github.com/anyu0804/wenyou-pro"));
 		assert.ok(body.includes("https://github.com/Jaxton07/percho"));
@@ -491,9 +493,17 @@ describe("formatReleaseNotes, formatMacReleaseNotes, formatLinuxReleaseNotes, an
 		assert.equal(body.includes("maxViewer"), false);
 		assert.equal(body.includes("所有对外导出包会自动物理隔离"), false);
 		assert.ok(body.includes("Python 3.13"));
-		assert.ok(body.includes("运行环境须知（免装 Python / 免装 Git）"));
+		assert.ok(body.includes("小白防踩坑与运行环境须知"));
+		assert.ok(body.includes("免装 Python / 免装 Git"));
 		assert.ok(body.includes("均无需安装 Python，也无需安装 Git"));
 		assert.ok(body.includes("Git 分支切换"));
+		assert.ok(body.includes("绿色便携包务必先解压再运行"));
+		assert.ok(body.includes("Msg3.0.db"));
+		assert.ok(body.includes("GBK / UTF-8"));
+		assert.ok(body.includes("qq_dump_db.exe"));
+		assert.ok(body.includes("以管理员身份运行"));
+		assert.ok(body.includes("msvcp140.dll"));
+		assert.ok(body.includes("Visual C++ 2015-2022 Redistributable"));
 		assert.ok(body.includes("40030=0"));
 		assert.ok(body.includes("20,000"));
 		assert.ok(body.includes("%USERPROFILE%\\.wenyou-pro\\"));
@@ -510,30 +520,31 @@ describe("formatReleaseNotes, formatMacReleaseNotes, formatLinuxReleaseNotes, an
 		}
 	});
 
-	test("generates UTF-8 BOM macOS and Linux notes with repo URL, MIT attribution, sanitized paths, and AppImage x86_64 naming", () => {
-		const notes = formatMacReleaseNotes("0.2.5", ["arm64", "x64"]);
+	test("generates UTF-8 BOM macOS and Linux notes with Siming brand, repo URL, MIT attribution, sanitized paths, and AppImage x86_64 naming", () => {
+		const notes = formatMacReleaseNotes("0.3.0", ["arm64", "x64"]);
 		const buf = Buffer.from(notes, "utf8");
 		assert.deepEqual([...buf.subarray(0, 3)], [0xef, 0xbb, 0xbf]);
 
 		const body = notes.slice(1);
-		assert.ok(body.includes("司命 · 文游 Pro"));
-		assert.ok(body.includes("Wenyou Pro v0.2.5 macOS"));
+		assert.ok(body.includes("司命（Siming v0.3.0 macOS）使用说明"));
+		assert.equal(body.includes("Wenyou Pro"), false);
+		assert.equal(body.includes("司命 · 文游 Pro"), false);
 		assert.ok(body.includes("制作与整理：安钰"));
 		assert.ok(body.includes("https://github.com/anyu0804/wenyou-pro"));
 		assert.ok(body.includes("https://github.com/Jaxton07/percho"));
-		assert.ok(body.includes("Wenyou-Pro-0.2.5-mac-arm64.dmg"));
-		assert.ok(body.includes("Wenyou-Pro-0.2.5-mac-arm64.zip"));
-		assert.ok(body.includes("Wenyou-Pro-0.2.5-mac-x64.dmg"));
-		assert.ok(body.includes("Wenyou-Pro-0.2.5-mac-x64.zip"));
-		assert.ok(body.includes('xattr -cr "/Applications/Wenyou Pro.app"'));
+		assert.ok(body.includes("Siming-0.3.0-mac-arm64.dmg"));
+		assert.ok(body.includes("Siming-0.3.0-mac-arm64.zip"));
+		assert.ok(body.includes("Siming-0.3.0-mac-x64.dmg"));
+		assert.ok(body.includes("Siming-0.3.0-mac-x64.zip"));
+		assert.ok(body.includes('xattr -cr "/Applications/Siming.app"'));
 		assert.ok(body.includes("隐私与安全性"));
-		assert.ok(body.includes("运行环境须知（免装 Python / 免装 Git）"));
+		assert.ok(body.includes("免装 Python / 免装 Git"));
 		assert.ok(body.includes("均无需安装 Python，也无需安装 Git"));
 		assert.ok(body.includes("Git 分支切换"));
 		assert.ok(body.includes("00-群聊收集/"));
 		assert.ok(body.includes("key_map.json"));
 		assert.ok(body.includes("~/.wenyou-pro/"));
-		assert.ok(body.includes("~/Library/Application Support/Wenyou Pro/"));
+		assert.ok(body.includes("~/Library/Application Support/Siming/"));
 		assert.ok(body.includes("三段式 L1 局势简报"));
 		assert.ok(body.includes("宋体"));
 		assert.ok(body.includes(".docx"));
@@ -552,41 +563,45 @@ describe("formatReleaseNotes, formatMacReleaseNotes, formatLinuxReleaseNotes, an
 		}
 
 		const armOnly = formatMacReleaseNotes("1.5.0", ["arm64"]);
-		assert.ok(armOnly.includes("Wenyou-Pro-1.5.0-mac-arm64.dmg"));
-		assert.equal(armOnly.includes("Wenyou-Pro-1.5.0-mac-x64.dmg"), false);
+		assert.ok(armOnly.includes("Siming-1.5.0-mac-arm64.dmg"));
+		assert.equal(armOnly.includes("Siming-1.5.0-mac-x64.dmg"), false);
 
-		const linuxNotes = formatLinuxReleaseNotes("0.2.5", ["x64"]);
+		const linuxNotes = formatLinuxReleaseNotes("0.3.0", ["x64"]);
+		assert.ok(linuxNotes.includes("司命（Siming v0.3.0 Linux）使用说明"));
+		assert.equal(linuxNotes.includes("Wenyou Pro"), false);
+		assert.equal(linuxNotes.includes("司命 · 文游 Pro"), false);
 		assert.ok(linuxNotes.includes("https://github.com/anyu0804/wenyou-pro"));
 		assert.ok(linuxNotes.includes("https://github.com/Jaxton07/percho"));
-		assert.ok(linuxNotes.includes("运行环境须知（免装 Python / 免装 Git）"));
+		assert.ok(linuxNotes.includes("免装 Python / 免装 Git"));
 		assert.ok(linuxNotes.includes("均无需安装 Python，也无需安装 Git"));
 		assert.ok(linuxNotes.includes("Git 分支切换"));
-		assert.ok(linuxNotes.includes("Wenyou-Pro-0.2.5-linux-x86_64.AppImage"));
-		assert.equal(linuxNotes.includes("Wenyou-Pro-0.2.5-linux-x64.AppImage"), false);
+		assert.ok(linuxNotes.includes("Siming-0.3.0-linux-x86_64.AppImage"));
+		assert.equal(linuxNotes.includes("Siming-0.3.0-linux-x64.AppImage"), false);
 	});
 
 	test("substitutes arbitrary version cleanly without stale version strings", () => {
 		const notes = formatReleaseNotes("1.4.0");
-		assert.ok(notes.includes("司命 · 文游 Pro"));
-		assert.ok(notes.includes("Wenyou Pro v1.4.0"));
-		assert.ok(notes.includes("Wenyou-Pro-Setup-1.4.0-x64.exe"));
-		assert.ok(notes.includes("Wenyou-Pro-Portable-1.4.0-x64.zip"));
+		assert.ok(notes.includes("司命（Siming v1.4.0 Windows x64）使用说明"));
+		assert.ok(notes.includes("Siming-Setup-1.4.0-x64.exe"));
+		assert.ok(notes.includes("Siming-Portable-1.4.0-x64.zip"));
 		assert.equal(notes.includes("0.2.2"), false);
 		assert.equal(notes.includes("0.2.3"), false);
 		assert.equal(notes.includes("0.2.4"), false);
 		assert.equal(notes.includes("0.2.5"), false);
+		assert.equal(notes.includes("0.2.7"), false);
+		assert.equal(notes.includes("0.2.8"), false);
 	});
 
 	test("formats SHA256SUMS.txt with two-space separator and validates inputs", () => {
 		const digestA = "a".repeat(64);
 		const digestB = "0123456789abcdef".repeat(4);
 		const formatted = formatSha256Sums([
-			{ name: "Wenyou-Pro-Setup-0.2.4-x64.exe", sha256: digestA.toUpperCase() },
-			{ name: "Wenyou-Pro-Portable-0.2.4-x64.zip", sha256: digestB },
+			{ name: "Siming-Setup-0.3.0-x64.exe", sha256: digestA.toUpperCase() },
+			{ name: "Siming-Portable-0.3.0-x64.zip", sha256: digestB },
 		]);
 		assert.equal(
 			formatted,
-			`${digestA}  Wenyou-Pro-Setup-0.2.4-x64.exe\n${digestB}  Wenyou-Pro-Portable-0.2.4-x64.zip\n`,
+			`${digestA}  Siming-Setup-0.3.0-x64.exe\n${digestB}  Siming-Portable-0.3.0-x64.zip\n`,
 		);
 		assert.throws(() => formatSha256Sums([]), /non-empty/);
 		assert.throws(
@@ -615,23 +630,23 @@ describe("moveFileSafely and collectReleaseArtifacts", () => {
 	test("moves raw Windows artifacts safely, preserves win-unpacked, and writes exact SHA256SUMS.txt and BOM+CRLF notes", async () => {
 		const tempDir = await mkdtemp(join(os.tmpdir(), "wenyou-collect-artifacts-"));
 		try {
-			const version = "0.2.4";
-			const releaseDir = join(tempDir, `dist/wenyou-pro-${version}-win-x64`);
+			const version = "0.3.0";
+			const releaseDir = join(tempDir, `dist/siming-${version}-win-x64`);
 			const rawDir = join(releaseDir, "raw");
 			const unpackedDir = join(rawDir, "win-unpacked");
 			await mkdir(unpackedDir, { recursive: true });
 
-			const setupName = `Wenyou-Pro-Setup-${version}-x64.exe`;
-			const portableName = `Wenyou-Pro-Portable-${version}-x64.zip`;
-			const setupPayload = Buffer.from("fake-nsis-installer-payload-v0.2.4");
-			const portablePayload = Buffer.from("fake-portable-zip-payload-v0.2.4");
+			const setupName = `Siming-Setup-${version}-x64.exe`;
+			const portableName = `Siming-Portable-${version}-x64.zip`;
+			const setupPayload = Buffer.from("fake-nsis-installer-payload-v0.3.0");
+			const portablePayload = Buffer.from("fake-portable-zip-payload-v0.3.0");
 
 			await writeFile(join(releaseDir, setupName), Buffer.from("stale-exe"));
 			await writeFile(join(releaseDir, portableName), Buffer.from("stale-zip"));
 
 			await writeFile(join(rawDir, setupName), setupPayload);
 			await writeFile(join(rawDir, portableName), portablePayload);
-			await writeFile(join(unpackedDir, "Wenyou Pro.exe"), Buffer.from("unpacked-exe"));
+			await writeFile(join(unpackedDir, "Siming.exe"), Buffer.from("unpacked-exe"));
 
 			const result = await collectReleaseArtifacts({ releaseDir, rawDir, version });
 
@@ -640,7 +655,7 @@ describe("moveFileSafely and collectReleaseArtifacts", () => {
 
 			await assert.rejects(() => stat(join(rawDir, setupName)));
 			await assert.rejects(() => stat(join(rawDir, portableName)));
-			assert.equal((await stat(join(unpackedDir, "Wenyou Pro.exe"))).isFile(), true);
+			assert.equal((await stat(join(unpackedDir, "Siming.exe"))).isFile(), true);
 
 			const expectedSetupHash = createHash("sha256").update(setupPayload).digest("hex");
 			const expectedPortableHash = createHash("sha256").update(portablePayload).digest("hex");
@@ -654,8 +669,7 @@ describe("moveFileSafely and collectReleaseArtifacts", () => {
 			const notesBuf = await readFile(result.notesPath);
 			assert.deepEqual([...notesBuf.subarray(0, 3)], [0xef, 0xbb, 0xbf]);
 			const notesBody = notesBuf.subarray(3).toString("utf8");
-			assert.ok(notesBody.includes("司命 · 文游 Pro"));
-			assert.ok(notesBody.includes(`Wenyou Pro v${version}`));
+			assert.ok(notesBody.includes(`司命（Siming v${version} Windows x64）使用说明`));
 			assert.equal(notesBody.replace(/\r\n/g, "").includes("\n"), false);
 		} finally {
 			await rm(tempDir, { recursive: true, force: true });
@@ -665,10 +679,10 @@ describe("moveFileSafely and collectReleaseArtifacts", () => {
 	test("collects macOS arm64 + x64 dmg/zip and Linux x86_64 AppImage artifacts", async () => {
 		const tempDir = await mkdtemp(join(os.tmpdir(), "wenyou-collect-mac-linux-"));
 		try {
-			const version = "0.2.4";
+			const version = "0.3.0";
 			const paths = resolveReleasePaths(tempDir, version, { platform: "mac", arch: "all" });
-			await mkdir(join(paths.rawDir, "mac-arm64", "Wenyou Pro.app"), { recursive: true });
-			await mkdir(join(paths.rawDir, "mac", "Wenyou Pro.app"), { recursive: true });
+			await mkdir(join(paths.rawDir, "mac-arm64", "Siming.app"), { recursive: true });
+			await mkdir(join(paths.rawDir, "mac", "Siming.app"), { recursive: true });
 
 			const payloads = new Map();
 			for (const name of paths.expectedArtifacts) {
@@ -701,7 +715,7 @@ describe("moveFileSafely and collectReleaseArtifacts", () => {
 			// Linux AppImage must expect x86_64 for x64
 			const linuxPaths = resolveReleasePaths(tempDir, version, { platform: "linux", arch: "x64" });
 			await mkdir(linuxPaths.rawDir, { recursive: true });
-			const appImageName = `Wenyou-Pro-${version}-linux-x86_64.AppImage`;
+			const appImageName = `Siming-${version}-linux-x86_64.AppImage`;
 			const appImageBuf = Buffer.from("fake-appimage-x86_64");
 			await writeFile(join(linuxPaths.rawDir, appImageName), appImageBuf);
 			const linuxResult = await collectReleaseArtifacts({
@@ -722,14 +736,14 @@ describe("moveFileSafely and collectReleaseArtifacts", () => {
 	test("throws when a built artifact is missing from raw directory", async () => {
 		const tempDir = await mkdtemp(join(os.tmpdir(), "wenyou-collect-missing-"));
 		try {
-			const releaseDir = join(tempDir, "dist/wenyou-pro-0.2.4-win-x64");
+			const releaseDir = join(tempDir, "dist/siming-0.3.0-win-x64");
 			const rawDir = join(releaseDir, "raw");
 			await mkdir(rawDir, { recursive: true });
-			await writeFile(join(rawDir, "Wenyou-Pro-Setup-0.2.4-x64.exe"), Buffer.from("only-exe"));
+			await writeFile(join(rawDir, "Siming-Setup-0.3.0-x64.exe"), Buffer.from("only-exe"));
 
 			await assert.rejects(
-				() => collectReleaseArtifacts({ releaseDir, rawDir, version: "0.2.4" }),
-				/Wenyou-Pro-Portable-0\.2\.4-x64\.zip/,
+				() => collectReleaseArtifacts({ releaseDir, rawDir, version: "0.3.0" }),
+				/Siming-Portable-0\.3\.0-x64\.zip/,
 			);
 			await assert.rejects(() => stat(join(releaseDir, "SHA256SUMS.txt")));
 		} finally {
@@ -740,7 +754,7 @@ describe("moveFileSafely and collectReleaseArtifacts", () => {
 
 describe("buildWenyouInstaller orchestration and repository alignment", () => {
 	test("supports dry-run on Windows and macOS without spawning external commands or creating dist", async () => {
-		const winRoot = await createTempFixtureRepo("0.2.4", "win");
+		const winRoot = await createTempFixtureRepo("0.3.0", "win");
 		try {
 			let invoked = false;
 			const plan = await buildWenyouInstaller({
@@ -754,11 +768,11 @@ describe("buildWenyouInstaller orchestration and repository alignment", () => {
 			assert.equal(invoked, false);
 			assert.equal(plan.dryRun, true);
 			assert.equal(plan.platform, "win");
-			assert.equal(plan.version, "0.2.4");
+			assert.equal(plan.version, "0.3.0");
 			assert.equal(plan.builderConfigOverride.extends, "electron-builder.wenyou.yml");
 			assert.deepEqual(plan.outputs, [
-				"Wenyou-Pro-Setup-0.2.4-x64.exe",
-				"Wenyou-Pro-Portable-0.2.4-x64.zip",
+				"Siming-Setup-0.3.0-x64.exe",
+				"Siming-Portable-0.3.0-x64.zip",
 				"SHA256SUMS.txt",
 				"使用说明.txt",
 			]);
@@ -767,7 +781,7 @@ describe("buildWenyouInstaller orchestration and repository alignment", () => {
 			await rm(winRoot, { recursive: true, force: true });
 		}
 
-		const macRoot = await createTempFixtureRepo("0.2.4", "mac");
+		const macRoot = await createTempFixtureRepo("0.3.0", "mac");
 		try {
 			let invoked = false;
 			const macPlan = await buildWenyouInstaller({
@@ -782,10 +796,10 @@ describe("buildWenyouInstaller orchestration and repository alignment", () => {
 			assert.equal(macPlan.platform, "mac");
 			assert.deepEqual(macPlan.archs, ["arm64", "x64"]);
 			assert.deepEqual(macPlan.outputs, [
-				"Wenyou-Pro-0.2.4-mac-arm64.dmg",
-				"Wenyou-Pro-0.2.4-mac-arm64.zip",
-				"Wenyou-Pro-0.2.4-mac-x64.dmg",
-				"Wenyou-Pro-0.2.4-mac-x64.zip",
+				"Siming-0.3.0-mac-arm64.dmg",
+				"Siming-0.3.0-mac-arm64.zip",
+				"Siming-0.3.0-mac-x64.dmg",
+				"Siming-0.3.0-mac-x64.zip",
 				"SHA256SUMS.txt",
 				"使用说明.txt",
 			]);
@@ -804,7 +818,7 @@ describe("buildWenyouInstaller orchestration and repository alignment", () => {
 			const result = await buildWenyouInstaller({
 				repoRoot: tempRoot,
 				platform: "win",
-				version: "0.2.5",
+				version: "0.3.0",
 				skipBuild: false,
 				dryRun: false,
 				resolveBuilderCli: () => "/fake/electron-builder/cli.js",
@@ -822,8 +836,8 @@ describe("buildWenyouInstaller orchestration and repository alignment", () => {
 						capturedOverrideConfig = JSON.parse(await readFile(capturedConfigPath, "utf8"));
 						const rawOut = resolve(options.cwd, capturedOverrideConfig.directories.output);
 						await mkdir(join(rawOut, "win-unpacked"), { recursive: true });
-						await writeFile(join(rawOut, "Wenyou-Pro-Setup-0.2.5-x64.exe"), Buffer.from("setup-025"));
-						await writeFile(join(rawOut, "Wenyou-Pro-Portable-0.2.5-x64.zip"), Buffer.from("zip-025"));
+						await writeFile(join(rawOut, "Siming-Setup-0.3.0-x64.exe"), Buffer.from("setup-030"));
+						await writeFile(join(rawOut, "Siming-Portable-0.3.0-x64.zip"), Buffer.from("zip-030"));
 					}
 				},
 			});
@@ -835,12 +849,12 @@ describe("buildWenyouInstaller orchestration and repository alignment", () => {
 			assert.equal(calls[1].cwd, resolve(tempRoot, "packages/desktop"));
 			assert.deepEqual(capturedOverrideConfig, {
 				extends: "electron-builder.wenyou.yml",
-				directories: { output: "../../dist/wenyou-pro-0.2.5-win-x64/raw" },
-				extraMetadata: { version: "0.2.5" },
+				directories: { output: "../../dist/siming-0.3.0-win-x64/raw" },
+				extraMetadata: { version: "0.3.0" },
 			});
 			await assert.rejects(() => stat(dirname(capturedConfigPath)));
 
-			assert.equal(result.version, "0.2.5");
+			assert.equal(result.version, "0.3.0");
 			assert.equal(result.artifacts.length, 2);
 			assert.equal((await stat(result.sha256Path)).isFile(), true);
 			assert.equal((await stat(result.notesPath)).isFile(), true);
@@ -850,7 +864,7 @@ describe("buildWenyouInstaller orchestration and repository alignment", () => {
 	});
 
 	test("orchestrates macOS build for single arch and cleans up temp override config", async () => {
-		const tempRoot = await createTempFixtureRepo("0.2.4", "mac");
+		const tempRoot = await createTempFixtureRepo("0.3.0", "mac");
 		try {
 			const calls = [];
 			let capturedOverrideConfig = null;
@@ -867,9 +881,9 @@ describe("buildWenyouInstaller orchestration and repository alignment", () => {
 					const configPath = args[args.indexOf("--config") + 1];
 					capturedOverrideConfig = JSON.parse(await readFile(configPath, "utf8"));
 					const rawOut = resolve(options.cwd, capturedOverrideConfig.directories.output);
-					await mkdir(join(rawOut, "mac-arm64", "Wenyou Pro.app"), { recursive: true });
-					await writeFile(join(rawOut, "Wenyou-Pro-0.2.4-mac-arm64.dmg"), Buffer.from("dmg-arm64"));
-					await writeFile(join(rawOut, "Wenyou-Pro-0.2.4-mac-arm64.zip"), Buffer.from("zip-arm64"));
+					await mkdir(join(rawOut, "mac-arm64", "Siming.app"), { recursive: true });
+					await writeFile(join(rawOut, "Siming-0.3.0-mac-arm64.dmg"), Buffer.from("dmg-arm64"));
+					await writeFile(join(rawOut, "Siming-0.3.0-mac-arm64.zip"), Buffer.from("zip-arm64"));
 				},
 			});
 
@@ -879,8 +893,8 @@ describe("buildWenyouInstaller orchestration and repository alignment", () => {
 			assert.equal(calls[0].args.includes("--x64"), false);
 			assert.deepEqual(capturedOverrideConfig, {
 				extends: "electron-builder.wenyou.yml",
-				directories: { output: "../../dist/wenyou-pro-0.2.4-mac/raw" },
-				extraMetadata: { version: "0.2.4" },
+				directories: { output: "../../dist/siming-0.3.0-mac/raw" },
+				extraMetadata: { version: "0.3.0" },
 			});
 			assert.equal(result.platform, "mac");
 			assert.deepEqual(result.archs, ["arm64"]);
@@ -891,7 +905,7 @@ describe("buildWenyouInstaller orchestration and repository alignment", () => {
 	});
 
 	test("cleans up temp override config directory in finally even when electron-builder throws", async () => {
-		const tempRoot = await createTempFixtureRepo("0.2.4", "win");
+		const tempRoot = await createTempFixtureRepo("0.3.0", "win");
 		try {
 			let capturedConfigDir = null;
 			await assert.rejects(
@@ -919,7 +933,7 @@ describe("buildWenyouInstaller orchestration and repository alignment", () => {
 	});
 
 	test("skip-build omits npm run build and directly invokes electron-builder", async () => {
-		const tempRoot = await createTempFixtureRepo("0.2.4", "win");
+		const tempRoot = await createTempFixtureRepo("0.3.0", "win");
 		try {
 			const calls = [];
 			await buildWenyouInstaller({
@@ -934,8 +948,8 @@ describe("buildWenyouInstaller orchestration and repository alignment", () => {
 					const override = JSON.parse(await readFile(configPath, "utf8"));
 					const rawOut = resolve(options.cwd, override.directories.output);
 					await mkdir(rawOut, { recursive: true });
-					await writeFile(join(rawOut, "Wenyou-Pro-Setup-0.2.4-x64.exe"), Buffer.from("setup"));
-					await writeFile(join(rawOut, "Wenyou-Pro-Portable-0.2.4-x64.zip"), Buffer.from("zip"));
+					await writeFile(join(rawOut, "Siming-Setup-0.3.0-x64.exe"), Buffer.from("setup"));
+					await writeFile(join(rawOut, "Siming-Portable-0.3.0-x64.zip"), Buffer.from("zip"));
 				},
 			});
 			assert.equal(calls.length, 1);
@@ -995,12 +1009,14 @@ describe("buildWenyouInstaller orchestration and repository alignment", () => {
 
 		assert.equal(desktopPkg.scripts["build:sandbox"], "npm --prefix ../pixi-sandbox run build:desktop");
 		const escapedVersion = expectedVersion.replace(/\./g, "\\.");
+		assert.match(builderYml, /^\s*productName:\s*Siming\s*$/m);
 		assert.match(builderYml, new RegExp(`^\\s*version:\\s*${escapedVersion}\\s*$`, "m"));
 		assert.match(
 			builderYml,
-			new RegExp(`^\\s*output:\\s*\\.\\.\\/\\.\\.\\/dist\\/wenyou-pro-${escapedVersion}-win-x64\\/raw\\s*$`, "m"),
+			new RegExp(`^\\s*output:\\s*\\.\\.\\/\\.\\.\\/dist\\/siming-${escapedVersion}-win-x64\\/raw\\s*$`, "m"),
 		);
-		assert.match(builderYml, /nsis:[\s\S]*?^\s*shortcutName:\s*"司命 · 文游 Pro"\s*$/m);
+		assert.match(builderYml, /nsis:[\s\S]*?^\s*shortcutName:\s*"司命"\s*$/m);
+		assert.match(builderYml, /nsis:[\s\S]*?^\s*artifactName:\s*Siming-Setup-\$\{version\}-\$\{arch\}\.\$\{ext\}\s*$/m);
 		assert.ok(builderYml.includes('from: "resources/pixi-sandbox"'));
 		assert.ok(builderYml.includes('"!**/__pycache__/**"'));
 
@@ -1022,6 +1038,7 @@ describe("buildWenyouInstaller orchestration and repository alignment", () => {
 			"build/wenyou-pro.ico must be scoped under win: so macOS/Linux bundles contain no .ico",
 		);
 		const winSection = fromWin.split(/^nsis:\s*$/m)[0];
+		assert.match(winSection, /^\s*artifactName:\s*Siming-Portable-\$\{version\}-\$\{arch\}\.\$\{ext\}\s*$/m);
 		assert.match(
 			winSection,
 			/extraResources:[\s\S]*?from:\s*"build\/wenyou-pro\.ico"[\r\n]+\s*to:\s*"wenyou-pro\.ico"/m,
@@ -1033,8 +1050,10 @@ describe("buildWenyouInstaller orchestration and repository alignment", () => {
 		assert.match(macSection, /^\s*icon:\s*build\/icon\.png\s*$/m);
 		assert.match(macSection, /^\s*identity:\s*"-"\s*$/m);
 		assert.match(macSection, /^\s*hardenedRuntime:\s*false\s*$/m);
-		assert.match(macSection, /^\s*artifactName:\s*Wenyou-Pro-\$\{version\}-mac-\$\{arch\}\.\$\{ext\}\s*$/m);
+		assert.match(macSection, /^\s*artifactName:\s*Siming-\$\{version\}-mac-\$\{arch\}\.\$\{ext\}\s*$/m);
+		assert.match(linuxSection, /^\s*executableName:\s*siming\s*$/m);
 		assert.match(linuxSection, /^\s*icon:\s*build\/icon\.png\s*$/m);
+		assert.match(linuxSection, /^\s*artifactName:\s*Siming-\$\{version\}-linux-\$\{arch\}\.\$\{ext\}\s*$/m);
 
 		const macFilterMatch = /filter:\s*(\[[^\]]+\])/.exec(macSection);
 		const linuxFilterMatch = /filter:\s*(\[[^\]]+\])/.exec(linuxSection);

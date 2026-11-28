@@ -122,10 +122,10 @@ after(async () => {
 });
 
 describe("wenyou-release shortcut sync", () => {
-	it("exposes v0.2.4 brand defaults, legacy names, CLI flags, and keeps sync-shortcut.ps1 100% ASCII-only without BOM", async () => {
-		assert.equal(DEFAULT_SHORTCUT_NAME, "司命 · 文游 Pro.lnk");
-		assert.equal(DEFAULT_DESCRIPTION, "司命 · 文游 Pro");
-		assert.deepEqual([...LEGACY_SHORTCUT_NAMES], ["Wenyou Pro.lnk", "Percho.lnk"]);
+	it("exposes v0.3.0 Siming brand defaults, legacy names, CLI flags, and keeps sync-shortcut.ps1 100% ASCII-only without BOM", async () => {
+		assert.equal(DEFAULT_SHORTCUT_NAME, "司命.lnk");
+		assert.equal(DEFAULT_DESCRIPTION, "司命");
+		assert.deepEqual([...LEGACY_SHORTCUT_NAMES], ["司命 · 文游 Pro.lnk", "Wenyou Pro.lnk", "Percho.lnk"]);
 
 		const parsedDefaults = parseCliArgs([]);
 		assert.equal(parsedDefaults.cleanupLegacy, true);
@@ -257,6 +257,16 @@ describe("wenyou-release shortcut sync", () => {
 		assert.equal(
 			isAppOwnedShortcut({
 				exists: true,
+				targetPath: "C:\\Projects\\siming-fixture\\dist\\Siming.exe",
+				arguments: "",
+				workingDirectory: "C:\\Projects\\siming-fixture\\dist",
+				iconLocation: "",
+			}),
+			true,
+		);
+		assert.equal(
+			isAppOwnedShortcut({
+				exists: true,
 				targetPath: "C:\\Projects\\wenyou-fixture\\dist\\Wenyou Pro.exe",
 				arguments: "",
 				workingDirectory: "C:\\Projects\\wenyou-fixture\\dist",
@@ -344,7 +354,7 @@ describe("wenyou-release shortcut sync", () => {
 	});
 
 	it(
-		"creates 司命 · 文游 Pro.lnk with versioned wenyou-pro-0.2.4.ico, backs up & cleans legacy Wenyou Pro.lnk (desktop + .local), and skips unrelated shortcuts",
+		"creates 司命.lnk with versioned siming-0.3.0.ico, backs up & cleans legacy 司命 · 文游 Pro.lnk / Wenyou Pro.lnk (desktop + .local), and skips unrelated shortcuts",
 		{ skip: WIN32_COM_SKIP },
 		async () => {
 			const sandbox = await makeTempSandbox();
@@ -357,7 +367,7 @@ describe("wenyou-release shortcut sync", () => {
 			const packagedDir = join(
 				tempRepo,
 				"dist",
-				"wenyou-pro-0.2.4-win-x64",
+				"siming-0.3.0-win-x64",
 				"raw",
 				"win-unpacked",
 			);
@@ -371,16 +381,16 @@ describe("wenyou-release shortcut sync", () => {
 				mkdir(join(tempRepo, "packages", "desktop"), { recursive: true }),
 			]);
 
-			await writeFile(join(tempRepo, "packages", "desktop", "package.json"), JSON.stringify({ version: "0.2.4" }));
+			await writeFile(join(tempRepo, "packages", "desktop", "package.json"), JSON.stringify({ version: "0.3.0" }));
 			const fakeElectronExe = join(devElectronDir, "electron.exe");
-			const fakeWenyouExe = join(packagedDir, "Wenyou Pro.exe");
+			const fakeSimingExe = join(packagedDir, "Siming.exe");
 			const resourcesIcoPath = join(resourcesDir, "wenyou-pro.ico");
 			const resourcesIcoBytes = createMinimalIcoBuffer([16, 32, 256], 0x77);
 			const unrelatedExe = join(unrelatedSandbox, "notepad.exe");
 
 			await Promise.all([
 				writeFile(fakeElectronExe, "MZ-mock-electron"),
-				writeFile(fakeWenyouExe, "MZ-mock-wenyou-pro-0.2.4"),
+				writeFile(fakeSimingExe, "MZ-mock-siming-0.3.0"),
 				writeFile(resourcesIcoPath, resourcesIcoBytes),
 				writeFile(unrelatedExe, "MZ-mock-unrelated"),
 			]);
@@ -388,10 +398,18 @@ describe("wenyou-release shortcut sync", () => {
 			const osHome = os.homedir();
 			const osUser = basename(osHome);
 			const legacyArgs = '"c:\\projects\\wenyou-fixture\\packages\\desktop"';
+			const legacySimingProDesktopPath = join(tempDesktop, "司命 · 文游 Pro.lnk");
 			const legacyDesktopPath = join(tempDesktop, "Wenyou Pro.lnk");
 			const legacyLocalPath = join(tempLocalDir, "Wenyou Pro.lnk");
 			const unrelatedPerchoPath = join(tempDesktop, "Percho.lnk");
 
+			await createShortcutViaPs1({
+				shortcutPath: legacySimingProDesktopPath,
+				targetExe: fakeSimingExe,
+				workingDir: packagedDir,
+				argumentsText: "",
+				description: "Legacy 司命 · 文游 Pro",
+			});
 			await createShortcutViaPs1({
 				shortcutPath: legacyDesktopPath,
 				targetExe: fakeElectronExe,
@@ -418,8 +436,8 @@ describe("wenyou-release shortcut sync", () => {
 
 			const dryReport = await syncDesktopShortcut({
 				repoRoot: tempRepo,
-				version: "0.2.4",
-				targetExe: fakeWenyouExe,
+				version: "0.3.0",
+				targetExe: fakeSimingExe,
 				desktopDir: tempDesktop,
 				backupDir: tempBackup,
 				dryRun: true,
@@ -429,15 +447,15 @@ describe("wenyou-release shortcut sync", () => {
 			assert.equal(dryReport.ok, true);
 			assert.equal(dryReport.mode, "dry-run");
 			assert.equal(dryReport.shortcutName, DEFAULT_SHORTCUT_NAME);
-			assert.equal(dryReport.wouldCleanupLegacy.length, 3);
-			assert.equal(dryReport.wouldCleanupLegacy.filter((item) => item.appOwned).length, 2);
-			await assert.rejects(() => stat(join(packagedDir, "wenyou-pro-0.2.4.ico")));
+			assert.equal(dryReport.wouldCleanupLegacy.length, 4);
+			assert.equal(dryReport.wouldCleanupLegacy.filter((item) => item.appOwned).length, 3);
+			await assert.rejects(() => stat(join(packagedDir, "siming-0.3.0.ico")));
 			await assert.rejects(() => stat(join(tempDesktop, DEFAULT_SHORTCUT_NAME)));
 
 			const report = await syncDesktopShortcut({
 				repoRoot: tempRepo,
-				version: "0.2.4",
-				targetExe: fakeWenyouExe,
+				version: "0.3.0",
+				targetExe: fakeSimingExe,
 				desktopDir: tempDesktop,
 				backupDir: tempBackup,
 				refreshShell: false,
@@ -446,7 +464,7 @@ describe("wenyou-release shortcut sync", () => {
 
 			assert.equal(report.ok, true);
 			assert.equal(report.mode, "sync");
-			assert.equal(report.shortcutName, "司命 · 文游 Pro.lnk");
+			assert.equal(report.shortcutName, "司命.lnk");
 			assert.equal(report.versionedIconCopied, true);
 			assert.equal(report.shellRefreshed, false);
 
@@ -454,7 +472,7 @@ describe("wenyou-release shortcut sync", () => {
 			assert.ok(!serializedReport.toLowerCase().includes(osHome.toLowerCase()));
 			assert.ok(!serializedReport.includes(osUser));
 
-			const versionedIcoPath = join(packagedDir, "wenyou-pro-0.2.4.ico");
+			const versionedIcoPath = join(packagedDir, "siming-0.3.0.ico");
 			const copiedIcoBytes = await readFile(versionedIcoPath);
 			assert.ok(copiedIcoBytes.equals(resourcesIcoBytes));
 
@@ -463,34 +481,39 @@ describe("wenyou-release shortcut sync", () => {
 
 			const desktopReadback = await inspectShortcut(newDesktopPath);
 			assert.equal(desktopReadback.exists, true);
-			assert.equal(normalizeWinPath(desktopReadback.targetPath), normalizeWinPath(fakeWenyouExe));
+			assert.equal(normalizeWinPath(desktopReadback.targetPath), normalizeWinPath(fakeSimingExe));
 			assert.equal(desktopReadback.arguments, "");
 			assert.equal(normalizeWinPath(desktopReadback.workingDirectory), normalizeWinPath(packagedDir));
 			assert.equal(
 				normalizeWinPath(desktopReadback.iconLocation),
 				normalizeWinPath(`${versionedIcoPath},0`),
 			);
-			assert.equal(desktopReadback.description, "司命 · 文游 Pro");
+			assert.equal(desktopReadback.description, "司命");
 
 			const localReadback = await inspectShortcut(newLocalPath);
 			assert.equal(localReadback.exists, true);
-			assert.equal(normalizeWinPath(localReadback.targetPath), normalizeWinPath(fakeWenyouExe));
+			assert.equal(normalizeWinPath(localReadback.targetPath), normalizeWinPath(fakeSimingExe));
 			assert.equal(localReadback.arguments, "");
 			assert.equal(
 				normalizeWinPath(localReadback.iconLocation),
 				normalizeWinPath(`${versionedIcoPath},0`),
 			);
-			assert.equal(localReadback.description, "司命 · 文游 Pro");
+			assert.equal(localReadback.description, "司命");
 
+			await assert.rejects(() => stat(legacySimingProDesktopPath));
 			await assert.rejects(() => stat(legacyDesktopPath));
 			await assert.rejects(() => stat(legacyLocalPath));
 			const localEntries = await readdir(tempLocalDir);
 			assert.deepEqual(localEntries, [DEFAULT_SHORTCUT_NAME]);
 
-			const backupEntries = await readdir(tempBackup);
-			assert.equal(backupEntries.length, 1);
-			assert.match(backupEntries[0], /^Wenyou Pro\.\d{8}-\d{6}-\d{3}\.legacy\.lnk\.bak$/);
-			const legacyBackupPath = join(tempBackup, backupEntries[0]);
+			const backupEntries = (await readdir(tempBackup)).sort();
+			assert.equal(backupEntries.length, 2);
+			const wenyouBackupName = backupEntries.find((name) => name.startsWith("Wenyou Pro."));
+			const simingProBackupName = backupEntries.find((name) => name.startsWith("司命 · 文游 Pro."));
+			assert.ok(wenyouBackupName);
+			assert.ok(simingProBackupName);
+			assert.match(wenyouBackupName, /^Wenyou Pro\.\d{8}-\d{6}-\d{3}\.legacy\.lnk\.bak$/);
+			const legacyBackupPath = join(tempBackup, wenyouBackupName);
 			assert.equal((await stat(legacyBackupPath)).size, legacyDesktopStat.size);
 			const legacyBackupReadback = await inspectShortcut(legacyBackupPath);
 			assert.equal(normalizeWinPath(legacyBackupReadback.targetPath), normalizeWinPath(fakeElectronExe));
@@ -498,7 +521,7 @@ describe("wenyou-release shortcut sync", () => {
 
 			assert.equal(report.legacyCleanup.enabled, true);
 			assert.equal(report.legacyCleanup.deleteMode, "unlink");
-			assert.equal(report.legacyCleanup.cleaned.length, 2);
+			assert.equal(report.legacyCleanup.cleaned.length, 3);
 			assert.equal(report.legacyCleanup.skipped.length, 1);
 			assert.equal(report.legacyCleanup.skipped[0].shortcutName, "Percho.lnk");
 			assert.equal(report.legacyCleanup.skipped[0].reason, "not-app-owned");
@@ -509,9 +532,9 @@ describe("wenyou-release shortcut sync", () => {
 				[
 					CLI_SCRIPT_PATH,
 					"--version",
-					"0.2.4",
+					"0.3.0",
 					"--target-exe",
-					fakeWenyouExe,
+					fakeSimingExe,
 					"--desktop-dir",
 					tempDesktop,
 					"--backup-dir",
@@ -612,7 +635,7 @@ describe("wenyou-release shortcut sync", () => {
 			const tempRepo = join(sandbox, "repo");
 			const tempDesktop = join(sandbox, "desktop");
 			const buildDir = join(tempRepo, "packages", "desktop", "build");
-			const appDir = join(tempRepo, "dist", "wenyou-pro-0.2.4-win-x64", "raw", "win-unpacked");
+			const appDir = join(tempRepo, "dist", "siming-0.3.0-win-x64", "raw", "win-unpacked");
 
 			await Promise.all([
 				mkdir(tempDesktop, { recursive: true }),
@@ -620,12 +643,12 @@ describe("wenyou-release shortcut sync", () => {
 				mkdir(appDir, { recursive: true }),
 			]);
 
-			const fakeExe = join(appDir, "Wenyou Pro.exe");
+			const fakeExe = join(appDir, "Siming.exe");
 			await writeFile(fakeExe, "MZ-icon-fallback");
 
 			const fallbackReport = await syncDesktopShortcut({
 				repoRoot: tempRepo,
-				version: "0.2.4",
+				version: "0.3.0",
 				targetExe: fakeExe,
 				desktopDir: tempDesktop,
 				noLocalCopy: true,
@@ -643,14 +666,14 @@ describe("wenyou-release shortcut sync", () => {
 
 			const buildFallbackReport = await syncDesktopShortcut({
 				repoRoot: tempRepo,
-				version: "0.2.4",
+				version: "0.3.0",
 				targetExe: fakeExe,
 				desktopDir: tempDesktop,
 				noLocalCopy: true,
 				refreshShell: false,
 				legacyDeleteMode: "unlink",
 			});
-			const expectedVersionedIco = join(appDir, "wenyou-pro-0.2.4.ico");
+			const expectedVersionedIco = join(appDir, "siming-0.3.0.ico");
 			assert.equal(buildFallbackReport.versionedIconCopied, true);
 			assert.ok((await readFile(expectedVersionedIco)).equals(buildIcoBytes));
 			assert.equal(
@@ -683,7 +706,7 @@ describe("wenyou-release shortcut sync", () => {
 			const localCopyPath = join(sandbox, "local", DEFAULT_SHORTCUT_NAME);
 			const refreshReport = await syncDesktopShortcut({
 				repoRoot: tempRepo,
-				version: "0.2.4",
+				version: "0.3.0",
 				targetExe: fakeExe,
 				desktopDir: tempDesktop,
 				localCopy: localCopyPath,
@@ -702,7 +725,7 @@ describe("wenyou-release shortcut sync", () => {
 			await writeFile(join(buildDir, "wenyou-pro.ico"), updatedIcoBytes);
 			const sameVersionUpdateReport = await syncDesktopShortcut({
 				repoRoot: tempRepo,
-				version: "0.2.4",
+				version: "0.3.0",
 				targetExe: fakeExe,
 				desktopDir: tempDesktop,
 				localCopy: localCopyPath,
@@ -725,7 +748,7 @@ describe("wenyou-release shortcut sync", () => {
 			});
 			const legacyRefreshReport = await syncDesktopShortcut({
 				repoRoot: tempRepo,
-				version: "0.2.4",
+				version: "0.3.0",
 				targetExe: fakeExe,
 				desktopDir: tempDesktop,
 				noLocalCopy: true,
@@ -1060,7 +1083,7 @@ describe("wenyou-release shortcut sync", () => {
 			const unpackedDir = join(
 				tempRepo,
 				"dist",
-				"wenyou-pro-0.2.4-win-x64",
+				"siming-0.3.0-win-x64",
 				"raw",
 				"win-unpacked",
 			);
@@ -1072,9 +1095,9 @@ describe("wenyou-release shortcut sync", () => {
 				mkdir(resourcesDir, { recursive: true }),
 			]);
 
-			await writeFile(join(pkgDir, "package.json"), JSON.stringify({ version: "0.2.4" }));
-			const defaultExe = join(unpackedDir, "Wenyou Pro.exe");
-			await writeFile(defaultExe, "MZ-default-0.2.4");
+			await writeFile(join(pkgDir, "package.json"), JSON.stringify({ version: "0.3.0" }));
+			const defaultExe = join(unpackedDir, "Siming.exe");
+			await writeFile(defaultExe, "MZ-default-0.3.0");
 			await writeFile(join(resourcesDir, "wenyou-pro.ico"), createMinimalIcoBuffer([32, 256]));
 
 			await assert.rejects(() =>
@@ -1090,7 +1113,7 @@ describe("wenyou-release shortcut sync", () => {
 						"-Mode",
 						"Sync",
 						"-ShortcutPath",
-						join(tempDesktop, "Wenyou Pro.lnk"),
+						join(tempDesktop, "司命.lnk"),
 						"-TargetExe",
 						defaultExe,
 						"-Arguments",
@@ -1108,7 +1131,7 @@ describe("wenyou-release shortcut sync", () => {
 				legacyDeleteMode: "unlink",
 			});
 			assert.equal(noLocalReport.ok, true);
-			assert.equal(noLocalReport.version, "0.2.4");
+			assert.equal(noLocalReport.version, "0.3.0");
 			assert.equal(noLocalReport.localCopy, null);
 			await assert.rejects(() => stat(join(tempRepo, ".local", DEFAULT_SHORTCUT_NAME)));
 
@@ -1128,7 +1151,7 @@ describe("wenyou-release shortcut sync", () => {
 			assert.equal(normalizeWinPath(localInfo.targetPath), normalizeWinPath(defaultExe));
 			assert.equal(localInfo.arguments, "");
 
-			const versionedIco = join(unpackedDir, "wenyou-pro-0.2.4.ico");
+			const versionedIco = join(unpackedDir, "siming-0.3.0.ico");
 			await rm(versionedIco);
 			await assert.rejects(
 				() =>

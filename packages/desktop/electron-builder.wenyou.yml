@@ -1,14 +1,14 @@
 appId: io.github.anyu.wenyou-pro
-productName: Wenyou Pro
+productName: Siming
 copyright: "Copyright © 2026 安钰 (Based on Percho MIT)"
 extraMetadata:
-  version: 0.2.8
+  version: 0.3.0
   releaseChannel: stable
-  productName: Wenyou Pro
+  productName: Siming
   disableAutoUpdate: true
 afterPack: scripts/after-pack.cjs
 directories:
-  output: ../../dist/wenyou-pro-0.2.8-win-x64/raw
+  output: ../../dist/siming-0.3.0-win-x64/raw
 files:
   - out/**
   - package.json
@@ -34,12 +34,12 @@ extraResources:
     to: "pi-package/dist/modes/interactive/assets"
   - from: "resources/wenyou-skills"
     to: "wenyou-skills"
-  # Wenyou Pro 内置 Pixi 动态推演沙盘（wenyou-sandbox:// 特权协议离线直载）
+  # 司命 (Siming) 内置 Pixi 动态推演沙盘（wenyou-sandbox:// 特权协议离线直载）
   - from: "resources/pixi-sandbox"
     to: "pixi-sandbox"
 win:
   icon: build/wenyou-pro.ico
-  artifactName: Wenyou-Pro-Portable-${version}-${arch}.${ext}
+  artifactName: Siming-Portable-${version}-${arch}.${ext}
   extraResources:
     - from: "resources/ntqq-vfs"
       to: "ntqq-vfs"
@@ -59,18 +59,18 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: "司命 · 文游 Pro"
+  shortcutName: "司命"
   installerIcon: build/wenyou-pro.ico
   uninstallerIcon: build/wenyou-pro.ico
   installerHeaderIcon: build/wenyou-pro.ico
   language: "2052"
-  artifactName: Wenyou-Pro-Setup-${version}-${arch}.${ext}
+  artifactName: Siming-Setup-${version}-${arch}.${ext}
 mac:
   category: public.app-category.developer-tools
   icon: build/icon.png
   identity: "-"
   hardenedRuntime: false
-  artifactName: Wenyou-Pro-${version}-mac-${arch}.${ext}
+  artifactName: Siming-${version}-mac-${arch}.${ext}
   extraResources:
     - from: "resources/ntqq-vfs"
       to: "ntqq-vfs"
@@ -81,10 +81,10 @@ mac:
     - target: zip
       arch: [arm64, x64]
 linux:
-  executableName: wenyou-pro
+  executableName: siming
   category: Development
   icon: build/icon.png
-  artifactName: Wenyou-Pro-${version}-linux-${arch}.${ext}
+  artifactName: Siming-${version}-linux-${arch}.${ext}
   extraResources:
     - from: "resources/ntqq-vfs"
       to: "ntqq-vfs"

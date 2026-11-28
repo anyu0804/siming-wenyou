@@ -1,8 +1,8 @@
-# 司命 · 文游 Pro（Wenyou Pro）发版与验包流程
+# 司命（Siming）发版与验包流程
 
 > 公开仓库：[`anyu0804/wenyou-pro`](https://github.com/anyu0804/wenyou-pro)｜维护者：**安钰**（基于 [`Jaxton07/percho`](https://github.com/Jaxton07/percho) MIT 开源底座定制）
 
-本页用于准备、触发、验包与核验 **Wenyou Pro** 正式发版。全仓目录索引见 [DIRECTORY_INDEX.md](../DIRECTORY_INDEX.md)，安全与真机验收标准见 [ACCEPTANCE.md](../ACCEPTANCE.md)，底座打包细节与历史内测参考见 [构建与验包](build-release.md)。
+本页用于准备、触发、验包与核验 **司命（Siming）** 正式发版。全仓目录索引见 [DIRECTORY_INDEX.md](../DIRECTORY_INDEX.md)，安全与真机验收标准见 [ACCEPTANCE.md](../ACCEPTANCE.md)，底座打包细节与历史内测参考见 [构建与验包](build-release.md)。
 
 **主流程：版本对齐与本地门禁 → 推送 `wenyou-vX.Y.Z` 标签（或 `workflow_dispatch`）→ 云端构建与验包 → 公开 Release 附件核验。**
 
@@ -45,7 +45,7 @@ release_version="$(node -p "require('./packages/desktop/package.json').version")
 release_tag="wenyou-v${release_version}"
 
 git fetch origin main --tags
-git tag -a "${release_tag}" origin/main -m "Release Wenyou Pro v${release_version}"
+git tag -a "${release_tag}" origin/main -m "Release Siming v${release_version}"
 git push origin "refs/tags/${release_tag}"
 
 gh run list --repo anyu0804/wenyou-pro --workflow wenyou-release.yml --limit 3
@@ -79,10 +79,10 @@ gh workflow run wenyou-release.yml \
 
 | 平台 | 标准附件 |
 | --- | --- |
-| macOS (Apple Silicon) | `Wenyou-Pro-<ver>-mac-arm64.dmg`、`Wenyou-Pro-<ver>-mac-arm64.zip` |
-| macOS (Intel) | `Wenyou-Pro-<ver>-mac-x64.dmg`、`Wenyou-Pro-<ver>-mac-x64.zip` |
+| macOS (Apple Silicon) | `Siming-<ver>-mac-arm64.dmg`、`Siming-<ver>-mac-arm64.zip` |
+| macOS (Intel) | `Siming-<ver>-mac-x64.dmg`、`Siming-<ver>-mac-x64.zip` |
 | macOS 校验与说明 | `SHA256SUMS-macOS.txt`、`README-macOS.txt` |
-| Windows (x64) | `Wenyou-Pro-Setup-<ver>-x64.exe`、`Wenyou-Pro-Portable-<ver>-x64.zip` |
+| Windows (x64) | `Siming-Setup-<ver>-x64.exe`、`Siming-Portable-<ver>-x64.zip` |
 | Windows 校验与说明 | `SHA256SUMS-Windows-x64.txt`、`README-Windows-x64.txt` |
 
 ### Linux (x64 `.AppImage`) 按需源码构建与验包
@@ -94,7 +94,7 @@ node scripts/wenyou-release/build-installer.mjs --platform linux --arch x64
 node scripts/wenyou-release/verify-package.mjs --platform linux --arch x64
 ```
 
-产物输出至 `dist/wenyou-pro-<ver>-linux-x64/`，包含 `Wenyou-Pro-<ver>-linux-x86_64.AppImage`、`SHA256SUMS.txt` 与 `使用说明.txt`。
+产物输出至 `dist/siming-<ver>-linux-x64/`，包含 `Siming-<ver>-linux-x86_64.AppImage`、`SHA256SUMS.txt` 与 `使用说明.txt`。
 
 ---
 

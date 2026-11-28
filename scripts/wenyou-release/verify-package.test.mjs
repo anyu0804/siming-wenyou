@@ -29,7 +29,7 @@ import {
 const execFileAsync = promisify(execFile);
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const VERIFY_SCRIPT_PATH = resolve(SCRIPT_DIR, "verify-package.mjs");
-const TEST_VERSION = "0.2.4";
+const TEST_VERSION = "0.3.0";
 
 function createMinimalIcoBuffer(sizes = [32, 256]) {
 	const count = sizes.length;
@@ -126,7 +126,7 @@ function defaultAsarFiles(version = TEST_VERSION, overrides = {}) {
 		name: "@percho/desktop",
 		version,
 		releaseChannel: "stable",
-		productName: "Wenyou Pro",
+		productName: "Siming",
 		disableAutoUpdate: true,
 		main: "./out/main/index.js",
 		...(overrides.packageJson ?? {}),
@@ -164,11 +164,11 @@ function defaultAsarFiles(version = TEST_VERSION, overrides = {}) {
 
 function defaultReadmeContent(version = TEST_VERSION) {
 	return [
-		`司命 · 文游 Pro（Wenyou Pro v${version} Windows x64）使用说明`,
+		`司命（Siming v${version} Windows x64）使用说明`,
 		"制作与整理：安钰",
-		`1. 安装版：Wenyou-Pro-Setup-${version}-x64.exe`,
-		`2. 便携版：Wenyou-Pro-Portable-${version}-x64.zip`,
-		"配置与日志路径：%USERPROFILE%\\.wenyou-pro\\、%APPDATA%\\Wenyou Pro\\logs\\、%LOCALAPPDATA%\\Wenyou Pro\\",
+		`1. 安装版：Siming-Setup-${version}-x64.exe`,
+		`2. 便携版：Siming-Portable-${version}-x64.zip`,
+		"配置与日志路径：%USERPROFILE%\\.wenyou-pro\\、%APPDATA%\\Siming\\logs\\、%LOCALAPPDATA%\\Siming\\",
 		"公共目录示例：C:\\Users\\Public\\Documents 与 C:\\Users\\Default\\AppData",
 	].join("\r\n");
 }
@@ -222,11 +222,11 @@ async function populateSharedExtraResources(resourcesDir, options = {}) {
 
 async function createCompleteReleaseFixture(baseDir, options = {}) {
 	const version = options.version ?? TEST_VERSION;
-	const releaseDir = join(baseDir, `wenyou-pro-${version}-win-x64`);
+	const releaseDir = join(baseDir, `siming-${version}-win-x64`);
 	const unpackedDir = join(releaseDir, "raw", "win-unpacked");
 	const resourcesDir = join(unpackedDir, "resources");
 
-	await writeFileEnsuringDir(join(unpackedDir, "Wenyou Pro.exe"), Buffer.from("MZ-FAKE-PE-EXE"));
+	await writeFileEnsuringDir(join(unpackedDir, "Siming.exe"), Buffer.from("MZ-FAKE-PE-EXE"));
 	await writeFileEnsuringDir(join(unpackedDir, "locales", "zh-CN.pak"), Buffer.from("PAK-ZH"));
 	await writeFileEnsuringDir(join(unpackedDir, "locales", "en-US.pak"), Buffer.from("PAK-EN"));
 
@@ -254,8 +254,8 @@ async function createCompleteReleaseFixture(baseDir, options = {}) {
 		options.icoBuffer ?? createMinimalIcoBuffer([32, 256]),
 	);
 
-	const setupName = `Wenyou-Pro-Setup-${version}-x64.exe`;
-	const portableName = `Wenyou-Pro-Portable-${version}-x64.zip`;
+	const setupName = `Siming-Setup-${version}-x64.exe`;
+	const portableName = `Siming-Portable-${version}-x64.zip`;
 	const setupPath = join(releaseDir, setupName);
 	const portablePath = join(releaseDir, portableName);
 
@@ -293,18 +293,18 @@ async function createCompleteReleaseFixture(baseDir, options = {}) {
 async function createCompleteMacReleaseFixture(baseDir, options = {}) {
 	const version = options.version ?? TEST_VERSION;
 	const archs = options.archs ?? ["arm64", "x64"];
-	const releaseDir = join(baseDir, `wenyou-pro-${version}-mac`);
+	const releaseDir = join(baseDir, `siming-${version}-mac`);
 	const rawDir = join(releaseDir, "raw");
 	const appBundles = {};
 	const shaLines = [];
 
 	for (const arch of archs) {
 		const folderName = arch === "arm64" ? "mac-arm64" : "mac";
-		const appBundleDir = join(rawDir, folderName, "Wenyou Pro.app");
+		const appBundleDir = join(rawDir, folderName, "Siming.app");
 		const resourcesDir = join(appBundleDir, "Contents", "Resources");
 
 		await writeFileEnsuringDir(
-			join(appBundleDir, "Contents", "MacOS", "Wenyou Pro"),
+			join(appBundleDir, "Contents", "MacOS", "Siming"),
 			Buffer.from("MACHO-FAKE-BIN"),
 		);
 		await writeFileEnsuringDir(
@@ -322,8 +322,8 @@ async function createCompleteMacReleaseFixture(baseDir, options = {}) {
 
 		appBundles[arch] = { appBundleDir, resourcesDir };
 
-		const dmgName = `Wenyou-Pro-${version}-mac-${arch}.dmg`;
-		const zipName = `Wenyou-Pro-${version}-mac-${arch}.zip`;
+		const dmgName = `Siming-${version}-mac-${arch}.dmg`;
+		const zipName = `Siming-${version}-mac-${arch}.zip`;
 		const dmgBytes = Buffer.from(`FAKE-DMG-${version}-${arch}`);
 		const zipBytes = Buffer.from(`FAKE-ZIP-${version}-${arch}`);
 		await writeFileEnsuringDir(join(releaseDir, dmgName), dmgBytes);
@@ -352,11 +352,11 @@ async function createCompleteLinuxReleaseFixture(baseDir, options = {}) {
 	const version = options.version ?? TEST_VERSION;
 	const arch = options.arch ?? "x64";
 	const artifactArch = arch === "x64" ? "x86_64" : arch;
-	const releaseDir = join(baseDir, `wenyou-pro-${version}-linux-${arch}`);
+	const releaseDir = join(baseDir, `siming-${version}-linux-${arch}`);
 	const unpackedDir = join(releaseDir, "raw", "linux-unpacked");
 	const resourcesDir = join(unpackedDir, "resources");
 
-	await writeFileEnsuringDir(join(unpackedDir, "wenyou-pro"), Buffer.from("ELF-FAKE-LINUX-BIN"));
+	await writeFileEnsuringDir(join(unpackedDir, "siming"), Buffer.from("ELF-FAKE-LINUX-BIN"));
 	await writeFileEnsuringDir(join(unpackedDir, "locales", "zh-CN.pak"), Buffer.from("PAK-ZH"));
 	await writeFileEnsuringDir(join(unpackedDir, "locales", "en-US.pak"), Buffer.from("PAK-EN"));
 
@@ -368,7 +368,7 @@ async function createCompleteLinuxReleaseFixture(baseDir, options = {}) {
 		await writeFileEnsuringDir(join(resourcesDir, "ntqq-vfs", pyName), `print('${pyName}')\n`);
 	}
 
-	const appImageName = `Wenyou-Pro-${version}-linux-${artifactArch}.AppImage`;
+	const appImageName = `Siming-${version}-linux-${artifactArch}.AppImage`;
 	const appImageBytes = Buffer.from(`FAKE-APPIMAGE-${version}-${artifactArch}`);
 	const appImagePath = join(releaseDir, appImageName);
 	await writeFileEnsuringDir(appImagePath, appImageBytes);
@@ -412,7 +412,7 @@ test("full Wenyou release verification passes including Portable.zip extract-che
 	assert.equal(report.readme.bomVerified, true);
 	assert.equal(report.unpacked.metadata.disableAutoUpdate, true);
 	assert.equal(report.unpacked.metadata.releaseChannel, "stable");
-	assert.equal(report.unpacked.metadata.productName, "Wenyou Pro");
+	assert.equal(report.unpacked.metadata.productName, "Siming");
 	assert.ok(report.unpacked.renderer.checkedAssets.includes("out/renderer/assets/index-main.js"));
 	assert.ok(report.unpacked.renderer.checkedAssets.includes("out/renderer/assets/index-main.css"));
 	assert.ok(report.unpacked.renderer.checkedAssets.includes("out/renderer/assets/ring-light.png"));
@@ -499,15 +499,15 @@ test("macOS release verification passes for dual-arch (mac-arm64 + mac) without 
 	assert.equal(darwinReport.nativeVerification.executed, true);
 	assert.deepEqual(darwinReport.nativeVerification.codesignVerified, ["arm64", "x64"]);
 	assert.deepEqual(darwinReport.nativeVerification.hdiutilVerified, [
-		`Wenyou-Pro-${TEST_VERSION}-mac-arm64.dmg`,
-		`Wenyou-Pro-${TEST_VERSION}-mac-x64.dmg`,
+		`Siming-${TEST_VERSION}-mac-arm64.dmg`,
+		`Siming-${TEST_VERSION}-mac-x64.dmg`,
 	]);
 	assert.equal(nativeCalls.length, 4);
 	assert.equal(nativeCalls[0].cmd, "codesign");
 	assert.deepEqual(nativeCalls[0].args.slice(0, 3), ["--verify", "--deep", "--strict"]);
 	assert.ok(nativeCalls[0].args[3].includes("mac-arm64"));
 	assert.equal(nativeCalls[1].cmd, "codesign");
-	assert.ok(nativeCalls[1].args[3].includes(join("raw", "mac", "Wenyou Pro.app")));
+	assert.ok(nativeCalls[1].args[3].includes(join("raw", "mac", "Siming.app")));
 	assert.equal(nativeCalls[2].cmd, "hdiutil");
 	assert.equal(nativeCalls[2].args[0], "verify");
 
@@ -615,7 +615,7 @@ test("Linux AppImage release verification passes for x64 (x86_64 AppImage) and b
 	assert.equal(resolveVerifyPlatform({ releaseDir: fixture.releaseDir, hostPlatform: "win32" }), "linux");
 	assert.equal(resolveVerifyPlatform({ hostPlatform: "linux" }), "linux");
 	assert.deepEqual(getExpectedArtifactNames(fixture.version, { platform: "linux" }).artifacts, [
-		`Wenyou-Pro-${fixture.version}-linux-x86_64.AppImage`,
+		`Siming-${fixture.version}-linux-x86_64.AppImage`,
 	]);
 
 	const report = await verifyWenyouRelease({
@@ -714,7 +714,7 @@ test("Negative #2: 使用说明.txt missing UTF-8 BOM or required version/filena
 	);
 
 	const missingPortable = [
-		`Wenyou Pro v${fixture.version} 使用说明`,
+		`司命（Siming v${fixture.version}）使用说明`,
 		`安装版：${fixture.setupName}`,
 	].join("\r\n");
 	await writeFile(

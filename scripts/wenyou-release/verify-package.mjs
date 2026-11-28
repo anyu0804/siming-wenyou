@@ -191,8 +191,8 @@ export function getExpectedArtifactNames(version, options = {}) {
 	assertValidVersion(version);
 	const platform = options.platform !== undefined ? validateVerifyPlatform(options.platform) : "win";
 	if (platform === "win") {
-		const setupExe = `Wenyou-Pro-Setup-${version}-x64.exe`;
-		const portableZip = `Wenyou-Pro-Portable-${version}-x64.zip`;
+		const setupExe = `Siming-Setup-${version}-x64.exe`;
+		const portableZip = `Siming-Portable-${version}-x64.zip`;
 		return {
 			setupExe,
 			portableZip,
@@ -204,7 +204,7 @@ export function getExpectedArtifactNames(version, options = {}) {
 	if (platform === "linux") {
 		const archs = resolveVerifyArchitectures("linux", options.arch);
 		const appImageFiles = archs.map(
-			(a) => `Wenyou-Pro-${version}-linux-${formatLinuxArtifactArch(a)}.AppImage`,
+			(a) => `Siming-${version}-linux-${formatLinuxArtifactArch(a)}.AppImage`,
 		);
 		return {
 			platform: "linux",
@@ -217,11 +217,11 @@ export function getExpectedArtifactNames(version, options = {}) {
 	}
 
 	const archs = resolveVerifyArchitectures("mac", options.arch);
-	const dmgFiles = archs.map((a) => `Wenyou-Pro-${version}-mac-${a}.dmg`);
-	const zipFiles = archs.map((a) => `Wenyou-Pro-${version}-mac-${a}.zip`);
+	const dmgFiles = archs.map((a) => `Siming-${version}-mac-${a}.dmg`);
+	const zipFiles = archs.map((a) => `Siming-${version}-mac-${a}.zip`);
 	const artifacts = archs.flatMap((a) => [
-		`Wenyou-Pro-${version}-mac-${a}.dmg`,
-		`Wenyou-Pro-${version}-mac-${a}.zip`,
+		`Siming-${version}-mac-${a}.dmg`,
+		`Siming-${version}-mac-${a}.zip`,
 	]);
 	return {
 		platform: "mac",
@@ -1012,9 +1012,9 @@ export async function verifyAppAsar(archivePath, version, options = {}) {
 				`app.asar package.json releaseChannel mismatch: expected "stable", actual "${String(metadata.releaseChannel)}"`,
 			);
 		}
-		if (metadata.productName !== "Wenyou Pro") {
+		if (metadata.productName !== "Siming") {
 			throw new Error(
-				`app.asar package.json productName mismatch: expected "Wenyou Pro", actual "${String(metadata.productName)}"`,
+				`app.asar package.json productName mismatch: expected "Siming", actual "${String(metadata.productName)}"`,
 			);
 		}
 
@@ -1142,8 +1142,8 @@ export async function verifyUnpackedApp(appDir, version, options = {}) {
 	assertValidVersion(version);
 	await assertDirectoryExists(appDir, `unpacked appDir (${sanitizePathForDisplay(appDir)})`);
 
-	const exePath = join(appDir, "Wenyou Pro.exe");
-	const exeInfo = await assertNonEmptyFile(exePath, "Wenyou Pro.exe");
+	const exePath = join(appDir, "Siming.exe");
+	const exeInfo = await assertNonEmptyFile(exePath, "Siming.exe");
 
 	const resourcesDir = join(appDir, "resources");
 	await assertDirectoryExists(resourcesDir, "resources");
@@ -1184,8 +1184,8 @@ export async function verifyLinuxUnpackedApp(appDir, version, options = {}) {
 	assertValidVersion(version);
 	await assertDirectoryExists(appDir, `Linux unpacked appDir (${sanitizePathForDisplay(appDir)})`);
 
-	const executablePath = join(appDir, "wenyou-pro");
-	const exeInfo = await assertNonEmptyFile(executablePath, "wenyou-pro");
+	const executablePath = join(appDir, "siming");
+	const exeInfo = await assertNonEmptyFile(executablePath, "siming");
 
 	const resourcesDir = join(appDir, "resources");
 	await assertDirectoryExists(resourcesDir, "resources");
@@ -1207,8 +1207,8 @@ export async function verifyLinuxUnpackedApp(appDir, version, options = {}) {
 export async function resolveMacAppBundlePath(rawDir, arch) {
 	const candidates =
 		arch === "arm64"
-			? [join(rawDir, "mac-arm64", "Wenyou Pro.app")]
-			: [join(rawDir, "mac", "Wenyou Pro.app"), join(rawDir, "mac-x64", "Wenyou Pro.app")];
+			? [join(rawDir, "mac-arm64", "Siming.app")]
+			: [join(rawDir, "mac", "Siming.app"), join(rawDir, "mac-x64", "Siming.app")];
 
 	for (const candidate of candidates) {
 		try {
@@ -1227,8 +1227,8 @@ export async function verifyMacAppBundle(appBundlePath, version, options = {}) {
 	assertValidVersion(version);
 	await assertDirectoryExists(appBundlePath, `macOS app bundle (${sanitizePathForDisplay(appBundlePath)})`);
 
-	const executablePath = join(appBundlePath, "Contents", "MacOS", "Wenyou Pro");
-	const exeInfo = await assertNonEmptyFile(executablePath, "Contents/MacOS/Wenyou Pro");
+	const executablePath = join(appBundlePath, "Contents", "MacOS", "Siming");
+	const exeInfo = await assertNonEmptyFile(executablePath, "Contents/MacOS/Siming");
 
 	const infoPlistPath = join(appBundlePath, "Contents", "Info.plist");
 	const plistInfo = await assertNonEmptyFile(infoPlistPath, "Contents/Info.plist");
@@ -1281,7 +1281,7 @@ export async function verifyMacNativeArtifacts({
 
 	const hdiutilVerified = [];
 	for (const arch of archs) {
-		const dmgName = `Wenyou-Pro-${version}-mac-${arch}.dmg`;
+		const dmgName = `Siming-${version}-mac-${arch}.dmg`;
 		const dmgPath = join(releaseDir, dmgName);
 		try {
 			await execFileFn("hdiutil", ["verify", dmgPath], {
@@ -1387,10 +1387,10 @@ export async function verifyWenyouRelease(options = {}) {
 				repoRoot,
 				"dist",
 				platform === "win"
-					? `wenyou-pro-${version}-win-x64`
+					? `siming-${version}-win-x64`
 					: platform === "mac"
-						? `wenyou-pro-${version}-mac`
-						: `wenyou-pro-${version}-linux-${archs[0]}`,
+						? `siming-${version}-mac`
+						: `siming-${version}-linux-${archs[0]}`,
 			);
 	const extractCheck = Boolean(options.extractCheck);
 	const names = getExpectedArtifactNames(version, { platform, arch: options.arch });
@@ -1509,7 +1509,7 @@ function printUsage() {
 			"  --platform <win|mac|linux> Target platform (default: auto-detected from --release-dir or host OS)",
 			"  --arch <x64|arm64|all>     Target architecture (mac default: all; win/linux default: x64)",
 			"  --version <ver>            Target release version (default: packages/desktop/package.json)",
-			"  --release-dir <dir>        Release directory (default: dist/wenyou-pro-<ver>-win-x64, -mac, or -linux-<arch>)",
+			"  --release-dir <dir>        Release directory (default: dist/siming-<ver>-win-x64, -mac, or -linux-<arch>)",
 			"  --extract-check            [Windows] Extract Portable.zip to a clean temp dir and re-verify closure",
 			"  --repo-root <dir>          Override repository root path",
 			"  -h, --help                 Show this help message",

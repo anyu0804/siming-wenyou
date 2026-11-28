@@ -1,5 +1,5 @@
 /**
- * Synchronize Windows desktop (and optional repo-local) shortcut for Wenyou Pro
+ * Synchronize Windows desktop (and optional repo-local) shortcut for Siming (司命)
  * to point cleanly to the packaged win-unpacked executable, with fail-closed
  * target checks, atomic byte-level backup, readback verification, rollback, and path sanitization.
  */
@@ -18,9 +18,9 @@ const __dirname = dirname(__filename);
 
 export const REPO_ROOT = resolve(__dirname, "..", "..");
 export const PS1_SCRIPT_PATH = resolve(__dirname, "sync-shortcut.ps1");
-export const DEFAULT_SHORTCUT_NAME = "司命 · 文游 Pro.lnk";
-export const DEFAULT_DESCRIPTION = "司命 · 文游 Pro";
-export const LEGACY_SHORTCUT_NAMES = Object.freeze(["Wenyou Pro.lnk", "Percho.lnk"]);
+export const DEFAULT_SHORTCUT_NAME = "司命.lnk";
+export const DEFAULT_DESCRIPTION = "司命";
+export const LEGACY_SHORTCUT_NAMES = Object.freeze(["司命 · 文游 Pro.lnk", "Wenyou Pro.lnk", "Percho.lnk"]);
 export const SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 
 const MAX_BACKUP_ATTEMPTS = 1000;
@@ -63,7 +63,7 @@ export function assertWindowsShortcutHost(hostPlatform = process.platform, optio
 		return;
 	}
 	throw new Error(
-		`Windows .lnk desktop shortcut synchronization is only supported on Windows (current platform: ${hostPlatform}). On macOS/Linux, launch Wenyou Pro directly from Applications or your desktop launcher.`,
+		`Windows .lnk desktop shortcut synchronization is only supported on Windows (current platform: ${hostPlatform}). On macOS/Linux, launch Siming directly from Applications or your desktop launcher.`,
 	);
 }
 
@@ -444,7 +444,7 @@ export function isLegacyShortcutName(shortcutName) {
 }
 
 /**
- * Determine whether an inspected .lnk shortcut belongs to Wenyou Pro / Percho
+ * Determine whether an inspected .lnk shortcut belongs to Siming / Wenyou Pro / Percho
  * (packaged or dev Electron launcher) so legacy cleanup never touches unrelated shortcuts.
  */
 export function isAppOwnedShortcut(record) {
@@ -455,24 +455,38 @@ export function isAppOwnedShortcut(record) {
 	const icon = normalizeWinPath(record.iconLocation ?? "");
 
 	if (
+		target.includes("siming") ||
 		target.includes("wenyou") ||
 		target.includes("percho") ||
+		target.includes("司命") ||
 		/(?:^|\\)electron\.exe$/i.test(target)
 	) {
 		return true;
 	}
 	if (
+		args.includes("siming") ||
 		args.includes("wenyou") ||
 		args.includes("percho") ||
+		args.includes("司命") ||
 		args.includes("packages\\desktop") ||
 		args.includes("packages/desktop")
 	) {
 		return true;
 	}
-	if (workDir.includes("wenyou") || workDir.includes("percho")) {
+	if (
+		workDir.includes("siming") ||
+		workDir.includes("wenyou") ||
+		workDir.includes("percho") ||
+		workDir.includes("司命")
+	) {
 		return true;
 	}
-	if (icon.includes("wenyou") || icon.includes("percho")) {
+	if (
+		icon.includes("siming") ||
+		icon.includes("wenyou") ||
+		icon.includes("percho") ||
+		icon.includes("司命")
+	) {
 		return true;
 	}
 	return false;
@@ -506,7 +520,7 @@ async function resolveVersionedIconPlan({ appDir, repoRoot, version, resolvedTar
 		};
 	}
 
-	const versionedFileName = version ? `wenyou-pro-${version}.ico` : "wenyou-pro.ico";
+	const versionedFileName = version ? `siming-${version}.ico` : "siming.ico";
 	const versionedIconPath = join(appDir, versionedFileName);
 	return {
 		usesVersionedIcon: true,
@@ -755,7 +769,7 @@ async function assertTargetExecutableExists(targetExe) {
 }
 
 /**
- * Synchronize (or dry-run / verify-only) the Wenyou Pro desktop shortcut and optional local copy.
+ * Synchronize (or dry-run / verify-only) the Siming (司命) desktop shortcut and optional local copy.
  * All returned path fields are sanitized with sanitizePathForDisplay().
  */
 export async function syncDesktopShortcut(options = {}) {
@@ -804,10 +818,10 @@ export async function syncDesktopShortcut(options = {}) {
 		resolvedTargetExe = resolve(
 			repoRoot,
 			"dist",
-			`wenyou-pro-${version}-win-x64`,
+			`siming-${version}-win-x64`,
 			"raw",
 			"win-unpacked",
-			"Wenyou Pro.exe",
+			"Siming.exe",
 		);
 	}
 
@@ -1096,7 +1110,7 @@ export async function syncDesktopShortcut(options = {}) {
 		}
 	}
 
-	// Sync and strongly verify readback for local repo copy (.local/司命 · 文游 Pro.lnk) if enabled.
+	// Sync and strongly verify readback for local repo copy (.local/司命.lnk) if enabled.
 	let verifiedLocalRaw = null;
 	if (shouldHandleLocalCopy) {
 		try {
@@ -1224,13 +1238,13 @@ function formatUsage() {
 		"",
 		"Options:",
 		"  --version <ver>         Release version (defaults to packages/desktop/package.json)",
-		"  --target-exe <path>     Packaged Wenyou Pro.exe path",
+		"  --target-exe <path>     Packaged Siming.exe path",
 		"  --desktop-dir <dir>     Target desktop directory (defaults to Windows Desktop folder)",
 		`  --shortcut-name <name>  Shortcut filename (default: "${DEFAULT_SHORTCUT_NAME}")`,
 		"  --backup-dir <dir>      Backup directory (default: .local/backups/shortcuts)",
 		`  --local-copy <path>     Repo-local shortcut copy (default: .local/${DEFAULT_SHORTCUT_NAME})`,
 		"  --no-local-copy         Skip syncing the repo-local shortcut copy",
-		"  --no-cleanup-legacy     Keep legacy Wenyou Pro.lnk / Percho.lnk shortcuts untouched",
+		"  --no-cleanup-legacy     Keep legacy 司命 · 文游 Pro.lnk / Wenyou Pro.lnk / Percho.lnk shortcuts untouched",
 		"  --no-refresh-shell      Skip Win32 SHChangeNotify shell icon refresh after sync",
 		"  --dry-run               Inspect and validate without modifying any shortcut",
 		"  --verify-only           Verify existing shortcuts match the packaged target",
