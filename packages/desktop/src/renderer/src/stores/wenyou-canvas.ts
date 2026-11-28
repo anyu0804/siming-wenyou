@@ -515,17 +515,13 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 		}
 
 		// Agent 主动触达画布核心动作：自动展开右侧画布、切 Tab、聚焦产物并刷新
-		const extendedEvent = event as
-			| WenyouCanvasEvent
-			| { kind: "open_search"; cwd: string; initialQuery?: string; query?: string; sessionId?: string };
-
-		switch (extendedEvent.kind) {
+		switch (event.kind) {
 			case "open_tab":
 				set({
 					open: true,
 					unreadCount: 0,
 					cwd: targetCwd,
-					activeTab: extendedEvent.tab,
+					activeTab: event.tab,
 					searchModeOpen: false,
 				});
 				void get().refreshOverview(targetCwd, { silent: Boolean(state.overview) });
@@ -537,7 +533,7 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 					unreadCount: 0,
 					cwd: targetCwd,
 					searchModeOpen: true,
-					searchInitialQuery: extendedEvent.initialQuery ?? extendedEvent.query ?? "",
+					searchInitialQuery: event.initialQuery ?? "",
 				});
 				void get().refreshOverview(targetCwd, { silent: Boolean(state.overview) });
 				break;
@@ -546,8 +542,8 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 				set((prev) => {
 					const existing = prev.overview?.briefings ?? [];
 					const merged = [
-						extendedEvent.briefing,
-						...existing.filter((b) => b.id !== extendedEvent.briefing.id),
+						event.briefing,
+						...existing.filter((b) => b.id !== event.briefing.id),
 					];
 					return {
 						open: true,
@@ -556,7 +552,7 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 						activeTab: "briefing",
 						searchModeOpen: false,
 						briefingSubView: "briefing",
-						selectedBriefingId: extendedEvent.briefing.id,
+						selectedBriefingId: event.briefing.id,
 						overview: prev.overview ? { ...prev.overview, briefings: merged } : prev.overview,
 					};
 				});
@@ -567,8 +563,8 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 				set((prev) => {
 					const existing = prev.overview?.policies ?? [];
 					const merged = [
-						extendedEvent.policy,
-						...existing.filter((p) => p.id !== extendedEvent.policy.id),
+						event.policy,
+						...existing.filter((p) => p.id !== event.policy.id),
 					];
 					return {
 						open: true,
@@ -576,7 +572,7 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 						cwd: targetCwd,
 						activeTab: "policy-desk",
 						searchModeOpen: false,
-						selectedPolicyId: extendedEvent.policy.id,
+						selectedPolicyId: event.policy.id,
 						overview: prev.overview ? { ...prev.overview, policies: merged } : prev.overview,
 					};
 				});
@@ -592,24 +588,24 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 					searchModeOpen: false,
 				});
 				void get().openSourceContext(
-					extendedEvent.sourceId,
-					extendedEvent.highlightQuote,
-					extendedEvent.window,
+					event.sourceId,
+					event.highlightQuote,
+					event.window,
 				);
 				break;
 
 			case "open_maps": {
-				const safePixiUrl = extendedEvent.pixiUrl ? sanitizePixiSandboxUrl(extendedEvent.pixiUrl) : null;
+				const safePixiUrl = event.pixiUrl ? sanitizePixiSandboxUrl(event.pixiUrl) : null;
 				set((prev) => ({
 					open: true,
 					unreadCount: 0,
 					cwd: targetCwd,
 					activeTab: "atlas-compare",
 					searchModeOpen: false,
-					mapMode: extendedEvent.mode,
-					leftMapPath: extendedEvent.leftMapPath ?? prev.leftMapPath,
-					rightMapPath: extendedEvent.rightMapPath ?? prev.rightMapPath,
-					syncViewport: extendedEvent.mode === "side-by-side" ? true : prev.syncViewport,
+					mapMode: event.mode,
+					leftMapPath: event.leftMapPath ?? prev.leftMapPath,
+					rightMapPath: event.rightMapPath ?? prev.rightMapPath,
+					syncViewport: event.mode === "side-by-side" ? true : prev.syncViewport,
 					...(safePixiUrl ? { pixiUrl: safePixiUrl } : {}),
 				}));
 				void get().refreshOverview(targetCwd, { silent: true });

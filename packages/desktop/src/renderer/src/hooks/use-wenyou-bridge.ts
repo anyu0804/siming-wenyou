@@ -6,10 +6,6 @@ import { selectActiveCwd } from "../lib/active-cwd";
 import { useSessionsStore } from "../stores/sessions";
 import { useWenyouCanvasStore } from "../stores/wenyou-canvas";
 
-type WenyouExtendedCanvasEvent =
-	| WenyouCanvasEvent
-	| { kind: "open_search"; cwd: string; initialQuery?: string; query?: string; sessionId?: string };
-
 /**
  * 文游实时事件桥（App 根层挂载）：
  * 1. 追踪当前活跃工作目录 activeCwd，静默刷新文游概览与未读角标；
@@ -25,8 +21,7 @@ export function useWenyouBridge(): void {
 
 	useEffect(() => {
 		return subscribeExecutionEnvironments((api) =>
-			api.onWenyouCanvasEvent((rawEvent) => {
-				const event = rawEvent as WenyouExtendedCanvasEvent;
+			api.onWenyouCanvasEvent((event: WenyouCanvasEvent) => {
 				if (event.kind === "open_search") {
 					const sessions = useSessionsStore.getState();
 					const currentCwd = selectActiveCwd(sessions);
@@ -41,10 +36,10 @@ export function useWenyouBridge(): void {
 					if (!sameDirectoryPath(canvas.cwd, targetCwd)) {
 						void canvas.syncActiveCwd(targetCwd);
 					}
-					canvas.openSearch(event.initialQuery ?? event.query ?? "");
+					canvas.openSearch(event.initialQuery ?? "");
 					return;
 				}
-				useWenyouCanvasStore.getState().handleCanvasEvent(rawEvent);
+				useWenyouCanvasStore.getState().handleCanvasEvent(event);
 			}),
 		);
 	}, []);
