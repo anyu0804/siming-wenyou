@@ -1,11 +1,14 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { defineTool, type InlineExtension } from "@earendil-works/pi-coding-agent";
-import { INTEL_RELIABILITIES, type WenyouCanvasEvent } from "@percho/shared";
+import { INTEL_RELIABILITIES, type WenyouCanvasEvent, type WenyouWeightMode } from "@percho/shared";
 import { Type } from "typebox";
 import { DEFAULT_PULL_EXPOSURE_LIMIT, type WenyouService } from "./service";
 
 export interface WenyouExtensionOptions {
 	service: WenyouService;
 	cwd: string;
+	getWeightMode?: () => WenyouWeightMode;
 }
 
 const initCampaignParams = Type.Object({
@@ -14,9 +17,17 @@ const initCampaignParams = Type.Object({
 });
 
 const pullQqParams = Type.Object({
-	groupId: Type.Optional(Type.String({ description: "可选：仅拉取指定群 ID；留空则扫描 00-群聊收集/ 下全部群" })),
+	groupId: Type.Optional(Type.String({ description: "可选：仅拉取指定群 ID；留空则扫描全部已绑定群与 00-群聊收集/" })),
+	mode: Type.Optional(
+		Type.Union([Type.Literal("auto"), Type.Literal("raw"), Type.Literal("digest")], {
+			description:
+				"输出模式：auto（默认，未汇报 <=80 条返回原样列表，>80 条单次生成预提纯史料包与 digestId）；raw=原样截断列表；digest=强制输出预提纯史料包",
+		}),
+	),
+	since: Type.Optional(Type.String({ description: "可选起始日期/时间过滤（如 2026-11-20 或 2026-11-20 00:00:00）" })),
+	until: Type.Optional(Type.String({ description: "可选截止日期/时间过滤（如 2026-11-26 或 2026-11-26 23:59:59）" })),
 	maxMessages: Type.Optional(
-		Type.Number({ minimum: 1, maximum: 300, description: "返回给模型的未汇报消息上限（默认 80，最大 300）" }),
+		Type.Number({ minimum: 1, maximum: 300, description: "raw 模式下返回给模型的未汇报消息上限（默认 80，最大 300）" }),
 	),
 	historyLimit: Type.Optional(
 		Type.Number({
@@ -58,8 +69,19 @@ const lookupSourceParams = Type.Object({
 });
 
 const readMemoryParams = Type.Object({
-	includeSettings: Type.Optional(Type.Boolean({ description: "是否一并读取 01-设定与国力实册 摘要（默认 true）" })),
-	maxBriefings: Type.Optional(Type.Number({ minimum: 1, maximum: 10, description: "读取最近几份局势书（默认 2）" })),
+	detail: Type.Optional(
+		Type.Union([Type.Literal("index"), Type.Literal("brief"), Type.Literal("full")], {
+			description:
+				"详略档位：index=仅最新1份简报核心结论+最近15条台账+设定与编年史索引表（轻量模式默认）；brief=展开最新2份简报与少量核心摘要；full=完整展开设定与台账",
+		}),
+	),
+	docPaths: Type.Optional(
+		Type.Array(Type.String(), {
+			description: "可选：按相对路径精准展开指定 01-设定与国力实册/ 或 04-编年史与条约/ 文档正文",
+		}),
+	),
+	includeSettings: Type.Optional(Type.Boolean({ description: "是否包含 01-设定与国力实册 内容（默认 true）" })),
+	maxBriefings: Type.Optional(Type.Number({ minimum: 1, maximum: 10, description: "读取最近几份局势书（index 模式默认 1，其余默认 2）" })),
 });
 
 const publishBriefingParams = Type.Object({
@@ -91,9 +113,25 @@ const publishBriefingParams = Type.Object({
 		{ description: "【情报核查】逐条区分 gm_fact / propaganda / unconfirmed_draft / player_ooc" },
 	),
 	strategicJudgment: Type.String({ minLength: 1, description: "战略判断与下一步行动建议" }),
+	digestId: Type.Optional(
+		Type.String({
+			description: "可选：由 wenyou_pull_qq(mode=\"digest\") 或启动预提纯返回的 digestId，传入后按工作区快照安全推进各群汇报游标",
+		}),
+	),
+	advanceUpTo: Type.Optional(
+		Type.Array(
+			Type.Object({
+				groupId: Type.String({ minLength: 1 }),
+				upToSourceId: Type.String({ minLength: 1 }),
+			}),
+			{
+				description: "可选：按群显式推进汇报游标至指定 sourceId（严格单调前进，不倒退）",
+			},
+		),
+	),
 	coveredSourceIds: Type.Optional(
 		Type.Array(Type.String(), {
-			description: "本次简报覆盖的消息 sourceId；留空则仅推进本次已拉取展示窗口（或引用范围）内的游标，绝不吞掉未展示积压",
+			description: "本次简报覆盖的消息 sourceId；留空则按 digestId / advanceUpTo 或最近已暴露窗口安全推进游标，绝不吞掉未见积压",
 		}),
 	),
 	ledgerUpdates: Type.Optional(
@@ -161,54 +199,77 @@ const inspectMapParams = Type.Object({
 
 /**
  * Wenyou Pro 核心内联扩展：
- * - 注册 8 个文游专职工具（采集/回查/记忆/局势书/国策.docx生成/双屏地图/地图快照核账/初始化）
- * - 在文游工作区内通过 context_with_system 动态注入精简战役态势头
+ * - 注册文游专职工具（采集/回查/记忆/局势书/国策.docx生成/双屏地图/地图快照核账/按需初始化）
+ * - 在文游工作区内通过 before_agent_start 单调 Append-only 注入 <=80 字极简态势头（仅首次或变化时追加，保护 100% 前缀缓存）
  */
 export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExtension {
-	const { service, cwd } = options;
+	const { service, cwd, getWeightMode } = options;
 
 	return {
 		name: "wenyou",
 		factory: (pi) => {
 			let activeSessionId: string | undefined;
+			let lastInjectedStatus: string | undefined;
+
+			const currentWeightMode = (): WenyouWeightMode => (getWeightMode?.() === "heavy" ? "heavy" : "light");
 
 			pi.on("session_start", (_event, ctx) => {
 				activeSessionId = ctx.sessionManager.getSessionId();
+				lastInjectedStatus = undefined;
+				try {
+					const branch = ctx.sessionManager.getBranch?.() ?? [];
+					for (let i = branch.length - 1; i >= 0; i -= 1) {
+						const entry = branch[i] as { type?: unknown; customType?: unknown; content?: unknown } | undefined;
+						if (
+							entry?.type === "custom_message" &&
+							entry.customType === "wenyou-workspace-status" &&
+							typeof entry.content === "string"
+						) {
+							lastInjectedStatus = entry.content;
+							break;
+						}
+					}
+				} catch {
+					// ignore if sessionManager stub has no getBranch
+				}
 			});
 
 			pi.on("session_shutdown", () => {
 				activeSessionId = undefined;
+				lastInjectedStatus = undefined;
 			});
 
-			// 1. wenyou_init_campaign
-			pi.registerTool(
-				defineTool({
-					name: "wenyou_init_campaign",
-					label: "初始化文游工作区",
-					annotations: { readOnlyHint: false, idempotentHint: true },
-					description:
-						"在当前项目目录初始化标准 Wenyou Pro 文游战役目录结构（00-群聊收集 至 05-沙盘与图集、private、.wenyou 及 manifest.json）。",
-					promptSnippet: "wenyou_init_campaign({worldTitle?, currentEra?})",
-					parameters: initCampaignParams,
-					execute: async (_id, params, _sig, _upd, ctx) => {
-						const workDir = ctx.cwd || cwd;
-						const overview = await service.initCampaign(workDir, {
-							worldTitle: params.worldTitle,
-							currentEra: params.currentEra,
-							sessionId: activeSessionId,
-						});
-						return {
-							content: [
-								{
-									type: "text",
-									text: `已初始化文游工作区「${overview.worldTitle}」（轮次：${overview.currentEra ?? "未定"}），标准目录 00~05 与工作区元数据已就绪。`,
-								},
-							],
-							details: { wenyouAction: "init_campaign", worldTitle: overview.worldTitle },
-						};
-					},
-				}),
-			);
+			// 1. wenyou_init_campaign（轻量模式下若工作区已有 manifest.json 则跳过注册以节省工具 schema 开销）
+			if (!(currentWeightMode() === "light" && existsSync(join(cwd, "manifest.json")))) {
+				pi.registerTool(
+					defineTool({
+						name: "wenyou_init_campaign",
+						label: "初始化文游工作区",
+						annotations: { readOnlyHint: false, idempotentHint: true },
+						description:
+							"在当前项目目录初始化标准 Wenyou Pro 文游战役目录结构（00-群聊收集 至 05-沙盘与图集、private、.wenyou 及 manifest.json）。",
+						promptSnippet: "wenyou_init_campaign({worldTitle?, currentEra?})",
+						parameters: initCampaignParams,
+						execute: async (_id, params, _sig, _upd, ctx) => {
+							const workDir = ctx.cwd || cwd;
+							const overview = await service.initCampaign(workDir, {
+								worldTitle: params.worldTitle,
+								currentEra: params.currentEra,
+								sessionId: activeSessionId,
+							});
+							return {
+								content: [
+									{
+										type: "text",
+										text: `已初始化文游工作区「${overview.worldTitle}」（轮次：${overview.currentEra ?? "未定"}），标准目录 00~05 与工作区元数据已就绪。`,
+									},
+								],
+								details: { wenyouAction: "init_campaign", worldTitle: overview.worldTitle },
+							};
+						},
+					}),
+				);
+			}
 
 			// 2. wenyou_pull_qq
 			pi.registerTool(
@@ -217,22 +278,71 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 					label: "增量拉取 QQ 群聊",
 					annotations: { readOnlyHint: false, idempotentHint: true },
 					description:
-						"扫描 00-群聊收集/ 下全部群聊文件（.txt / QCE .json / .jsonl），按指纹幂等去重入库至 L0 evidence.jsonl，并返回尚未进入局势简报的增量消息及各群双游标统计。",
-					promptSnippet: "wenyou_pull_qq({groupId?, maxMessages?, historyLimit?, backfill?})",
+						"增量拉取已绑定本机 QQ 群与 00-群聊收集/ 群聊记录并按指纹幂等入库 L0；未汇报 <=80 条直接返回原样消息，>80 条在 auto/digest 模式下单次生成预提纯史料包与 digestId，避免循环拉取。",
+					promptSnippet: "wenyou_pull_qq({groupId?, mode?, since?, until?, maxMessages?, historyLimit?, backfill?})",
 					parameters: pullQqParams,
 					execute: async (_id, params, _sig, _upd, ctx) => {
 						const workDir = ctx.cwd || cwd;
 						const res = await service.pullQq(workDir, params.groupId, activeSessionId, {
 							historyLimit: params.historyLimit,
 							backfill: params.backfill,
+							since: params.since,
+							until: params.until,
 						});
-						const cap = params.maxMessages ?? DEFAULT_PULL_EXPOSURE_LIMIT;
-						const slice = res.unreportedMessages.slice(0, cap);
-						service.recordExposedPullWindow(workDir, slice, activeSessionId);
 						const cursorLines = res.cursors.map(
 							(c) =>
 								`- ${c.groupName} (${c.groupId}/${c.role}): 总入库 ${c.totalIngested}，未汇报 ${c.unreportedCount}（已报至 ${c.lastReportedSourceId ?? "无"}）`,
 						);
+						const requestedMode = params.mode ?? "auto";
+						const useDigest =
+							requestedMode === "digest" ||
+							(requestedMode === "auto" && res.unreportedMessages.length > DEFAULT_PULL_EXPOSURE_LIMIT);
+
+						if (useDigest) {
+							const weightMode = currentWeightMode();
+							const digest = await service.buildDigestForMessages(workDir, res.unreportedMessages, {
+								mode: weightMode,
+								since: params.since,
+								until: params.until,
+							});
+							const summaryLines = [
+								`增量采集完成：新入库 ${res.newlyIngested} 条${res.ntqqSyncedCount ? `（其中本机 NTQQ 直读 ${res.ntqqSyncedCount} 条）` : ""}，跳过重复 ${res.skippedDuplicates} 条，总证据 ${res.totalEvidenceCount} 条，本次未汇报范围 ${res.unreportedMessages.length} 条。`,
+								...(res.ntqqWarning ? [`[本机 NTQQ 提示] ${res.ntqqWarning}`] : []),
+								"",
+								"各群游标：",
+								...(cursorLines.length
+									? cursorLines
+									: ["（暂无群聊记录，可在右侧「局势书与台账」绑定本机 QQ 群或将聊天记录放入 00-群聊收集/）"]),
+								"",
+							];
+							if (digest.digestId) {
+								summaryLines.push(
+									`已自动生成预提纯史料包（mode=${digest.mode}，digestId="${digest.digestId}"，原始 ${digest.rawMessageCount} 条 → 滤水 ${digest.noiseFilteredCount} 条 → 精华 ${digest.keptUnitCount} 单元，约 ${digest.estimatedTokensDs} DS tokens / ${digest.estimatedTokensOai} OAI tokens）：`,
+									"",
+									digest.digestText,
+									"",
+									`提示：发布局势简报时直接传入 digestId: "${digest.digestId}" 即可按快照一次性安全推进本批已覆盖各群游标。`,
+								);
+							} else {
+								summaryLines.push(digest.emptyReason ?? "本次未汇报范围内暂无有效史料消息。");
+							}
+							return {
+								content: [{ type: "text", text: summaryLines.join("\n") }],
+								details: {
+									wenyouAction: "pull_qq",
+									mode: "digest",
+									digestId: digest.digestId,
+									newlyIngested: res.newlyIngested,
+									unreportedCount: res.unreportedMessages.length,
+									keptUnitCount: digest.keptUnitCount,
+									noiseFilteredCount: digest.noiseFilteredCount,
+								},
+							};
+						}
+
+						const cap = params.maxMessages ?? DEFAULT_PULL_EXPOSURE_LIMIT;
+						const slice = res.unreportedMessages.slice(0, cap);
+						service.recordExposedPullWindow(workDir, slice, activeSessionId);
 						const msgLines = slice.map((m) =>
 							m.timestamp
 								? `[${m.sourceId}] (${m.groupName}) ${m.timestamp} ${m.sender}: ${m.text}`
@@ -253,7 +363,7 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 							...(remainingHidden > 0
 								? [
 										"",
-										`提示：尚有 ${remainingHidden} 条未展示消息；发布局势简报时默认仅推进本次已展示窗口内的游标，剩余消息需继续调 wenyou_pull_qq 拉取。`,
+										`提示：尚有 ${remainingHidden} 条未展示消息；发布局势简报时默认仅推进本次已展示窗口内的游标，如需一次性总览全部积压可改用 wenyou_pull_qq({ mode: "digest" })。`,
 									]
 								: []),
 						].join("\n");
@@ -261,6 +371,7 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 							content: [{ type: "text", text: summary }],
 							details: {
 								wenyouAction: "pull_qq",
+								mode: "raw",
 								newlyIngested: res.newlyIngested,
 								unreportedCount: res.unreportedMessages.length,
 							},
@@ -381,29 +492,38 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 					name: "wenyou_read_memory",
 					label: "读取文游三层记忆",
 					annotations: { readOnlyHint: true, openWorldHint: false },
-					description: "读取当前工作区的最新局势简报（L1）、跨群滚动台账与 01-设定与国力实册 关键基线文档。",
-					promptSnippet: "wenyou_read_memory({includeSettings?, maxBriefings?})",
+					description:
+						"渐进式读取工作区的局势简报（L1）、跨群滚动台账与设定/编年史索引（轻量模式默认 detail=\"index\"，避免盲塞全文，可按需传 docPaths 或 detail=\"full\" 精读）。",
+					promptSnippet: "wenyou_read_memory({detail?, docPaths?, includeSettings?, maxBriefings?})",
 					parameters: readMemoryParams,
 					execute: async (_id, params, _sig, _upd, ctx) => {
 						const workDir = ctx.cwd || cwd;
 						const overview = await service.getOverview(workDir);
-						const maxB = params.maxBriefings ?? 2;
+						const detail = params.detail ?? (currentWeightMode() === "light" ? "index" : "full");
+						const maxB = params.maxBriefings ?? (detail === "index" ? 1 : 2);
 						const recentBriefings = overview.briefings.slice(0, maxB);
 						const sections: string[] = [
-							`世界：${overview.worldTitle}｜当前轮次：${overview.currentEra ?? "未定"}｜总证据：${overview.totalEvidenceCount}｜未汇报：${overview.unreportedCount}`,
+							`世界：${overview.worldTitle}｜当前轮次：${overview.currentEra ?? "未定"}｜总证据：${overview.totalEvidenceCount}｜未汇报：${overview.unreportedCount}｜详略档位：${detail}`,
 						];
 
 						if (recentBriefings.length > 0) {
 							sections.push("\n## 最新局势简报（L1）");
 							for (const b of recentBriefings) {
-								sections.push(
-									`### ${b.title || b.id} (${b.turnLabel || "未定"}, ${b.id})\n核心结论：${b.headline || ""}\n外交：${b.diplomacySummary || ""}\n判断：${b.strategicJudgment || ""}`,
-								);
+								if (detail === "index") {
+									sections.push(
+										`### ${b.title || b.id} (${b.turnLabel || "未定"}, ${b.id})\n核心结论：${b.headline || ""}${b.markdownPath ? `\n全文路径：${b.markdownPath}` : ""}`,
+									);
+								} else {
+									sections.push(
+										`### ${b.title || b.id} (${b.turnLabel || "未定"}, ${b.id})\n核心结论：${b.headline || ""}\n外交：${b.diplomacySummary || ""}\n判断：${b.strategicJudgment || ""}`,
+									);
+								}
 							}
 						}
 
 						if (overview.rollingLedger.length > 0) {
-							const shownLedger = overview.rollingLedger.slice(-30);
+							const ledgerCap = detail === "index" ? 15 : 30;
+							const shownLedger = overview.rollingLedger.slice(-ledgerCap);
 							const ledgerHeader =
 								overview.rollingLedger.length > shownLedger.length
 									? `\n## 跨群滚动台账（L1，展示最近 ${shownLedger.length}/${overview.rollingLedger.length} 条）`
@@ -416,42 +536,81 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 							}
 						}
 
-						const settingDocsAll = overview.canonDocs.filter((d) => d.kind === "setting");
-						const chronicleDocsAll = overview.canonDocs.filter((d) => d.kind !== "setting");
-						const MAX_INLINE_SETTINGS = 12;
-						const MAX_DOC_CHARS = 2500;
-
-						if (params.includeSettings !== false && settingDocsAll.length > 0) {
-							const inlineDocs = settingDocsAll.slice(0, MAX_INLINE_SETTINGS);
-							sections.push(
-								`\n## 01-设定与国力实册基线（已展开 ${inlineDocs.length}/${settingDocsAll.length} 篇）`,
-							);
-							for (const doc of inlineDocs) {
+						const requestedDocPaths = (params.docPaths ?? []).map((p) => p.trim()).filter(Boolean);
+						const expandedPathSet = new Set<string>();
+						if (requestedDocPaths.length > 0) {
+							sections.push(`\n## 指定精读档案（共 ${requestedDocPaths.length} 篇）`);
+							const MAX_REQUESTED_DOC_CHARS = 6_000;
+							for (const reqPath of requestedDocPaths) {
 								try {
-									const safeDoc = await service.readCanonDoc(workDir, doc.relPath);
-									const truncated = safeDoc.content.length > MAX_DOC_CHARS;
-									const excerpt = truncated
-										? `${safeDoc.content.slice(0, MAX_DOC_CHARS)}\n…（已截断，原文共 ${safeDoc.content.length} 字；如需全文请用 read 读取 ${doc.relPath}）`
+									const safeDoc = await service.readCanonDoc(workDir, reqPath);
+									expandedPathSet.add(safeDoc.relPath);
+									const truncated = safeDoc.content.length > MAX_REQUESTED_DOC_CHARS;
+									const body = truncated
+										? `${safeDoc.content.slice(0, MAX_REQUESTED_DOC_CHARS)}\n…（已截断，原文共 ${safeDoc.content.length} 字；如需全文请用 read 读取 ${safeDoc.relPath}）`
 										: safeDoc.content;
-									sections.push(`### ${doc.title} (${doc.relPath})\n${excerpt}`);
-								} catch {
-									// skip unreadable doc
+									sections.push(`### ${safeDoc.relPath}\n${body}`);
+								} catch (err) {
+									sections.push(
+										`### ${reqPath}\n（读取失败：${err instanceof Error ? err.message : String(err)}）`,
+									);
 								}
 							}
 						}
 
-						if (overview.canonDocs.length > 0) {
-							const unexpandedSettings =
-								params.includeSettings === false
-									? settingDocsAll
-									: settingDocsAll.slice(MAX_INLINE_SETTINGS);
-							if (unexpandedSettings.length > 0 || chronicleDocsAll.length > 0) {
-								sections.push(`\n## 全量设定与编年史档案索引（共 ${overview.canonDocs.length} 篇，按需用 read 精读）`);
-								for (const doc of unexpandedSettings) {
-									sections.push(`- [未展开实册] ${doc.title} (${doc.relPath})`);
+						const settingDocsAll = overview.canonDocs.filter((d) => d.kind === "setting");
+						const chronicleDocsAll = overview.canonDocs.filter((d) => d.kind !== "setting");
+
+						if (detail === "index") {
+							if (overview.canonDocs.length > 0) {
+								sections.push(
+									`\n## 全量设定与编年史档案索引（共 ${overview.canonDocs.length} 篇；按需用 read 或 wenyou_read_memory({ docPaths }) 精读）`,
+								);
+								for (const doc of overview.canonDocs) {
+									const tag = doc.kind === "setting" ? "实册" : "编年史/条约";
+									const charsPart = doc.charCount !== undefined ? `${doc.charCount}字` : "未知字数";
+									const excerptPart = doc.excerpt ? `｜摘要：${doc.excerpt}` : "";
+									sections.push(`- [${tag}] ${doc.title} (${doc.relPath}｜${charsPart}${excerptPart})`);
 								}
-								for (const doc of chronicleDocsAll) {
-									sections.push(`- [编年史/条约] ${doc.title} (${doc.relPath})`);
+							}
+						} else {
+							const maxInline = detail === "brief" ? 4 : 12;
+							const maxDocChars = detail === "brief" ? 800 : 2500;
+							if (params.includeSettings !== false && settingDocsAll.length > 0 && requestedDocPaths.length === 0) {
+								const inlineDocs = settingDocsAll.slice(0, maxInline);
+								sections.push(
+									`\n## 01-设定与国力实册基线（已展开 ${inlineDocs.length}/${settingDocsAll.length} 篇）`,
+								);
+								for (const doc of inlineDocs) {
+									try {
+										const safeDoc = await service.readCanonDoc(workDir, doc.relPath);
+										expandedPathSet.add(safeDoc.relPath);
+										const truncated = safeDoc.content.length > maxDocChars;
+										const excerpt = truncated
+											? `${safeDoc.content.slice(0, maxDocChars)}\n…（已截断，原文共 ${safeDoc.content.length} 字；如需全文请用 read 读取 ${doc.relPath}）`
+											: safeDoc.content;
+										sections.push(`### ${doc.title} (${doc.relPath})\n${excerpt}`);
+									} catch {
+										// skip unreadable doc
+									}
+								}
+							}
+
+							if (overview.canonDocs.length > 0) {
+								const unexpandedSettings = settingDocsAll.filter((d) => !expandedPathSet.has(d.relPath));
+								const unexpandedChronicles = chronicleDocsAll.filter((d) => !expandedPathSet.has(d.relPath));
+								if (unexpandedSettings.length > 0 || unexpandedChronicles.length > 0) {
+									sections.push(`\n## 全量设定与编年史档案索引（共 ${overview.canonDocs.length} 篇，按需用 read 精读）`);
+									for (const doc of unexpandedSettings) {
+										const charsPart = doc.charCount !== undefined ? `｜${doc.charCount}字` : "";
+										const excerptPart = doc.excerpt ? `｜${doc.excerpt}` : "";
+										sections.push(`- [未展开实册] ${doc.title} (${doc.relPath}${charsPart}${excerptPart})`);
+									}
+									for (const doc of unexpandedChronicles) {
+										const charsPart = doc.charCount !== undefined ? `｜${doc.charCount}字` : "";
+										const excerptPart = doc.excerpt ? `｜${doc.excerpt}` : "";
+										sections.push(`- [编年史/条约] ${doc.title} (${doc.relPath}${charsPart}${excerptPart})`);
+									}
 								}
 							}
 						}
@@ -460,8 +619,10 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 							content: [{ type: "text", text: sections.join("\n") }],
 							details: {
 								wenyouAction: "read_memory",
+								detail,
 								briefingCount: recentBriefings.length,
 								ledgerCount: overview.rollingLedger.length,
+								canonDocCount: overview.canonDocs.length,
 							},
 						};
 					},
@@ -475,8 +636,9 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 					label: "发布局势简报并推游标",
 					annotations: { readOnlyHint: false },
 					description:
-						"落盘结构化三段式【进度/外交局势/情报核查】局势书（JSON+Markdown）并追加 L1 滚动台账，推进各群已汇报游标防止重报，同时自动在右侧画布切到「局势书」面板。",
-					promptSnippet: "wenyou_publish_briefing({title, turnLabel, headline, progressItems, diplomacySummary, intelChecks, strategicJudgment})",
+						"落盘结构化三段式【进度/外交局势/情报核查】局势书（JSON+Markdown）并追加 L1 滚动台账，按 digestId / advanceUpTo / 引用范围安全推进各群汇报游标，同时自动在右侧画布切到「局势书」面板。",
+					promptSnippet:
+						"wenyou_publish_briefing({title, turnLabel, headline, progressItems, diplomacySummary, intelChecks, strategicJudgment, digestId?, advanceUpTo?})",
 					parameters: publishBriefingParams,
 					execute: async (_id, params, _sig, _upd, ctx) => {
 						const workDir = ctx.cwd || cwd;
@@ -490,12 +652,14 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 							intelChecks: params.intelChecks,
 							strategicJudgment: params.strategicJudgment,
 							coveredSourceIds: params.coveredSourceIds,
+							digestId: params.digestId,
+							advanceUpTo: params.advanceUpTo,
 							ledgerUpdates: params.ledgerUpdates,
 							sessionId: activeSessionId,
 						});
 						const remainHint =
 							result.remainingUnreportedCount > 0
-								? `（尚余 ${result.remainingUnreportedCount} 条未汇报消息，请继续调 wenyou_pull_qq 拉取）`
+								? `（尚余 ${result.remainingUnreportedCount} 条未汇报消息，可按需使用 wenyou_pull_qq({ mode: "digest" }) 或右侧搜索模式查阅）`
 								: "";
 						return {
 							content: [
@@ -822,32 +986,19 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 				}),
 			);
 
-			// 动态文游态势感知注入（仅当工作区为文游战役目录时生效）
-			pi.on("context_with_system", async (event, ctx) => {
+			// 单调 Append-only 极简态势感知（仅首次发言或态势变化时通过 before_agent_start 持久化追加 <=80 字单行头，绝不破坏前缀缓存）
+			pi.on("before_agent_start", async (_event, ctx) => {
 				try {
 					const workDir = ctx.cwd || cwd;
-					if (!(await service.isCampaignWorkspace(workDir))) return;
-					const [overview, snapshots] = await Promise.all([
-						service.getOverview(workDir),
-						service.listMapSnapshots(workDir),
-					]);
-					const latest = overview.briefings[0];
-					const note = [
-						`[Wenyou Pro · 司命战役工作区态] 世界：${overview.worldTitle}｜轮次：${overview.currentEra ?? "未定"}｜已入库群聊：${overview.totalEvidenceCount} 条｜待汇报新消息：${overview.unreportedCount} 条｜设定与编年史档案：${overview.canonDocs.length} 篇｜图集：${overview.maps.length} 张｜地图快照：${snapshots.length} 份。`,
-						latest ? `最新局势简报（${latest.id} / ${latest.turnLabel}）：${latest.headline}` : "尚无局势简报。",
-						"工作指引：1) 汇报局势前先调 wenyou_pull_qq 与 wenyou_read_memory，区分敌方宣传与 GM 裁定事实，关键论断附 [sourceId]；2) 起草 Word 国策可调 wenyou_write_policy_docx 生成 03-国策与文书/*.md 与规范宋体 .docx；3) 维护世界设定、国力实册与编年史可直接读写 01-设定与国力实册/ 与 04-编年史与条约/ 并注明 [sourceId] 溯源；4) 核查涉海、接壤、行军方位或战报疆域变动前，先调 wenyou_inspect_map 核对真实城邦坐标、海港与邻国。",
-					].join("\n");
+					const statusLine = await service.readLightweightStatusLine(workDir);
+					if (!statusLine || statusLine === lastInjectedStatus) return;
+					lastInjectedStatus = statusLine;
 					return {
-						messages: [
-							...event.messages,
-							{
-								role: "custom" as const,
-								customType: "wenyou-workspace-status",
-								content: note,
-								display: false,
-								timestamp: Date.now(),
-							},
-						],
+						message: {
+							customType: "wenyou-workspace-status",
+							content: statusLine,
+							display: false,
+						},
 					};
 				} catch {
 					// 态势注入失败绝不阻断正常对话

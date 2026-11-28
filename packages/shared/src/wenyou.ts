@@ -129,6 +129,7 @@ export interface SituationBriefing {
 	/** 战略判断与下一步建议 */
 	strategicJudgment: string;
 	coveredSourceIds: string[];
+	coveredRanges?: Array<{ groupId: string; fromSourceId: string | null; toSourceId: string; count: number }>;
 	markdownPath: string;
 	jsonPath: string;
 }
@@ -476,6 +477,102 @@ export interface WenyouCanonDocSummary {
 	kind: "setting" | "chronicle";
 	turn?: number;
 	era?: string;
+	charCount?: number;
+	excerpt?: string;
+}
+
+export type WenyouWeightMode = "light" | "heavy";
+export type WenyouBootstrapMode = "zero_token" | "light" | "heavy";
+
+export interface WenyouLocalGroupStat {
+	groupId: string;
+	groupName: string;
+	role: GroupRole;
+	totalCount: number;
+	meaningfulCount: number;
+	earliestTimestamp: string | null;
+	latestTimestamp: string | null;
+}
+
+export interface WenyouSpeakerStat {
+	sender: string;
+	senderId?: string;
+	messageCount: number;
+	totalChars: number;
+	longPostCount: number;
+	roleHint?: "gm_candidate" | "dice_candidate";
+}
+
+export interface WenyouBulletinAnchor {
+	sourceId: string;
+	groupId: string;
+	groupName: string;
+	sender: string;
+	timestamp: string;
+	charCount: number;
+	preview: string;
+}
+
+export interface WenyouLocalWorldStats {
+	cwd: string;
+	totalEvidenceCount: number;
+	meaningfulEvidenceCount: number;
+	groups: WenyouLocalGroupStat[];
+	topSpeakers: WenyouSpeakerStat[];
+	topBulletins: WenyouBulletinAnchor[];
+	updatedAt: string;
+}
+
+export interface WenyouDigestGroupWatermark {
+	groupId: string;
+	groupName: string;
+	role: GroupRole;
+	fromSourceId: string | null;
+	toSourceId: string;
+	rawCount: number;
+	keptCount: number;
+}
+
+export interface WenyouDigestPreview {
+	mode: "light" | "heavy";
+	since?: string;
+	until?: string;
+	rawMessageCount: number;
+	keptUnitCount: number;
+	noiseFilteredCount: number;
+	digestChars: number;
+	estimatedTokensDs: number;
+	estimatedTokensOai: number;
+	groupWatermarks: WenyouDigestGroupWatermark[];
+}
+
+export interface WenyouBootstrapDigestResult extends WenyouDigestPreview {
+	digestId: string | null;
+	digestText: string;
+	emptyReason?: string;
+}
+
+export type WenyouSearchScope = "all" | "evidence" | "briefing_ledger" | "canon_policy" | "sessions";
+
+export interface WenyouSearchHit {
+	id: string;
+	category: "evidence" | "briefing" | "ledger" | "canon" | "policy" | "session";
+	title: string;
+	subtitle?: string;
+	snippet: string;
+	timestamp?: string;
+	sourceId?: string;
+	relPath?: string;
+	artifactId?: string;
+	sessionId?: string;
+	sessionFile?: string;
+}
+
+export interface WenyouGlobalSearchResult {
+	query: string;
+	scope: WenyouSearchScope;
+	totalMatched: number;
+	hits: WenyouSearchHit[];
 }
 
 export interface WenyouPullQqResult {
@@ -621,4 +718,5 @@ export type WenyouCanvasEvent =
 			pixiUrl?: string;
 			sessionId?: string;
 	  }
+	| { kind: "open_search"; cwd: string; initialQuery?: string; sessionId?: string }
 	| { kind: "workspace_changed"; cwd: string; reason: string; sessionId?: string };

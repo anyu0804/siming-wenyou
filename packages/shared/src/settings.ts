@@ -34,6 +34,8 @@ export interface ModelPrefs {
 	subagentThinking?: Record<string, string>;
 	/** 内置 subagent 执行器优先（默认 true）；新会话/恢复会话生效 */
 	subagentPreferBuiltin?: boolean;
+	/** 文游战役默认运行档位："light"（默认，轻量省流） | "heavy"（重量全开） */
+	wenyouWeightMode?: "light" | "heavy";
 }
 
 /** 设置页可配置的子代理（仅内置与用户级定义，不含项目级）。 */

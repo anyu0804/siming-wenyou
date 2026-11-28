@@ -77,7 +77,7 @@ function formatIsoWithOffsetToCst(baseIsoDate: string, baseTime: string, tz: str
 	return `${baseIsoDate} ${baseTime}`;
 }
 
-function normalizeEvidenceTimestamp(raw: string | number | null | undefined): string {
+export function normalizeEvidenceTimestamp(raw: string | number | null | undefined): string {
 	if (typeof raw === "number") {
 		return formatUnixTimestampCst(raw);
 	}
@@ -743,7 +743,7 @@ function sortEvidenceChronologically(records: EvidenceMessageRecord[]): Evidence
 		.map(({ rec }, idx) => ({ ...rec, lineIndex: idx }));
 }
 
-function normalizeDateBound(raw: string | undefined, bound: "since" | "until"): string | undefined {
+export function normalizeDateBound(raw: string | undefined, bound: "since" | "until"): string | undefined {
 	const trimmed = raw?.trim();
 	if (!trimmed) return undefined;
 
@@ -793,7 +793,7 @@ function normalizeDateBound(raw: string | undefined, bound: "since" | "until"): 
 	return trimmed.replace("T", " ");
 }
 
-function matchesDateBound(timestamp: string, boundValue: string, kind: "since" | "until"): boolean {
+export function matchesDateBound(timestamp: string, boundValue: string, kind: "since" | "until"): boolean {
 	const normalized = normalizeEvidenceTimestamp(timestamp);
 	if (!normalized) return false;
 	if (FULL_DATE_TS_RE.test(boundValue)) {

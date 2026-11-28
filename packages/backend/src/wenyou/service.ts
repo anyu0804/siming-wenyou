@@ -2,10 +2,13 @@ import { randomUUID } from "node:crypto";
 import { type Dirent, existsSync } from "node:fs";
 import { mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
+import type { SessionInfo } from "@earendil-works/pi-coding-agent";
 import {
 	type BriefingIntelCheck,
 	type BriefingProgressItem,
 	buildWenyouAssetUrl,
+	type EvidenceMessageRecord,
+	type GroupRole,
 	type MapAssetItem,
 	type MapInspectResult,
 	type MapSnapshotDiffResult,
@@ -16,13 +19,21 @@ import {
 	type SituationBriefing,
 	type SourceContextWindow,
 	WENYOU_STANDARD_DIRS,
+	type WenyouBootstrapDigestResult,
 	type WenyouCanonDocSummary,
 	type WenyouCanvasEvent,
+	type WenyouDigestGroupWatermark,
+	type WenyouDigestPreview,
+	type WenyouGlobalSearchResult,
+	type WenyouLocalWorldStats,
 	type WenyouPullQqResult,
+	type WenyouSearchScope,
 	type WenyouWorkspaceOverview,
 	type WenyouWritePolicyResult,
 } from "@percho/shared";
+import { buildChatDigest } from "./chat-digest";
 import { buildPolicyDocx } from "./docx-builder";
+import { getLocalWorldStats, searchWenyouWorld } from "./local-index";
 import {
 	diffMapSnapshots,
 	inspectMapSnapshot,
@@ -38,6 +49,8 @@ import {
 	loadCursors,
 	loadEvidenceRecords,
 	lookupSourceContext,
+	matchesDateBound,
+	normalizeDateBound,
 	pullQqGroupsIncremental,
 	refreshCursorStats,
 	saveCursors,
@@ -131,6 +144,8 @@ export interface PublishBriefingInput {
 	intelChecks: BriefingIntelCheck[];
 	strategicJudgment: string;
 	coveredSourceIds?: string[];
+	digestId?: string;
+	advanceUpTo?: Array<{ groupId: string; upToSourceId: string }>;
 	ledgerUpdates?: Array<{
 		category: RollingLedgerCategory;
 		faction?: string;
@@ -138,6 +153,30 @@ export interface PublishBriefingInput {
 		sourceRefs?: string[];
 	}>;
 	sessionId?: string;
+}
+
+const MAX_STORED_DIGESTS = 10;
+
+interface StoredDigestGroupSnapshot {
+	groupId: string;
+	groupName: string;
+	role: GroupRole;
+	fromSourceId: string | null;
+	toSourceId: string;
+	rawCount: number;
+	keptCount: number;
+	baseReportedSourceId: string | null;
+	rawSourceIds: string[];
+}
+
+interface StoredDigestRecord {
+	digestId: string;
+	createdAt: string;
+	mode: "light" | "heavy";
+	since?: string;
+	until?: string;
+	groupWatermarks: WenyouDigestGroupWatermark[];
+	groups: StoredDigestGroupSnapshot[];
 }
 
 export interface ParsedCampaignManifest {
@@ -282,7 +321,7 @@ export class WenyouService {
 		cwd: string,
 		groupId?: string,
 		sessionId?: string,
-		options?: { historyLimit?: number; backfill?: boolean },
+		options?: { historyLimit?: number; backfill?: boolean; since?: string; until?: string },
 	): Promise<WenyouPullQqResult> {
 		return this.withWorkspaceLock(cwd, async () => {
 			let ntqqSyncedCount = 0;
@@ -299,6 +338,7 @@ export class WenyouService {
 							groupId,
 							...(options?.historyLimit ? { limit: options.historyLimit } : {}),
 							...(options?.backfill ? { force: true } : {}),
+							...(options?.since ? { since: options.since } : {}),
 						});
 						ntqqSyncedCount = syncRes.newlyIngested;
 					} else {
@@ -310,6 +350,17 @@ export class WenyouService {
 			}
 
 			const fileResult = await pullQqGroupsIncremental(cwd, groupId);
+			const sinceNorm = normalizeDateBound(options?.since, "since");
+			const untilNorm = normalizeDateBound(options?.until, "until");
+			const unreportedMessages =
+				sinceNorm || untilNorm
+					? fileResult.unreportedMessages.filter((rec) => {
+							if (sinceNorm && !matchesDateBound(rec.timestamp, sinceNorm, "since")) return false;
+							if (untilNorm && !matchesDateBound(rec.timestamp, untilNorm, "until")) return false;
+							return true;
+						})
+					: fileResult.unreportedMessages;
+
 			const totalNew = fileResult.newlyIngested + ntqqSyncedCount;
 			if (totalNew > 0) {
 				this.emitCanvas({
@@ -321,6 +372,7 @@ export class WenyouService {
 			}
 			return {
 				...fileResult,
+				unreportedMessages,
 				newlyIngested: totalNew,
 				...(ntqqSyncedCount > 0 ? { ntqqSyncedCount } : {}),
 				...(ntqqWarning ? { ntqqWarning } : {}),
@@ -330,13 +382,14 @@ export class WenyouService {
 
 	async syncNtqqCampaign(
 		cwd: string,
-		options?: { groupId?: string; limit?: number; force?: boolean; sessionId?: string },
+		options?: { groupId?: string; limit?: number; force?: boolean; since?: string; sessionId?: string },
 	) {
 		return this.withWorkspaceLock(cwd, async () => {
 			const res = await this.ntqq.syncCampaign(cwd, {
 				groupId: options?.groupId,
 				limit: options?.limit,
 				force: options?.force,
+				since: options?.since,
 			});
 			if (res.newlyIngested > 0) {
 				this.emitCanvas({
@@ -348,6 +401,257 @@ export class WenyouService {
 			}
 			return res;
 		});
+	}
+
+	private digestsJsonPath(cwd: string): string {
+		return join(cwd, ".wenyou", "digests.json");
+	}
+
+	private async loadStoredDigests(cwd: string): Promise<StoredDigestRecord[]> {
+		const file = this.digestsJsonPath(cwd);
+		if (!existsSync(file)) return [];
+		try {
+			const raw = JSON.parse(await readFile(file, "utf8")) as { digests?: unknown[] } | unknown[];
+			const list = Array.isArray(raw) ? raw : Array.isArray(raw?.digests) ? raw.digests : [];
+			return list.filter(
+				(item): item is StoredDigestRecord =>
+					Boolean(item && typeof item === "object" && typeof (item as StoredDigestRecord).digestId === "string"),
+			);
+		} catch {
+			return [];
+		}
+	}
+
+	private async saveStoredDigest(cwd: string, record: StoredDigestRecord): Promise<void> {
+		const existing = await this.loadStoredDigests(cwd);
+		const deduped = existing.filter((d) => d.digestId !== record.digestId);
+		deduped.push(record);
+		const trimmed = deduped.slice(-MAX_STORED_DIGESTS);
+		await atomicWriteUtf8(
+			this.digestsJsonPath(cwd),
+			`${JSON.stringify({ version: 1, digests: trimmed }, null, 2)}\n`,
+		);
+	}
+
+	private async findStoredDigest(cwd: string, digestId: string): Promise<StoredDigestRecord | null> {
+		const list = await this.loadStoredDigests(cwd);
+		return list.find((d) => d.digestId === digestId) ?? null;
+	}
+
+	private async resolveGroupMetadataMaps(
+		cwd: string,
+	): Promise<{ groupRoles: Map<string, GroupRole>; groupNames: Map<string, string> }> {
+		const [cursors, bindings] = await Promise.all([
+			loadCursors(cwd),
+			this.ntqq.getCampaignBindings(cwd).catch(() => []),
+		]);
+		const groupRoles = new Map<string, GroupRole>();
+		const groupNames = new Map<string, string>();
+		for (const cur of Object.values(cursors)) {
+			if (cur.role) groupRoles.set(cur.groupId, cur.role);
+			if (cur.groupName) groupNames.set(cur.groupId, cur.groupName);
+		}
+		for (const b of bindings) {
+			if (b.role) groupRoles.set(b.groupId, b.role);
+			if (b.groupName) groupNames.set(b.groupId, b.groupName);
+		}
+		return { groupRoles, groupNames };
+	}
+
+	async getLocalStats(
+		cwd: string,
+		options?: { since?: string; until?: string },
+	): Promise<WenyouLocalWorldStats> {
+		return getLocalWorldStats(cwd, options);
+	}
+
+	async previewDigest(
+		cwd: string,
+		options?: { mode?: "light" | "heavy"; since?: string; until?: string; maxChars?: number },
+	): Promise<WenyouDigestPreview> {
+		const [allEvidence, rawCursors, meta] = await Promise.all([
+			loadEvidenceRecords(cwd),
+			loadCursors(cwd),
+			this.resolveGroupMetadataMaps(cwd),
+		]);
+		const cursors = refreshCursorStats(allEvidence, rawCursors);
+		const hasDateFilter = Boolean(options?.since?.trim() || options?.until?.trim());
+		const unreported = computeUnreportedMessages(allEvidence, cursors);
+		const sourceRecords = hasDateFilter ? allEvidence : unreported.length > 0 ? unreported : allEvidence;
+		const built = buildChatDigest(sourceRecords, {
+			mode: options?.mode,
+			since: options?.since,
+			until: options?.until,
+			maxChars: options?.maxChars,
+			groupRoles: meta.groupRoles,
+			groupNames: meta.groupNames,
+		});
+		return {
+			mode: built.mode,
+			...(built.since ? { since: built.since } : {}),
+			...(built.until ? { until: built.until } : {}),
+			rawMessageCount: built.rawMessageCount,
+			keptUnitCount: built.keptUnitCount,
+			noiseFilteredCount: built.noiseFilteredCount,
+			digestChars: built.digestChars,
+			estimatedTokensDs: built.estimatedTokensDs,
+			estimatedTokensOai: built.estimatedTokensOai,
+			groupWatermarks: built.groupWatermarks,
+		};
+	}
+
+	private async persistBuiltDigest(
+		cwd: string,
+		built: ReturnType<typeof buildChatDigest>,
+		cursors: Record<string, { lastReportedSourceId: string | null }>,
+	): Promise<WenyouBootstrapDigestResult> {
+		const preview: WenyouDigestPreview = {
+			mode: built.mode,
+			...(built.since ? { since: built.since } : {}),
+			...(built.until ? { until: built.until } : {}),
+			rawMessageCount: built.rawMessageCount,
+			keptUnitCount: built.keptUnitCount,
+			noiseFilteredCount: built.noiseFilteredCount,
+			digestChars: built.digestChars,
+			estimatedTokensDs: built.estimatedTokensDs,
+			estimatedTokensOai: built.estimatedTokensOai,
+			groupWatermarks: built.groupWatermarks,
+		};
+		if (built.keptUnitCount === 0 || !built.digestText) {
+			return {
+				...preview,
+				digestId: null,
+				digestText: "",
+				emptyReason: built.emptyReason ?? "所选范围内暂无有效史料消息。",
+			};
+		}
+
+		const digestId = `dg-${randomUUID().slice(0, 12)}`;
+		const createdAt = new Date().toISOString();
+		const groups: StoredDigestGroupSnapshot[] = built.groupWatermarks.map((wm) => ({
+			...wm,
+			baseReportedSourceId: cursors[wm.groupId]?.lastReportedSourceId ?? null,
+			rawSourceIds: built.groupRawSourceIds[wm.groupId] ?? [],
+		}));
+		await this.saveStoredDigest(cwd, {
+			digestId,
+			createdAt,
+			mode: built.mode,
+			...(built.since ? { since: built.since } : {}),
+			...(built.until ? { until: built.until } : {}),
+			groupWatermarks: built.groupWatermarks,
+			groups,
+		});
+
+		return {
+			...preview,
+			digestId,
+			digestText: built.digestText,
+		};
+	}
+
+	async buildBootstrapDigest(
+		cwd: string,
+		options?: { mode?: "light" | "heavy"; since?: string; until?: string; maxChars?: number },
+	): Promise<WenyouBootstrapDigestResult> {
+		return this.withWorkspaceLock(cwd, async () => {
+			if (!existsSync(join(cwd, ".wenyou", "evidence.jsonl")) && existsSync(join(cwd, "00-群聊收集"))) {
+				await pullQqGroupsIncremental(cwd);
+			}
+			const [allEvidence, rawCursors, meta] = await Promise.all([
+				loadEvidenceRecords(cwd),
+				loadCursors(cwd),
+				this.resolveGroupMetadataMaps(cwd),
+			]);
+			const cursors = refreshCursorStats(allEvidence, rawCursors);
+			const hasDateFilter = Boolean(options?.since?.trim() || options?.until?.trim());
+			const unreported = computeUnreportedMessages(allEvidence, cursors);
+			const sourceRecords = hasDateFilter ? allEvidence : unreported.length > 0 ? unreported : allEvidence;
+			const built = buildChatDigest(sourceRecords, {
+				mode: options?.mode,
+				since: options?.since,
+				until: options?.until,
+				maxChars: options?.maxChars,
+				groupRoles: meta.groupRoles,
+				groupNames: meta.groupNames,
+			});
+			return this.persistBuiltDigest(cwd, built, cursors);
+		});
+	}
+
+	/** 对指定未汇报消息集生成并落盘工作区级预提纯快照（供 wenyou_pull_qq digest 分支调用） */
+	async buildDigestForMessages(
+		cwd: string,
+		messages: readonly EvidenceMessageRecord[],
+		options?: { mode?: "light" | "heavy"; since?: string; until?: string; maxChars?: number },
+	): Promise<WenyouBootstrapDigestResult> {
+		return this.withWorkspaceLock(cwd, async () => {
+			const [rawCursors, meta] = await Promise.all([loadCursors(cwd), this.resolveGroupMetadataMaps(cwd)]);
+			const built = buildChatDigest(messages, {
+				mode: options?.mode,
+				since: options?.since,
+				until: options?.until,
+				maxChars: options?.maxChars,
+				groupRoles: meta.groupRoles,
+				groupNames: meta.groupNames,
+			});
+			return this.persistBuiltDigest(cwd, built, rawCursors);
+		});
+	}
+
+	async globalSearch(
+		cwd: string,
+		options: {
+			query: string;
+			scope?: WenyouSearchScope;
+			since?: string;
+			until?: string;
+			excludeNoise?: boolean;
+			limit?: number;
+			listSessions?: (cwd: string) => Promise<SessionInfo[]>;
+		},
+	): Promise<WenyouGlobalSearchResult> {
+		return searchWenyouWorld(cwd, options);
+	}
+
+	/**
+	 * 轻量读取工作区极简单行态势头（<= 80 字）：
+	 * 仅读 manifest.json + .wenyou/cursors.json + 简报目录文件名，绝不扫描 evidence.jsonl。
+	 */
+	async readLightweightStatusLine(cwd: string): Promise<string | null> {
+		if (!(await this.isCampaignWorkspace(cwd))) return null;
+		const [manifest, cursors] = await Promise.all([this.readManifest(cwd), loadCursors(cwd)]);
+		let totalIngested = 0;
+		let unreportedCount = 0;
+		for (const cur of Object.values(cursors)) {
+			totalIngested += Math.max(0, Number(cur.totalIngested) || 0);
+			unreportedCount += Math.max(0, Number(cur.unreportedCount) || 0);
+		}
+		let latestBriefingId: string | null = null;
+		const briefingsDir = join(cwd, "02-局势简报与台账", "briefings");
+		if (existsSync(briefingsDir)) {
+			try {
+				const entries = await readdir(briefingsDir, { withFileTypes: true });
+				let bestNum = -1;
+				for (const entry of entries) {
+					if (!entry.isFile()) continue;
+					const m = entry.name.match(/^(briefing-(\d+))/);
+					if (m?.[1] && m[2]) {
+						const n = Number.parseInt(m[2], 10);
+						if (Number.isFinite(n) && n > bestNum) {
+							bestNum = n;
+							latestBriefingId = m[1];
+						}
+					}
+				}
+			} catch {
+				// ignore unreadable briefings dir
+			}
+		}
+		const title = (manifest?.title || basename(cwd) || "文游战役").replace(/\s+/g, " ").trim().slice(0, 16);
+		const era = (manifest?.currentEra || "未定").replace(/\s+/g, " ").trim().slice(0, 12);
+		const line = `[司命态] ${title}｜${era}｜消息${totalIngested}(未报${unreportedCount})｜简报${latestBriefingId ?? "无"}`;
+		return line.length <= 80 ? line : line.slice(0, 80);
 	}
 
 	async lookupSource(
@@ -458,6 +762,20 @@ export class WenyouService {
 					coveredSourceIds: Array.isArray(parsed.coveredSourceIds)
 						? parsed.coveredSourceIds.filter((r): r is string => typeof r === "string")
 						: [],
+					...(Array.isArray(parsed.coveredRanges)
+						? {
+								coveredRanges: parsed.coveredRanges
+									.filter((r): r is NonNullable<SituationBriefing["coveredRanges"]>[number] =>
+										Boolean(r && typeof r === "object" && typeof r.groupId === "string" && typeof r.toSourceId === "string"),
+									)
+									.map((r) => ({
+										groupId: r.groupId,
+										fromSourceId: typeof r.fromSourceId === "string" ? r.fromSourceId : null,
+										toSourceId: r.toSourceId,
+										count: Number.isFinite(Number(r.count)) ? Number(r.count) : 0,
+									})),
+							}
+						: {}),
 					markdownPath: typeof parsed.markdownPath === "string" ? parsed.markdownPath : "",
 					jsonPath:
 						typeof parsed.jsonPath === "string" ? parsed.jsonPath : `02-局势简报与台账/briefings/${entry.name}`,
@@ -591,9 +909,21 @@ export class WenyouService {
 
 			const windowKey = this.pullWindowKey(input.cwd, input.sessionId);
 			const exposedWindow = this.exposedPullWindows.get(windowKey);
-			const explicitCovered = Boolean(input.coveredSourceIds && input.coveredSourceIds.length > 0);
+			const storedDigest = input.digestId ? await this.findStoredDigest(input.cwd, input.digestId) : null;
+			const advanceUpToMap = new Map<string, string>();
+			for (const entry of input.advanceUpTo ?? []) {
+				if (entry?.groupId && entry.upToSourceId) {
+					advanceUpToMap.set(entry.groupId, entry.upToSourceId);
+				}
+			}
+			const hasDigestAdvance = Boolean(storedDigest && storedDigest.groups.length > 0);
+			const hasAdvanceUpTo = advanceUpToMap.size > 0;
+			const explicitCovered =
+				Boolean(input.coveredSourceIds && input.coveredSourceIds.length > 0) ||
+				hasDigestAdvance ||
+				hasAdvanceUpTo;
 
-			// 收集显式引用；未显式给 coveredSourceIds 时，隐式推进严格受限于最近已暴露的拉取窗口或 80 条上限，绝不吞掉未见积压
+			// 收集显式引用；未显式给 coveredSourceIds / digestId / advanceUpTo 时，隐式推进严格受限于最近已暴露的拉取窗口或 80 条上限，绝不吞掉未见积压
 			const referenced = new Set<string>(input.coveredSourceIds ?? []);
 			for (const item of input.progressItems) for (const r of item.sourceRefs) referenced.add(r);
 			for (const chk of input.intelChecks) for (const r of chk.sourceRefs) referenced.add(r);
@@ -614,31 +944,10 @@ export class WenyouService {
 				for (const sourceId of implicitCoveredIds) referenced.add(sourceId);
 			}
 
-			const slug = slugSafe(input.title);
-			const jsonRel = `02-局势简报与台账/briefings/${id}-${slug}.json`;
-			const mdRel = `02-局势简报与台账/briefings/${id}-${slug}.md`;
-
-			const briefing: SituationBriefing = {
-				id,
-				title: input.title.trim(),
-				turnLabel: input.turnLabel.trim(),
-				createdAt: now,
-				headline,
-				progressItems: input.progressItems,
-				diplomacySummary: input.diplomacySummary.trim(),
-				intelChecks: input.intelChecks,
-				strategicJudgment: input.strategicJudgment.trim(),
-				coveredSourceIds: [...referenced],
-				markdownPath: mdRel,
-				jsonPath: jsonRel,
-			};
-
-			await atomicWriteUtf8(join(input.cwd, jsonRel), `${JSON.stringify(briefing, null, 2)}\n`);
-			await atomicWriteUtf8(join(input.cwd, mdRel), this.renderBriefingMarkdown(briefing));
-
 			// 推进各群已汇报游标：严格单调前进（绝不因引用旧证据倒退）；
-			// 未显式指定 coveredSourceIds 时，仅推进至已暴露窗口（或小队列上限）与引用水位之较大者，不吞掉 81..N 未见消息。
+			// 若传入 digestId，在锁内核对 [spanStart .. toIdx] 数量与快照一致时推进至 toSourceId；若中间插入了并发补抓的更早历史，仅推进至连续已覆盖前缀。
 			const advancedGroups: string[] = [];
+			const coveredRanges: NonNullable<SituationBriefing["coveredRanges"]> = [];
 			const byGroup = new Map<string, string[]>();
 			for (const rec of allEvidence) {
 				const arr = byGroup.get(rec.groupId) ?? [];
@@ -653,6 +962,55 @@ export class WenyouService {
 					if (referenced.has(ids[i]!)) highestRefIdx = i;
 				}
 				let targetIdx = highestRefIdx;
+
+				// 1. digestId 快照防漏吞校验推进
+				const digestSnap = storedDigest?.groups.find((g) => g.groupId === gid);
+				if (digestSnap) {
+					const toIdx = ids.indexOf(digestSnap.toSourceId);
+					const fromIdx = digestSnap.fromSourceId ? ids.indexOf(digestSnap.fromSourceId) : -1;
+					const coveredSet = new Set(digestSnap.rawSourceIds);
+					const hasSinceFilter = Boolean(storedDigest?.since);
+					const spanStart = hasSinceFilter && fromIdx > prevIdx + 1 ? fromIdx : prevIdx + 1;
+					if (toIdx > prevIdx && spanStart >= 0 && spanStart <= toIdx) {
+						const actualSpanLen = toIdx - spanStart + 1;
+						let spanMatchesExactly = actualSpanLen === digestSnap.rawCount;
+						if (spanMatchesExactly && coveredSet.size > 0) {
+							for (let i = spanStart; i <= toIdx; i += 1) {
+								if (!coveredSet.has(ids[i]!)) {
+									spanMatchesExactly = false;
+									break;
+								}
+							}
+						}
+						if (spanMatchesExactly) {
+							targetIdx = Math.max(targetIdx, toIdx);
+						} else if (coveredSet.size > 0) {
+							// 并发补抓在区间内/区间前插入了未见历史：仅推进至连续已覆盖前缀，绝不跳过未见消息
+							let contiguousIdx = -1;
+							for (let i = spanStart; i <= toIdx; i += 1) {
+								if (coveredSet.has(ids[i]!)) {
+									contiguousIdx = i;
+								} else {
+									break;
+								}
+							}
+							if (contiguousIdx > prevIdx) {
+								targetIdx = Math.max(targetIdx, contiguousIdx);
+							}
+						}
+					}
+				}
+
+				// 2. advanceUpTo 显式按群区间推进
+				const explicitUpTo = advanceUpToMap.get(gid);
+				if (explicitUpTo) {
+					const upToIdx = ids.indexOf(explicitUpTo);
+					if (upToIdx > prevIdx) {
+						targetIdx = Math.max(targetIdx, upToIdx);
+					}
+				}
+
+				// 3. 兼容原有无显式控制时的暴露窗口推进
 				if (!explicitCovered && implicitCoveredIds.size > 0) {
 					let highestImplicitIdx = -1;
 					for (let i = 0; i < ids.length; i += 1) {
@@ -660,8 +1018,19 @@ export class WenyouService {
 					}
 					targetIdx = Math.max(targetIdx, highestImplicitIdx);
 				}
+
 				const nextIdx = Math.max(prevIdx, targetIdx);
 				if (nextIdx >= 0 && nextIdx > prevIdx) {
+					const rangeFromIdx =
+						digestSnap && storedDigest?.since && digestSnap.fromSourceId
+							? Math.max(prevIdx + 1, ids.indexOf(digestSnap.fromSourceId))
+							: prevIdx + 1;
+					coveredRanges.push({
+						groupId: gid,
+						fromSourceId: ids[rangeFromIdx] ?? null,
+						toSourceId: ids[nextIdx]!,
+						count: Math.max(0, nextIdx - rangeFromIdx + 1),
+					});
 					cursor.lastReportedSourceId = ids[nextIdx]!;
 					cursor.lastReportedAt = now;
 					cursor.unreportedCount = Math.max(0, ids.length - 1 - nextIdx);
@@ -678,6 +1047,29 @@ export class WenyouService {
 			if (!explicitCovered) {
 				this.exposedPullWindows.delete(windowKey);
 			}
+
+			const slug = slugSafe(input.title);
+			const jsonRel = `02-局势简报与台账/briefings/${id}-${slug}.json`;
+			const mdRel = `02-局势简报与台账/briefings/${id}-${slug}.md`;
+
+			const briefing: SituationBriefing = {
+				id,
+				title: input.title.trim(),
+				turnLabel: input.turnLabel.trim(),
+				createdAt: now,
+				headline,
+				progressItems: input.progressItems,
+				diplomacySummary: input.diplomacySummary.trim(),
+				intelChecks: input.intelChecks,
+				strategicJudgment: input.strategicJudgment.trim(),
+				coveredSourceIds: [...referenced],
+				...(coveredRanges.length > 0 ? { coveredRanges } : {}),
+				markdownPath: mdRel,
+				jsonPath: jsonRel,
+			};
+
+			await atomicWriteUtf8(join(input.cwd, jsonRel), `${JSON.stringify(briefing, null, 2)}\n`);
+			await atomicWriteUtf8(join(input.cwd, mdRel), this.renderBriefingMarkdown(briefing));
 			await saveCursors(input.cwd, cursors);
 			const remainingUnreportedCount = Object.values(cursors).reduce((sum, c) => sum + c.unreportedCount, 0);
 
@@ -1011,12 +1403,20 @@ export class WenyouService {
 					const raw = await readFile(join(cwd, rel), "utf8");
 					const { data, body } = parseMarkdownWithFrontmatter(raw);
 					const heading = body.match(/^#\s+(.+)$/m)?.[1]?.trim();
+					const trimmedBody = body.trim();
+					const excerpt = trimmedBody
+						.replace(/^#.*$/gm, "")
+						.replace(/\s+/g, " ")
+						.trim()
+						.slice(0, 80);
 					docs.push({
 						relPath: rel,
 						title: typeof data.title === "string" ? data.title : heading || basename(rel, ".md"),
 						kind,
 						...(typeof data.turn === "number" ? { turn: data.turn } : {}),
 						...(typeof data.era === "string" ? { era: data.era } : {}),
+						charCount: trimmedBody.length,
+						...(excerpt ? { excerpt } : {}),
 					});
 				} catch {
 					// ignore unreadable or locked canon doc

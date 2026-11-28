@@ -103,8 +103,13 @@ import type {
 	SandboxProbeResult,
 	SituationBriefing,
 	SourceContextWindow,
+	WenyouBootstrapDigestResult,
 	WenyouCanvasEvent,
+	WenyouDigestPreview,
+	WenyouGlobalSearchResult,
+	WenyouLocalWorldStats,
 	WenyouPullQqResult,
+	WenyouSearchScope,
 	WenyouWorkspaceOverview,
 	WenyouWritePolicyResult,
 } from "./wenyou";
@@ -807,6 +812,14 @@ export const SETTINGS_CHANNELS = {
 		"environment",
 		"mutation",
 	)<{ enabled: boolean }, ModelPrefs>({ enabled: input.boolean }),
+	/** 文游战役默认运行档位："light"（默认，轻量省流） | "heavy"（重量全开） */
+	setWenyouWeightMode: ch(
+		"settings:setWenyouWeightMode",
+		"environment",
+		"mutation",
+	)<{ mode: "light" | "heavy" }, ModelPrefs>({
+		mode: input.oneOf("light", "heavy"),
+	}),
 	/** 只列内置与用户级 subagent（设置是全局配置，不绑定项目） */
 	listSubagents: ch("settings:listSubagents", "environment", "read")<void, SubagentInfo[]>(),
 	/** 启动 provider 交互登录（事件经 onProviderLoginEvent 推送，流程结束 resolve，取消不算错误） */
@@ -1124,9 +1137,72 @@ export const WENYOU_CHANNELS = {
 		"wenyou:pullQq",
 		"environment",
 		"mutation",
-	)<{ cwd: string; groupId?: string }, WenyouPullQqResult>({
+	)<{ cwd: string; groupId?: string; since?: string; until?: string }, WenyouPullQqResult>({
 		cwd: input.id,
 		groupId: input.optional(input.id),
+		since: input.optional(input.text),
+		until: input.optional(input.text),
+	}),
+	wenyouGetLocalStats: ch(
+		"wenyou:getLocalStats",
+		"environment",
+		"read",
+	)<{ cwd: string; since?: string; until?: string }, WenyouLocalWorldStats>({
+		cwd: input.id,
+		since: input.optional(input.text),
+		until: input.optional(input.text),
+	}),
+	wenyouPreviewDigest: ch(
+		"wenyou:previewDigest",
+		"environment",
+		"read",
+	)<
+		{ cwd: string; mode?: "light" | "heavy"; since?: string; until?: string; maxChars?: number },
+		WenyouDigestPreview
+	>({
+		cwd: input.id,
+		mode: input.optional(input.oneOf("light", "heavy")),
+		since: input.optional(input.text),
+		until: input.optional(input.text),
+		maxChars: input.optional(input.nonNegativeInt),
+	}),
+	wenyouBuildBootstrapDigest: ch(
+		"wenyou:buildBootstrapDigest",
+		"environment",
+		"mutation",
+	)<
+		{ cwd: string; mode?: "light" | "heavy"; since?: string; until?: string; maxChars?: number },
+		WenyouBootstrapDigestResult
+	>({
+		cwd: input.id,
+		mode: input.optional(input.oneOf("light", "heavy")),
+		since: input.optional(input.text),
+		until: input.optional(input.text),
+		maxChars: input.optional(input.nonNegativeInt),
+	}),
+	wenyouGlobalSearch: ch(
+		"wenyou:globalSearch",
+		"environment",
+		"read",
+	)<
+		{
+			cwd: string;
+			query: string;
+			scope?: WenyouSearchScope;
+			since?: string;
+			until?: string;
+			excludeNoise?: boolean;
+			limit?: number;
+		},
+		WenyouGlobalSearchResult
+	>({
+		cwd: input.id,
+		query: input.text,
+		scope: input.optional(input.oneOf("all", "evidence", "briefing_ledger", "canon_policy", "sessions")),
+		since: input.optional(input.text),
+		until: input.optional(input.text),
+		excludeNoise: input.optional(input.boolean),
+		limit: input.optional(input.nonNegativeInt),
 	}),
 	wenyouLookupSource: ch(
 		"wenyou:lookupSource",
@@ -1285,7 +1361,7 @@ export const WENYOU_DESKTOP_CHANNELS = {
 		CampaignNtqqGroupBinding[]
 	>(),
 	wenyouNtqqSyncCampaign: ch("wenyou:ntqqSyncCampaign", "desktop", "mutation")<
-		{ cwd: string; groupId?: string; limit?: number; force?: boolean },
+		{ cwd: string; groupId?: string; limit?: number; force?: boolean; since?: string },
 		NtqqSyncCampaignResult
 	>(),
 	wenyouProbeSandbox: ch("wenyou:probeSandbox", "desktop", "read")<

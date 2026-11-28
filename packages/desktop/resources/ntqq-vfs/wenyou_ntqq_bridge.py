@@ -169,13 +169,22 @@ def cmd_pull_messages(args: argparse.Namespace) -> int:
             gname = wenyou_read.load_group_name(args.out_group, gid)
             truncated = False
             if since_ts > 0:
+                # When since_rowid == 0 (date-start sync), wenyou_read.scan uses strict `ts > since_ts`;
+                # step back 1s so messages at exact `ts == since_ts` are preserved, then guard `ts >= since_ts`.
+                query_since = since_ts - 1 if (since_rowid == 0 and since_ts > 1) else since_ts
                 scan_args = SimpleNamespace(
                     group=str(gid),
-                    since=str(since_ts),
+                    since=str(query_since),
                     since_rowid=str(since_rowid),
                     max=str(limit),
                 )
                 rows, _, truncated = wenyou_read.scan(conn, scan_args)
+                if since_rowid == 0:
+                    rows = [r for r in rows if int(r[1]) >= since_ts]
+                rows.sort(key=lambda r: (int(r[1]), int(r[0])))
+                if len(rows) > limit:
+                    rows = rows[:limit]
+                    truncated = True
             else:
                 probe_rows = wenyou_read.tail_query(conn, gid, limit + 1)
                 truncated = len(probe_rows) > limit

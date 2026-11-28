@@ -16,6 +16,7 @@ import {
 	buildPythonCandidates,
 	detectNtqqAccounts,
 	loadKeyMapEntries,
+	parseSinceTimestampSeconds,
 	parseWindowsTasklistCsv,
 	readNtqqDbSaltHex,
 } from "../src/wenyou/ntqq-sync";
@@ -1563,5 +1564,80 @@ setInterval(() => {}, 60_000);
 		const syncA2 = await service.syncNtqqCampaign(campaignA);
 		expect(syncA2.newlyIngested).toBe(0);
 		expect(syncA2.pagesDecrypted).toBe(0);
+	});
+
+	it("syncNtqqCampaign 支持 since 日期起点：精确包含零点边界、过滤更早记录、按时间升序且空拉不污染水位", async () => {
+		// 1. 纯函数 parseSinceTimestampSeconds 边界验证（东八区 UTC+8）
+		const nov25Start = parseSinceTimestampSeconds("2026-11-25");
+		expect(nov25Start).toBe(Math.floor(Date.UTC(2026, 10, 25, 0, 0, 0) / 1000) - 8 * 3600);
+		expect(parseSinceTimestampSeconds("2026-11-25 12:30:00")).toBe(nov25Start! + 12 * 3600 + 30 * 60);
+		expect(parseSinceTimestampSeconds("2026-02-30")).toBeNull();
+		expect(parseSinceTimestampSeconds("not-a-date")).toBeNull();
+
+		const work = makeTempDir("wenyou-ntqq-since-");
+		const dataDir = join(work, "ntqq-data");
+		const dbDir = join(work, "fake-nt-db");
+		const campaignDir = join(work, "campaign");
+		mkdirSync(dbDir, { recursive: true });
+		mkdirSync(campaignDir, { recursive: true });
+
+		const keyMsg = randomBytes(32);
+		const saltMsg = randomBytes(16);
+		const keyGrp = randomBytes(32);
+		const saltGrp = randomBytes(16);
+
+		const tsOld = nov25Start! - 3600; // 2026-11-24 23:00:00 CST（应被过滤）
+		const tsExactBoundary = nov25Start!; // 2026-11-25 00:00:00 CST（应被精确包含）
+		const tsMid = nov25Start! + 6 * 3600; // 2026-11-25 06:00:00 CST
+		const tsLate = nov25Start! + 30 * 3600; // 2026-11-26 06:00:00 CST
+
+		const { plainMsg, plainGroup } = createPlainSqliteFixtures(work, [
+			{ rowid: 1, ts: tsOld, gid: 900001, uid: "u_gm", text: "旧档遗留消息：绝不应入库" },
+			{ rowid: 2, ts: tsExactBoundary, gid: 900001, uid: "u_gm", text: "零点开服首条裁定" },
+			{ rowid: 3, ts: tsMid, gid: 900001, uid: "u_player", text: "次晨北周战报" },
+			{ rowid: 4, ts: tsLate, gid: 900001, uid: "u_self", col40030: 0, text: "次日战略部署" },
+		]);
+
+		writeFileSync(join(dbDir, "nt_msg.db"), encryptSqliteToNtqq(readFileSync(plainMsg), keyMsg, saltMsg));
+		writeFileSync(join(dbDir, "group_info.db"), encryptSqliteToNtqq(readFileSync(plainGroup), keyGrp, saltGrp));
+
+		const keyMapPath = join(dataDir, "key_map.json");
+		mkdirSync(dataDir, { recursive: true });
+		writeFileSync(
+			keyMapPath,
+			JSON.stringify({
+				key_map: {
+					[saltMsg.toString("hex")]: keyMsg.toString("hex"),
+					[saltGrp.toString("hex")]: keyGrp.toString("hex"),
+				},
+			}),
+		);
+
+		const service = new WenyouService(undefined, { dataDir, assetsDir: ASSETS_DIR });
+		await service.initCampaign(campaignDir, { worldTitle: "日期抽取测试", currentEra: "T1" });
+		await service.ntqq.saveConfig({ qqUin: "10001", dbDir, keyMapPath });
+		await service.ntqq.saveCampaignBindings(campaignDir, [
+			{ groupId: "900001", groupName: "河朔测试主群", role: "main" },
+		]);
+
+		// 先试拉未来日期：0 条且不污染 sync watermark
+		const futureSync = await service.syncNtqqCampaign(campaignDir, { since: "2027-01-01" });
+		expect(futureSync.newlyIngested).toBe(0);
+		expect(futureSync.totalEvidenceCount).toBe(0);
+
+		// 再按 2026-11-25 拉取（limit=2 先拉前两条，验证升序与 limit 保护）
+		const part1 = await service.syncNtqqCampaign(campaignDir, { since: "2026-11-25", limit: 2 });
+		expect(part1.newlyIngested).toBe(2);
+		expect(part1.groups[0]?.truncated).toBe(true);
+		const firstHits = await service.searchSources(campaignDir, { order: "earliest", limit: 10 });
+		expect(firstHits.map((m) => m.sourceId)).toEqual(["qq-900001-2", "qq-900001-3"]);
+		expect(firstHits.some((m) => m.text.includes("绝不应入库"))).toBe(false);
+
+		// 继续增量拉取：拿到剩余第 4 条（rowid=4），总计 3 条且绝不含旧档消息
+		const part2 = await service.syncNtqqCampaign(campaignDir, { since: "2026-11-25", limit: 10 });
+		expect(part2.newlyIngested).toBe(1);
+		expect(part2.totalEvidenceCount).toBe(3);
+		const allHits = await service.searchSources(campaignDir, { order: "earliest", limit: 10 });
+		expect(allHits.map((m) => m.sourceId)).toEqual(["qq-900001-2", "qq-900001-3", "qq-900001-4"]);
 	});
 });

@@ -31,6 +31,8 @@ import {
 	ingestExternalMessages,
 	loadCursors,
 	loadEvidenceRecords,
+	matchesDateBound,
+	normalizeDateBound,
 } from "./qq-ingest";
 
 const QQ_UIN_RE = /^\d{5,12}$/;
@@ -81,6 +83,51 @@ interface BridgeExportedMessage {
 	ts: number;
 	rowid: string | number;
 	text: string;
+}
+
+/** 将 YYYY-MM-DD / YYYY-MM-DD HH:mm:ss / ISO / Unix 秒或毫秒解析为秒级时间戳（纯日期按东八区 UTC+8 00:00:00 解析） */
+export function parseSinceTimestampSeconds(raw: string | undefined | null): number | null {
+	if (typeof raw !== "string") return null;
+	const trimmed = raw.trim();
+	if (!trimmed) return null;
+
+	if (/^\d{10}$/.test(trimmed)) {
+		const sec = Number(trimmed);
+		return Number.isFinite(sec) && sec > 0 ? Math.trunc(sec) : null;
+	}
+	if (/^\d{13}$/.test(trimmed)) {
+		const sec = Math.floor(Number(trimmed) / 1000);
+		return Number.isFinite(sec) && sec > 0 ? sec : null;
+	}
+
+	const dtMatch = trimmed.match(
+		/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s]+([01]?\d|2[0-3]):([0-5]?\d)(?::([0-5]?\d))?(?:\.\d+)?(Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?)?$/i,
+	);
+	if (!dtMatch || !dtMatch[1] || !dtMatch[2] || !dtMatch[3]) return null;
+	const year = Number.parseInt(dtMatch[1], 10);
+	const month = Number.parseInt(dtMatch[2], 10);
+	const day = Number.parseInt(dtMatch[3], 10);
+	const hour = dtMatch[4] ? Number.parseInt(dtMatch[4], 10) : 0;
+	const minute = dtMatch[5] ? Number.parseInt(dtMatch[5], 10) : 0;
+	const second = dtMatch[6] ? Number.parseInt(dtMatch[6], 10) : 0;
+	const tz = dtMatch[7];
+
+	const check = new Date(Date.UTC(year, month - 1, day));
+	if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) {
+		return null;
+	}
+
+	if (tz) {
+		const normTz = /^z$/i.test(tz) ? "Z" : tz.includes(":") ? tz : `${tz.slice(0, 3)}:${tz.slice(3)}`;
+		const iso = `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}T${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}:${String(second).padStart(2, "0")}${normTz}`;
+		const ms = Date.parse(iso);
+		if (!Number.isFinite(ms) || ms <= 0) return null;
+		return Math.floor(ms / 1000);
+	}
+
+	// 无显式时区时统一按东八区（CST / UTC+8）解析，与 NTQQ 桥接层保持一致
+	const utcSec = Math.floor(Date.UTC(year, month - 1, day, hour, minute, second) / 1000) - 8 * 3600;
+	return utcSec > 0 ? utcSec : null;
 }
 
 /** 将历史 number 或十进制字符串 rowid 无损规范化为十进制数字字符串，非法值回退 "0" */
@@ -1653,7 +1700,7 @@ export class NtqqSyncService {
 
 	async syncCampaign(
 		cwd: string,
-		options?: { groupId?: string; limit?: number; force?: boolean },
+		options?: { groupId?: string; limit?: number; force?: boolean; since?: string },
 	): Promise<NtqqSyncCampaignResult> {
 		return this.enqueue(async () => {
 			const bindings = await this.getCampaignBindings(cwd);
@@ -1680,8 +1727,12 @@ export class NtqqSyncService {
 			}
 
 			const syncState = await this.loadCampaignSyncState(cwd);
+			const floorSinceTs = parseSinceTimestampSeconds(options?.since);
 			const specs = targetBindings.map((b) => {
 				const wm = options?.force ? undefined : syncState[b.groupId];
+				if (floorSinceTs && (!wm || floorSinceTs > wm.lastTs)) {
+					return `${b.groupId}:${floorSinceTs}:0`;
+				}
 				return `${b.groupId}:${wm?.lastTs ?? 0}:${wm ? normalizeDecimalRowid(wm.lastRowid) : "0"}`;
 			});
 
@@ -1753,11 +1804,25 @@ export class NtqqSyncService {
 					await readFile(outJsonPath, "utf8"),
 				);
 				const exported = Array.isArray(payload.messages) ? payload.messages : [];
+				const sinceBound = options?.since ? normalizeDateBound(options.since, "since") : undefined;
+				const filteredExported =
+					floorSinceTs || sinceBound
+						? exported.filter((msg) => {
+								const msgTs = Number(msg.ts);
+								if (floorSinceTs && Number.isFinite(msgTs) && msgTs > 0) {
+									return msgTs >= floorSinceTs;
+								}
+								if (sinceBound) {
+									return matchesDateBound(msg.timestamp, sinceBound, "since");
+								}
+								return true;
+							})
+						: exported;
 				const bindingByGid = new Map(targetBindings.map((b) => [b.groupId, b]));
 
 				const ingestRes = await ingestExternalMessages(
 					cwd,
-					exported.map((msg) => {
+					filteredExported.map((msg) => {
 						const binding = bindingByGid.get(msg.groupId);
 						return {
 							sourceId: msg.sourceId,
@@ -1779,7 +1844,7 @@ export class NtqqSyncService {
 					const nextLastTs =
 						Number.isFinite(Number(g.lastTs)) && Number(g.lastTs) > 0 ? Math.trunc(Number(g.lastTs)) : 0;
 					const nextLastRowid = normalizeDecimalRowid(g.lastRowid);
-					if (nextLastTs > 0) {
+					if (g.fetchedRows > 0 && nextLastTs > 0) {
 						const prev = nextSyncState[g.groupId];
 						const prevRowid = prev ? normalizeDecimalRowid(prev.lastRowid) : "0";
 						const shouldAdvance =

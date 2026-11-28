@@ -321,22 +321,48 @@ describe("makeWenyouExtension 8 工具注册与画布事件闭环", () => {
 		const publishedBriefings = await service.listBriefings(root);
 		expect(publishedBriefings[0]?.headline).toBe(longHeadline);
 
-		// 验证 context_with_system 注入不含 ViewerScope / maxViewer / :::secret / force=true / 静态门禁
-		const ctxHook = hooks.get("context_with_system")!;
-		expect(ctxHook).toBeDefined();
-		const injected = await ctxHook({ messages: [] }, ctx);
-		const note = injected.messages[0].content as string;
+		// 验证 before_agent_start 单调 Append-only 注入（彻底删除 context_with_system 瞬态尾插）
+		expect(hooks.has("context_with_system")).toBe(false);
+		const beforeStartHook = hooks.get("before_agent_start")!;
+		expect(beforeStartHook).toBeDefined();
+		const firstInjected = await beforeStartHook({}, ctx);
+		expect(firstInjected?.message).toBeDefined();
+		expect(firstInjected.message.customType).toBe("wenyou-workspace-status");
+		expect(firstInjected.message.display).toBe(false);
+		const note = firstInjected.message.content as string;
 		expect(note).toContain("扩展测试世界");
+		expect(note).not.toContain("\n");
+		expect(note.length).toBeLessThanOrEqual(80);
 		expect(note).not.toMatch(/ViewerScope|maxViewer|:::secret|force=true|国策门禁/);
+
+		// 态势未变化时第二次触发返回 undefined（不重复追加，100% 保护前缀缓存）
+		const secondInjected = await beforeStartHook({}, ctx);
+		expect(secondInjected).toBeUndefined();
+
+		// 发布新简报导致态势变化后，再次触发仅追加最新一条单行头
+		await service.publishBriefing({
+			cwd: root,
+			title: "二次态势变化校验",
+			turnLabel: "景平六年夏",
+			headline: "推进至第二份简报",
+			progressItems: [],
+			diplomacySummary: "平稳",
+			intelChecks: [],
+			strategicJudgment: "续守",
+		});
+		const thirdInjected = await beforeStartHook({}, ctx);
+		expect(thirdInjected?.message?.content).toContain("briefing-002");
+		expect((thirdInjected?.message?.content as string).length).toBeLessThanOrEqual(80);
 	});
 
-	it("wenyou_read_memory 在超量档案与超长文档下附带全量索引与截断提示", async () => {
+	it("wenyou_read_memory 轻量模式默认渐进索引（不盲塞全文）、支持 docPaths 精读与 full 展开，且已有 manifest 时轻量模式跳过注册 wenyou_init_campaign", async () => {
 		const root = await mkdtemp(join(tmpdir(), "wenyou-ext-mem-"));
 		tempDirs.push(root);
 		const service = new WenyouService();
 		await service.initCampaign(root, { worldTitle: "记忆读取测试", currentEra: "景平六年春" });
 
-		const ext = makeWenyouExtension({ service, cwd: root });
+		// 轻量模式下已有 manifest.json 时跳过注册 wenyou_init_campaign
+		const lightExt = makeWenyouExtension({ service, cwd: root, getWeightMode: () => "light" });
 		const tools = new Map<string, ToolDefinition<any, any, any>>();
 		const fakePi = {
 			registerTool: (tool: ToolDefinition<any, any, any>) => {
@@ -345,8 +371,22 @@ describe("makeWenyouExtension 8 工具注册与画布事件闭环", () => {
 			on: () => () => {},
 		} as unknown as ExtensionAPI;
 
-		if (typeof ext === "function") await ext(fakePi);
-		else await ext.factory(fakePi);
+		if (typeof lightExt === "function") await lightExt(fakePi);
+		else await lightExt.factory(fakePi);
+		expect(tools.has("wenyou_init_campaign")).toBe(false);
+
+		// 重量模式下仍完整注册 wenyou_init_campaign
+		const heavyExt = makeWenyouExtension({ service, cwd: root, getWeightMode: () => "heavy" });
+		const heavyTools = new Map<string, ToolDefinition<any, any, any>>();
+		const heavyPi = {
+			registerTool: (tool: ToolDefinition<any, any, any>) => {
+				heavyTools.set(tool.name, tool);
+			},
+			on: () => () => {},
+		} as unknown as ExtensionAPI;
+		if (typeof heavyExt === "function") await heavyExt(heavyPi);
+		else await heavyExt.factory(heavyPi);
+		expect(heavyTools.has("wenyou_init_campaign")).toBe(true);
 
 		for (let idx = 1; idx <= 14; idx += 1) {
 			const pad = String(idx).padStart(2, "0");
@@ -363,15 +403,34 @@ describe("makeWenyouExtension 8 工具注册与画布事件闭环", () => {
 			"utf8",
 		);
 		const ctx = { cwd: root } as never;
-		const memRes = await tools.get("wenyou_read_memory")!.execute("m0", {}, undefined, undefined, ctx);
-		const memText = (memRes.content[0] as { text: string }).text;
-		expect(memText).toContain("已截断，原文共");
-		expect(memText).toContain("全量设定与编年史档案索引");
-		expect(memText).toContain("[未展开实册]");
-		expect(memText).toContain("[编年史/条约] 济水盟约");
+
+		// 默认 light -> detail="index"：仅返回目录+字数+摘要，绝不盲塞 2800 字正文
+		const indexRes = await tools.get("wenyou_read_memory")!.execute("m0", {}, undefined, undefined, ctx);
+		const indexText = (indexRes.content[0] as { text: string }).text;
+		expect(indexText).toContain("详略档位：index");
+		expect(indexText).toContain("全量设定与编年史档案索引");
+		expect(indexText).toContain("2800字");
+		expect(indexText).toContain("[编年史/条约] 济水盟约");
+		expect(indexText).not.toContain("甲".repeat(200));
+
+		// 按 docPaths 精准精读指定文档
+		const docPathRes = await tools
+			.get("wenyou_read_memory")!
+			.execute("m0b", { docPaths: ["04-编年史与条约/001-盟约.md"] }, undefined, undefined, ctx);
+		const docPathText = (docPathRes.content[0] as { text: string }).text;
+		expect(docPathText).toContain("盟约正文。");
+		expect(docPathText).not.toContain("甲".repeat(200));
+
+		// 显式 detail="full" 时完整展开前 12 篇并带超长截断提示与未展开索引
+		const fullRes = await tools.get("wenyou_read_memory")!.execute("m0c", { detail: "full" }, undefined, undefined, ctx);
+		const fullText = (fullRes.content[0] as { text: string }).text;
+		expect(fullText).toContain("已截断，原文共");
+		expect(fullText).toContain("全量设定与编年史档案索引");
+		expect(fullText).toContain("[未展开实册]");
+		expect(fullText).toContain("[编年史/条约] 济水盟约");
 	});
 
-	it("Bug #5 & #22: 未读 > 80 条时未传 coveredSourceIds 仅推进已拉取展示窗口，不吞掉 81..N 未见消息，且损坏台账/简报不炸毁 read_memory", async () => {
+	it("Bug #5 & #22: raw 模式防吞 81..N 未见消息；auto 模式 >80 条自动单次输出预提纯 digestId 一键推游标；损坏台账/简报不炸毁 read_memory", async () => {
 		const root = await mkdtemp(join(tmpdir(), "wenyou-ext-window-"));
 		tempDirs.push(root);
 		const service = new WenyouService();
@@ -399,13 +458,14 @@ describe("makeWenyouExtension 8 工具注册与画布事件闭环", () => {
 
 		const ctx = { cwd: root } as never;
 
-		// 第 1 次 pull 默认仅暴露前 80/110 条
-		const pull1 = await tools.get("wenyou_pull_qq")!.execute("p1", {}, undefined, undefined, ctx);
+		// 1. 显式 mode="raw" 仅暴露前 80/110 条且不催促循环再调
+		const pull1 = await tools.get("wenyou_pull_qq")!.execute("p1", { mode: "raw" }, undefined, undefined, ctx);
 		const pull1Text = (pull1.content[0] as { text: string }).text;
 		expect(pull1Text).toContain("展示 80/110 条");
 		expect(pull1Text).toContain("尚有 30 条未展示消息");
+		expect(pull1Text).not.toContain("剩余消息需继续调 wenyou_pull_qq 拉取");
 
-		// 发布简报时不传 coveredSourceIds：游标只能推进到第 80 条，绝不能吞掉 81..110
+		// 发布简报时不传 coveredSourceIds/digestId：游标只能推进到第 80 条，绝不能吞掉 81..110
 		const pub1 = await tools.get("wenyou_publish_briefing")!.execute(
 			"b1",
 			{
@@ -415,15 +475,16 @@ describe("makeWenyouExtension 8 工具注册与画布事件闭环", () => {
 				progressItems: [],
 				diplomacySummary: "平稳",
 				intelChecks: [],
-				strategicJudgment: "继续拉取剩余消息",
+				strategicJudgment: "继续消化",
 			},
 			undefined,
 			undefined,
 			ctx,
 		);
 		expect((pub1.details as { remainingUnreportedCount: number }).remainingUnreportedCount).toBe(30);
+		expect((pub1.content[0] as { text: string }).text).not.toContain("请继续调 wenyou_pull_qq 拉取");
 
-		// 第 2 次 pull 必须原样拿到剩余 30 条（81..110）
+		// 第 2 次 pull（auto，剩余 30 <= 80）直接拿到剩余 30 条（81..110）
 		const pull2 = await tools.get("wenyou_pull_qq")!.execute("p2", {}, undefined, undefined, ctx);
 		const pull2Text = (pull2.content[0] as { text: string }).text;
 		expect(pull2Text).toContain("展示 30/30 条");
@@ -447,6 +508,40 @@ describe("makeWenyouExtension 8 工具注册与画布事件闭环", () => {
 			ctx,
 		);
 		expect((pub2.details as { remainingUnreportedCount: number }).remainingUnreportedCount).toBe(0);
+
+		// 2. 再注入 120 条新消息：默认 mode="auto" 自动切换为预提纯 digest 并返回 digestId，一次 publish 即全部推进
+		const burstLines = Array.from({ length: 120 }, (_, idx) => {
+			const seq = 200 + idx;
+			const hh = String(14 + Math.floor(idx / 60)).padStart(2, "0");
+			const mm = String(idx % 60).padStart(2, "0");
+			return `2026-11-26 ${hh}:${mm}:00 成员${seq}(2000${seq})\n北周调兵第${seq}号战报，增兵3000骑`;
+		}).join("\n\n");
+		await writeFile(join(root, "00-群聊收集", "主群_group-big-1001-burst.txt"), burstLines, "utf8");
+		const autoDigestPull = await tools.get("wenyou_pull_qq")!.execute("p3", {}, undefined, undefined, ctx);
+		const autoDigestDetails = autoDigestPull.details as { mode: string; digestId: string | null };
+		expect(autoDigestDetails.mode).toBe("digest");
+		expect(autoDigestDetails.digestId).toMatch(/^dg-/);
+		const autoDigestText = (autoDigestPull.content[0] as { text: string }).text;
+		expect(autoDigestText).toContain("已自动生成预提纯史料包");
+		expect(autoDigestText).toContain(autoDigestDetails.digestId!);
+
+		const pub3 = await tools.get("wenyou_publish_briefing")!.execute(
+			"b3",
+			{
+				title: "预提纯一键推进简报",
+				turnLabel: "T2",
+				headline: "一次性覆盖 120 条积压",
+				progressItems: [],
+				diplomacySummary: "平稳",
+				intelChecks: [],
+				strategicJudgment: "已全部归档",
+				digestId: autoDigestDetails.digestId!,
+			},
+			undefined,
+			undefined,
+			ctx,
+		);
+		expect((pub3.details as { remainingUnreportedCount: number }).remainingUnreportedCount).toBe(0);
 
 		// Bug #22: 注入缺字段简报与台账，wenyou_read_memory 仍正常输出
 		await writeFile(
