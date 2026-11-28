@@ -1,4 +1,4 @@
-name: Wenyou Pro Release Build
+name: Siming Release Build
 
 on:
   workflow_dispatch:
@@ -99,12 +99,12 @@ jobs:
       - name: Upload macOS release artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Wenyou-Pro-macOS
+          name: Siming-macOS
           path: |
-            dist/wenyou-pro-*-mac/*.dmg
-            dist/wenyou-pro-*-mac/*.zip
-            dist/wenyou-pro-*-mac/SHA256SUMS.txt
-            dist/wenyou-pro-*-mac/使用说明.txt
+            dist/siming-*-mac/*.dmg
+            dist/siming-*-mac/*.zip
+            dist/siming-*-mac/SHA256SUMS.txt
+            dist/siming-*-mac/使用说明.txt
           if-no-files-found: error
 
   build-windows:
@@ -188,12 +188,12 @@ jobs:
       - name: Upload Windows x64 release artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Wenyou-Pro-Windows-x64
+          name: Siming-Windows-x64
           path: |
-            dist/wenyou-pro-*-win-x64/*.exe
-            dist/wenyou-pro-*-win-x64/*.zip
-            dist/wenyou-pro-*-win-x64/SHA256SUMS.txt
-            dist/wenyou-pro-*-win-x64/使用说明.txt
+            dist/siming-*-win-x64/*.exe
+            dist/siming-*-win-x64/*.zip
+            dist/siming-*-win-x64/SHA256SUMS.txt
+            dist/siming-*-win-x64/使用说明.txt
           if-no-files-found: error
 
   github-release:
@@ -218,14 +218,14 @@ jobs:
       - name: Download macOS release artifacts
         uses: actions/download-artifact@v4
         with:
-          name: Wenyou-Pro-macOS
+          name: Siming-macOS
           path: release-staging/mac
 
       - name: Download Windows release artifacts (when built)
         if: needs.build-windows.result == 'success'
         uses: actions/download-artifact@v4
         with:
-          name: Wenyou-Pro-Windows-x64
+          name: Siming-Windows-x64
           path: release-staging/win
 
       - name: Create or update GitHub Release
@@ -257,12 +257,12 @@ jobs:
           fi
 
           printf '%s\n' \
-            "## 司命 · 文游 Pro（Wenyou Pro v${VERSION}）" \
+            "## 司命（Siming v${VERSION}）" \
             "" \
             "制作与整理：安钰（基于 Percho MIT 开源底座定制）" \
             "" \
-            "- **macOS**：Apple Silicon (M1–M4) 选择 \`arm64.dmg\`，Intel Mac 选择 \`x64.dmg\`；首次打开请按 \`README-macOS.txt\` 放行 Gatekeeper 或执行 \`xattr -cr \"/Applications/Wenyou Pro.app\"\`。" \
-            "- **Windows x64**（如随本次构建发布）：选择 \`Setup-x64.exe\` 或绿色便携版 \`Portable-x64.zip\`（说明见 \`README-Windows-x64.txt\`）。" \
+            "- **macOS**：Apple Silicon (M1–M4) 选择 \`Siming-${VERSION}-mac-arm64.dmg\`，Intel Mac 选择 \`Siming-${VERSION}-mac-x64.dmg\`；首次打开请按 \`README-macOS.txt\` 放行 Gatekeeper 或执行 \`xattr -cr \"/Applications/Siming.app\"\`。" \
+            "- **Windows x64**（如随本次构建发布）：选择 \`Siming-Setup-${VERSION}-x64.exe\` 或绿色便携版 \`Siming-Portable-${VERSION}-x64.zip\`（务必先完整解压再双击 \`Siming.exe\`，说明见 \`README-Windows-x64.txt\`）。" \
             "- 所有安装包均附带对应平台 \`SHA256SUMS\` 校验清单。" \
             > release-notes.md
 
@@ -270,6 +270,6 @@ jobs:
             gh release upload "${TAG}" "${UPLOAD_FILES[@]}" --clobber
           else
             gh release create "${TAG}" "${UPLOAD_FILES[@]}" \
-              --title "Wenyou Pro v${VERSION}" \
+              --title "司命（Siming v${VERSION}）" \
               --notes-file release-notes.md
           fi

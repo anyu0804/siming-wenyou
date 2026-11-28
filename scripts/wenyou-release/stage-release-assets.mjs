@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
- * Release artifact staging collector & non-empty completeness gate for Wenyou Pro.
+ * Release artifact staging collector & non-empty completeness gate for Siming (司命).
  * Author: 安钰
  *
  * Recursively discovers macOS and Windows release artifacts from downloaded GitHub Actions
- * staging directories (supporting both flat layouts and nested `wenyou-pro-<ver>-*` folders),
+ * staging directories (supporting both flat layouts and nested `siming-<ver>-*` folders),
  * copies them into a flat upload directory, and fails closed if any required asset is missing
  * or empty so an empty (0-asset) GitHub Release can never be created silently.
  */

@@ -174,4 +174,4 @@ npm run test:package
 - **v0.6.0 系列**：新增独立局部战场快照与窗口、真实部队拆分、空沙盘启动与 FMG `v1.154` 头部布局兼容。
 - **v0.5.0 – v0.5.1**：引入 BATTLE-1 团级战役展开（ORBAT、部署求解、战役候选 JSON 导入、PNG 简报）、8 档兵力军标、自定义图片兵牌与 32 倍短战线绘制。
 
-本沙盘模块随 **司命 · 文游 Pro（Wenyou Pro）**（维护者：**安钰**）集成发布；桌面宿主工程基于上游开源项目 **[`Jaxton07/percho`](https://github.com/Jaxton07/percho)**（MIT License，详见仓库根 [LICENSE](../../LICENSE)）深度定制演进，特此致谢。更多工程边界与验收规范请参见 [ARCHITECTURE.md](./ARCHITECTURE.md) 与 [ACCEPTANCE.md](../../ACCEPTANCE.md)。
+本沙盘模块随 **司命（Siming）**（维护者：**安钰**）集成发布；桌面宿主工程基于上游开源项目 **[`Jaxton07/percho`](https://github.com/Jaxton07/percho)**（MIT License，详见仓库根 [LICENSE](../../LICENSE)）深度定制演进，特此致谢。更多工程边界与验收规范请参见 [ARCHITECTURE.md](./ARCHITECTURE.md) 与 [ACCEPTANCE.md](../../ACCEPTANCE.md)。

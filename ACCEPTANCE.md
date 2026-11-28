@@ -1,4 +1,4 @@
-# Wenyou Pro 地图、内置动态沙盘与工作区安全验收标准（ACCEPTANCE.md）
+# 司命（Siming）地图、内置动态沙盘与工作区安全验收标准（ACCEPTANCE.md）
 
 > 整理：安钰｜覆盖范围：`packages/shared`、`packages/pixi-sandbox`、`packages/desktop`、`packages/backend`、`packages/desktop/resources/ntqq-vfs`
 
@@ -32,19 +32,19 @@
   4. `npx vitest run`（`packages/backend` 与 `packages/desktop` 单元与回归测试全绿）。
 - **真机人工验证边界与失败排障日志入口（Windows / macOS / Linux 全平台）**：
   - **跨平台核心真机冒烟**：开发态执行 `npm run dev`（或运行对应平台分发包）启动真实桌面窗口，实测切换两个文游世界沙盘涂画互不串档、右侧画布「局势简报 / 国策书案 / 沙盘与图集 / 设定与编年史」联动正常，并按平台验证群聊入库链路；
-  - **本机 NTQQ 与离线导入边界**：本机 NTQQ「一键提取密钥」为 **Windows 专属**能力（Windows 实测「一键提取密钥 / 同步群聊」）；**macOS / Linux** 推荐将导出的 `.txt` / `.json` 聊天记录放入世界目录 `00-群聊收集/` 离线导入，若高级用户已备好 `key_map.json` 与本机 `nt_db` 目录，也可手动导入密钥并启用只读直读；
+  - **本机 NTQQ 与离线导入边界**：本机 NTQQ「一键提取密钥」为 **Windows 专属**能力（面向新版 NTQQ 9.9+，支持自动探测非 C 盘目录与手选任意层级文件夹下钻）；**老版 PC QQ / TIM（`Msg3.0.db`）与 macOS / Linux** 推荐将导出的 `.txt` / `.json` 聊天记录放入世界目录 `00-群聊收集/` 离线导入（支持 GBK / UTF-8 / UTF-16 自动识别，0 Token 入库）；若高级用户已备好 `key_map.json` 与本机 `nt_db` 目录，也可手动导入密钥并启用只读直读；
   - **Windows**：
-    - 启动入口：`Wenyou Pro.exe`；
-    - 运行日志：`%APPDATA%\Wenyou Pro\logs\`（开发态 `%APPDATA%\Wenyou Pro Dev\logs\`）；
+    - 启动入口：`Siming.exe`；
+    - 运行日志：`%APPDATA%\Siming\logs\`（开发态 `%APPDATA%\Siming Dev\logs\`）；
     - 权限审计：`~/.wenyou-pro/agent[-dev]/permission-audit.jsonl`（即 `%USERPROFILE%\.wenyou-pro\agent[-dev]\permission-audit.jsonl`）；
     - DevTools Console 快捷键：`Ctrl+Shift+I`。
   - **macOS**：
-    - 启动入口：`Wenyou Pro.app`（未公证包首次打开请在「系统设置 → 隐私与安全性」点「仍要打开」，或执行 `xattr -cr "/Applications/Wenyou Pro.app"`）；
-    - 运行日志：`~/Library/Application Support/Wenyou Pro/logs/`（开发态 `~/Library/Application Support/Wenyou Pro Dev/logs/`）；
+    - 启动入口：`Siming.app`（未公证包首次打开请在「系统设置 → 隐私与安全性」点「仍要打开」，或执行 `xattr -cr "/Applications/Siming.app"`）；
+    - 运行日志：`~/Library/Application Support/Siming/logs/`（开发态 `~/Library/Application Support/Siming Dev/logs/`）；
     - 权限审计：`~/.wenyou-pro/agent[-dev]/permission-audit.jsonl`；
     - DevTools Console 快捷键：`Cmd+Option+I`。
   - **Linux**：
-    - 启动入口：`Wenyou-Pro-*.AppImage`（赋予可执行权限后运行）；
-    - 运行日志：`~/.config/Wenyou Pro/logs/`（开发态 `~/.config/Wenyou Pro Dev/logs/`）；
+    - 启动入口：`Siming-*.AppImage`（赋予可执行权限后运行）；
+    - 运行日志：`~/.config/Siming/logs/`（开发态 `~/.config/Siming Dev/logs/`）；
     - 权限审计：`~/.wenyou-pro/agent[-dev]/permission-audit.jsonl`；
     - DevTools Console 快捷键：`Ctrl+Shift+I`。

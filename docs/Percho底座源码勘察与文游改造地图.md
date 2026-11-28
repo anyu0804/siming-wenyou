@@ -1,4 +1,4 @@
-# Percho 底座源码勘察与 Wenyou Pro 文游改造地图
+# Percho 底座源码勘察与司命（Siming）文游改造地图
 
 > 勘察整理：安钰｜底座上游：`Jaxton07/percho`（MIT License，保留上游 `LICENSE` 版权声明）｜SDK 基线：`@earendil-works/pi-coding-agent` / `@earendil-works/pi-ai` / `Electron`
 
@@ -74,7 +74,7 @@ flowchart LR
 2. **链路 B：内联扩展回调 → `PiBackend` 专用 `Emitter` → `wenyou:canvasEvent` 订阅通道**
    - Agent 调用文游工具（发布简报、写入 `.docx` 国策、打开/查看沙盘与图集等）时，即时向前端推送 `WenyouCanvasEvent`，驱动右侧 `WenyouCanvas` 展开并聚焦对应页签或证据条目。
 
-### 2.3 Wenyou Pro 文游扩展与随包技能
+### 2.3 司命（Siming）文游扩展与随包技能
 
 - **内置文游扩展 `makeWenyouExtension`（`packages/backend/src/wenyou/extension.ts`）**：
   - `on("context_with_system")`：当工作区存在 `manifest.json` 时注入当前世界标题、纪年与目录概览。
@@ -119,5 +119,5 @@ flowchart LR
 
 1. **多通道模型配置**：直接复用 Percho 与 Pi SDK 的内置 Provider、OAuth 登录、Base URL 中转站覆写及自定义 Provider 上游 `/models` 探测能力（`packages/backend/src/settings/` 与 `components/settings/providers/`）。
 2. **数据与品牌隔离**：
-   - `packages/desktop/build/app-channels.json` 与 `packages/desktop/src/main/app-identity.ts` 确立 `Wenyou Pro` 独立应用身份与 `userData` 目录；
+   - `packages/desktop/build/app-channels.json` 与 `packages/desktop/src/main/app-identity.ts` 确立 `Siming`（司命）独立应用身份与 `userData` 目录；
    - `packages/backend/src/storage/path-policy.ts` 与 `packages/desktop/src/main/dev-agent-dir.ts` 将运行数据隔离至 `~/.wenyou-pro/agent[-dev|-beta]`，默认世界根目录为 `~/.wenyou-pro/worlds/`，不与原装 Percho 或其他 CLI 串数据。

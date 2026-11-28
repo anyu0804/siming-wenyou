@@ -1,6 +1,6 @@
-# 司命 · 文游 Pro（Wenyou Pro）全仓目录索引
+# 司命（Siming）全仓目录索引
 
-> 目标版本：**`v0.2.8`**｜公开仓库：`https://github.com/anyu0804/wenyou-pro`｜整理与维护：**安钰**（基于 [`Jaxton07/percho`](https://github.com/Jaxton07/percho) MIT 开源底座深度定制）
+> 目标版本：**`v0.3.0`**｜公开仓库：`https://github.com/anyu0804/wenyou-pro`｜整理与维护：**安钰**（基于 [`Jaxton07/percho`](https://github.com/Jaxton07/percho) MIT 开源底座深度定制）
 >
 > 本文件提供全仓库的权威目录映射、四大核心工程包源码索引、发布与云端防锁死工具链清单，以及文游世界存档（Vault）的标准目录结构。如需按研发专题与底座子系统深入定位，请配合阅读 [docs/INDEX.md](docs/INDEX.md) 与 [ACCEPTANCE.md](ACCEPTANCE.md)。
 
@@ -13,7 +13,7 @@
 | 路径 | 类型 | 职责说明 |
 | --- | --- | --- |
 | [DIRECTORY_INDEX.md](DIRECTORY_INDEX.md) | 文档 | 本文件：全仓目录总览、源码级模块索引、工具链与 Vault 结构权威参考 |
-| [README.zh.md](README.zh.md) / [README.md](README.md) | 文档 | 司命 · 文游 Pro（Wenyou Pro）中英双语项目主页、功能介绍、分发产物与上手指南 |
+| [README.zh.md](README.zh.md) / [README.md](README.md) | 文档 | 司命（Siming）中英双语项目主页、功能介绍、分发产物与上手指南 |
 | [ACCEPTANCE.md](ACCEPTANCE.md) | 文档 | 协议安全、沙盘防串档、地图契约与跨平台真机验收标准 |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 文档 | 贡献流程、代码规范、防开盒与云端防锁死提交流程及发版指南 |
 | [SECURITY.md](SECURITY.md) | 文档 | 安全漏洞私密披露渠道、密钥/存档隔离边界与安全门禁范围说明 |
@@ -142,7 +142,7 @@ packages/
 | [packages/desktop/src/renderer/src/components/wenyou/wenyou-helpers.ts](packages/desktop/src/renderer/src/components/wenyou/wenyou-helpers.ts) | 工作区路径解包与沙盘 URL 校验工具 |
 | [packages/desktop/src/renderer/src/stores/wenyou-canvas.ts](packages/desktop/src/renderer/src/stores/wenyou-canvas.ts) | 文游画布 Zustand 状态库：管理活跃世界概览、事件联动与切世界状态清空 |
 | [packages/desktop/src/renderer/src/hooks/use-wenyou-bridge.ts](packages/desktop/src/renderer/src/hooks/use-wenyou-bridge.ts) | App 根层实时事件桥接 Hook：监听后端 `wenyou_*` 工具事件并自动驱动画布展开与聚焦 |
-| [packages/desktop/src/renderer/src/i18n/brand-cleanliness.test.ts](packages/desktop/src/renderer/src/i18n/brand-cleanliness.test.ts) | 品牌洁净度回归门禁：确保用户可见文案统一为「司命 · 文游 Pro」同时完整保留 `Jaxton07/percho` MIT 致谢 |
+| [packages/desktop/src/renderer/src/i18n/brand-cleanliness.test.ts](packages/desktop/src/renderer/src/i18n/brand-cleanliness.test.ts) | 品牌洁净度回归门禁：确保用户可见文案统一为「司命（Siming）」同时完整保留 `Jaxton07/percho` MIT 致谢 |
 
 #### 随包运行资源与构建清单（`packages/desktop/resources/` & `build/`）
 
@@ -157,7 +157,7 @@ packages/
 | [packages/desktop/resources/wenyou-skills/wenyou-situation-memory/SKILL.md](packages/desktop/resources/wenyou-skills/wenyou-situation-memory/SKILL.md) | 随包技能：多群防重报采集与 L0/L1/L2 三层局势记忆维护指南 |
 | [packages/desktop/scripts/after-pack.cjs](packages/desktop/scripts/after-pack.cjs) | 打包后钩子：裁剪 `locales/` 仅保留 `zh-CN.pak` 与 `en-US.pak` 回退语言包 |
 | [packages/desktop/build/app-channels.json](packages/desktop/build/app-channels.json) / [packages/desktop/build/icon.svg](packages/desktop/build/icon.svg) | 多通道应用身份定义与书卷落笔风矢量主图标（含 `icon.png`、`wenyou-pro.ico`、`icon-beta.*`、`icon-dev.*`） |
-| [packages/desktop/electron-builder.wenyou.yml](packages/desktop/electron-builder.wenyou.yml) | Wenyou Pro 跨平台打包清单（Windows NSIS/Portable、macOS arm64/x64 DMG/ZIP、Linux AppImage） |
+| [packages/desktop/electron-builder.wenyou.yml](packages/desktop/electron-builder.wenyou.yml) | 司命（Siming）跨平台打包清单（Windows NSIS/Portable、macOS arm64/x64 DMG/ZIP、Linux AppImage） |
 
 ### 2.4 `packages/pixi-sandbox/`（内置离线 Pixi 动态推演沙盘）
 
@@ -186,15 +186,15 @@ packages/
 | [scripts/wenyou-release/generate-wenyou-icons.mjs](scripts/wenyou-release/generate-wenyou-icons.mjs)（单测：[generate-wenyou-icons.test.mjs](scripts/wenyou-release/generate-wenyou-icons.test.mjs)） | **图标构建管线**（`npm run icons:wenyou`）：生成书卷落笔风 1024px PNG、多分辨率 Windows `.ico` 及 `beta`/`dev` 角标变体 |
 | [scripts/wenyou-release/build-installer.mjs](scripts/wenyou-release/build-installer.mjs)（单测：[build-installer.test.mjs](scripts/wenyou-release/build-installer.test.mjs)） | **跨平台打包与归档器**（`npm run package:wenyou` / `npm run package:wenyou:mac`）：统筹内置沙盘编译、Electron 打包（Windows NSIS/Portable、macOS arm64/x64 DMG/ZIP、Linux AppImage），自动生成 `SHA256SUMS.txt` 与对应平台 `使用说明.txt` |
 | [scripts/wenyou-release/verify-package.mjs](scripts/wenyou-release/verify-package.mjs)（单测：[verify-package.test.mjs](scripts/wenyou-release/verify-package.test.mjs)） | **产物闭包与签名验包器**（`npm run package:wenyou:verify` / `package:wenyou:verify:mac`）：校验 `app.asar` 精简依赖边界（拦截测试/已移除前端重依赖）、`locales/` 仅留 `zh-CN.pak` + `en-US.pak`、移除残留 `resources/ui-plugins` 拦截、macOS ad-hoc `codesign` 与 `hdiutil` 挂载、Windows 便携版解压闭包、SHA256 哈希及包内路径脱敏 |
-| [scripts/wenyou-release/sync-shortcut.mjs](scripts/wenyou-release/sync-shortcut.mjs) & [sync-shortcut.ps1](scripts/wenyou-release/sync-shortcut.ps1)（单测：[sync-shortcut.test.mjs](scripts/wenyou-release/sync-shortcut.test.mjs)） | **Windows 桌面快捷方式原子同步器**（`npm run shortcut:sync`）：将桌面「司命 · 文游 Pro.lnk」安全指向最新打包产物，支持 fail-closed 目标核验、字节级备份、回读校验与异常回滚 |
+| [scripts/wenyou-release/sync-shortcut.mjs](scripts/wenyou-release/sync-shortcut.mjs) & [sync-shortcut.ps1](scripts/wenyou-release/sync-shortcut.ps1)（单测：[sync-shortcut.test.mjs](scripts/wenyou-release/sync-shortcut.test.mjs)） | **Windows 桌面快捷方式原子同步器**（`npm run shortcut:sync`）：将桌面「司命.lnk」安全指向最新打包产物 `Siming.exe`，并自动备份清理旧版快捷方式，支持 fail-closed 目标核验、字节级备份、回读校验与异常回滚 |
 
 ### 3.2 `.github/` 云端工作流与治理配置
 
 | 路径 | 职责说明 |
 | --- | --- |
 | [.github/CODEOWNERS](.github/CODEOWNERS) | 仓库代码所有者配置（指向 `@anyu0804`，防止误锁仓库维护者） |
-| [.github/workflows/ci.yml](.github/workflows/ci.yml) | `Wenyou Pro CI` 轻量门禁（Ubuntu Node 22，硬超时与并发取消）：依次跑 `check:paths`、`repo:guard`、沙盘测试与构建、全仓 `typecheck`、`test:release`、`wenyou-release` 单测与 `vitest` |
-| [.github/workflows/wenyou-release.yml](.github/workflows/wenyou-release.yml) | 文游 Pro 正式跨平台发版流水线（响应 `wenyou-v*` 标签或手动 `workflow_dispatch`）：执行路径/脚本自检、macOS（arm64/x64）与 Windows（x64 + 嵌入式 Python）构建验包，并发布 GitHub Release |
+| [.github/workflows/ci.yml](.github/workflows/ci.yml) | `Siming CI` 轻量门禁（Ubuntu Node 22，硬超时与并发取消）：依次跑 `check:paths`、`repo:guard`、沙盘测试与构建、全仓 `typecheck`、`test:release`、`wenyou-release` 单测与 `vitest` |
+| [.github/workflows/wenyou-release.yml](.github/workflows/wenyou-release.yml) | 司命（Siming）正式跨平台发版流水线（响应 `wenyou-v*` 标签或手动 `workflow_dispatch`）：执行路径/脚本自检、macOS（arm64/x64）与 Windows（x64 + 嵌入式 Python）构建验包，并发布 GitHub Release |
 | [.github/workflows/desktop-package.yml](.github/workflows/desktop-package.yml) / [.github/workflows/remote-runtime.yml](.github/workflows/remote-runtime.yml) / [.github/workflows/release.yml](.github/workflows/release.yml) | 保留契约兼容的归档工作流（仅支持 `workflow_call` / 手动 `workflow_dispatch`，已配硬超时且不自动拦截日常提交或普通 `v*` 标签） |
 | [.github/pull_request_template.md](.github/pull_request_template.md) / [.github/ISSUE_TEMPLATE/](.github/ISSUE_TEMPLATE) | PR 清单与 Bug / 需求反馈模板 |
 

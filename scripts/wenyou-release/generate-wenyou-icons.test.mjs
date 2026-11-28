@@ -41,12 +41,12 @@ function makeFakePng(width, height) {
 }
 
 describe("SVG builders and binary ICO codec", () => {
-	test("buildBaseIconSvg produces clean 1024x1024 Wenyou Pro scroll-and-brush artwork", () => {
+	test("buildBaseIconSvg produces clean 1024x1024 Siming scroll-and-brush artwork", () => {
 		const svg = buildBaseIconSvg();
 		assert.match(svg, /width="1024"/);
 		assert.match(svg, /height="1024"/);
 		assert.match(svg, /viewBox="0 0 1024 1024"/);
-		assert.match(svg, /<title>司命 · 文游 Pro<\/title>/);
+		assert.match(svg, /<title>司命<\/title>/);
 		assert.doesNotMatch(svg, /percho/i);
 		assert.doesNotMatch(svg, /正四棱锥/);
 		assert.match(svg, /#FAF8F3/i);
@@ -117,7 +117,7 @@ describe("SVG builders and binary ICO codec", () => {
 	});
 });
 
-describe("Generated Wenyou Pro icon artifacts on disk", () => {
+describe("Generated Siming icon artifacts on disk", () => {
 	test("packages/desktop/build/wenyou-pro.ico has 7 crisp PNG frames covering 16..256 and exceeds 20KB", async () => {
 		const icoPath = join(BUILD_DIR, "wenyou-pro.ico");
 		const icoBuffer = await readFile(icoPath);
@@ -175,7 +175,7 @@ describe("Generated Wenyou Pro icon artifacts on disk", () => {
 		]) {
 			assert.doesNotMatch(content, /percho/i, `${name} must not mention Percho`);
 			assert.doesNotMatch(content, /正四棱锥/, `${name} must not mention 正四棱锥`);
-			assert.match(content, /<title>司命 · 文游 Pro<\/title>/, `${name} must carry Wenyou Pro title`);
+			assert.match(content, /<title>司命<\/title>/, `${name} must carry Siming title`);
 		}
 		assert.match(betaSvg, />BETA<\/text>/);
 		assert.match(devSvg, />DEV<\/text>/);

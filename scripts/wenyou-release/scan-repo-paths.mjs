@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Repository-wide anti-doxxing and hardcoded local path gate for Wenyou Pro.
+ * Repository-wide anti-doxxing and hardcoded local path gate for Siming (司命).
  * Author: 安钰
  */
 

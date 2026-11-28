@@ -16,12 +16,12 @@ const DEFAULT_CHANNELS = Object.freeze({
 });
 
 /**
- * 构建「司命 · 文游 Pro」1024×1024 极简书卷落笔风主图标 SVG。
+ * 构建「司命（Siming）」1024×1024 极简书卷落笔风主图标 SVG。
  * 视觉结构：温润宣纸暖白圆角底板 + 现代几何展开双页书卷 + 45° 斜切毛笔 + 点睛朱砂小印。
  */
 export function buildBaseIconSvg() {
 	return `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-	<title>司命 · 文游 Pro</title>
+	<title>司命</title>
 	<defs>
 		<linearGradient id="paper-bg" x1="128" y1="96" x2="896" y2="928" gradientUnits="userSpaceOnUse">
 			<stop offset="0%" stop-color="#FAF8F3" />
@@ -494,6 +494,6 @@ export function isDirectScriptExecution(metaUrl, argv1, platform = process.platf
 if (isDirectScriptExecution(import.meta.url, process.argv[1])) {
 	const summary = await generateWenyouIcons();
 	console.log(
-		`Generated Wenyou Pro icons: ${summary.files.length} files, wenyou-pro.ico=${summary.icoBytes} bytes (${summary.icoSizes.join(",")}px)`,
+		`Generated Siming icons: ${summary.files.length} files, wenyou-pro.ico=${summary.icoBytes} bytes (${summary.icoSizes.join(",")}px)`,
 	);
 }

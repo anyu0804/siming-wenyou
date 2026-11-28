@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * GitHub anti-lockout static verifier and idempotent cloud repository guard for Wenyou Pro.
+ * GitHub anti-lockout static verifier and idempotent cloud repository guard for Siming (司命).
  * Author: 安钰
  *
  * Zero external dependencies so `--verify` can run cleanly in CI prior to `npm ci`.

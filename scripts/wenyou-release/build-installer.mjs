@@ -1,5 +1,5 @@
 /**
- * Wenyou Pro cross-platform installer builder and release archiver (Windows / macOS / Linux).
+ * Siming (司命) cross-platform installer builder and release archiver (Windows / macOS / Linux).
  * Author: 安钰
  */
 
@@ -172,11 +172,11 @@ export function resolveReleasePaths(repoRoot, version, options = {}) {
 	const archs = resolveTargetArchitectures(platform, options.arch);
 
 	if (platform === "win") {
-		const releaseDir = resolve(repoRoot, "dist", `wenyou-pro-${validVersion}-win-x64`);
+		const releaseDir = resolve(repoRoot, "dist", `siming-${validVersion}-win-x64`);
 		const rawDir = join(releaseDir, "raw");
 		const unpackedDir = join(rawDir, "win-unpacked");
-		const setupFileName = `Wenyou-Pro-Setup-${validVersion}-x64.exe`;
-		const portableFileName = `Wenyou-Pro-Portable-${validVersion}-x64.zip`;
+		const setupFileName = `Siming-Setup-${validVersion}-x64.exe`;
+		const portableFileName = `Siming-Portable-${validVersion}-x64.zip`;
 		return {
 			platform: "win",
 			archs,
@@ -193,23 +193,23 @@ export function resolveReleasePaths(repoRoot, version, options = {}) {
 			portableDestPath: join(releaseDir, portableFileName),
 			sha256Path: join(releaseDir, "SHA256SUMS.txt"),
 			notesPath: join(releaseDir, "使用说明.txt"),
-			builderOutputRelative: `../../dist/wenyou-pro-${validVersion}-win-x64/raw`,
+			builderOutputRelative: `../../dist/siming-${validVersion}-win-x64/raw`,
 		};
 	}
 
 	if (platform === "mac") {
-		const releaseDir = resolve(repoRoot, "dist", `wenyou-pro-${validVersion}-mac`);
+		const releaseDir = resolve(repoRoot, "dist", `siming-${validVersion}-mac`);
 		const rawDir = join(releaseDir, "raw");
 		const expectedArtifacts = archs.flatMap((a) => [
-			`Wenyou-Pro-${validVersion}-mac-${a}.dmg`,
-			`Wenyou-Pro-${validVersion}-mac-${a}.zip`,
+			`Siming-${validVersion}-mac-${a}.dmg`,
+			`Siming-${validVersion}-mac-${a}.zip`,
 		]);
 		const unpackedDirs = archs.map((a) => {
 			const unpackedFolder = a === "arm64" ? "mac-arm64" : "mac";
 			return {
 				arch: a,
 				dir: join(rawDir, unpackedFolder),
-				appBundle: join(rawDir, unpackedFolder, "Wenyou Pro.app"),
+				appBundle: join(rawDir, unpackedFolder, "Siming.app"),
 			};
 		});
 		return {
@@ -222,17 +222,17 @@ export function resolveReleasePaths(repoRoot, version, options = {}) {
 			expectedArtifacts,
 			sha256Path: join(releaseDir, "SHA256SUMS.txt"),
 			notesPath: join(releaseDir, "使用说明.txt"),
-			builderOutputRelative: `../../dist/wenyou-pro-${validVersion}-mac/raw`,
+			builderOutputRelative: `../../dist/siming-${validVersion}-mac/raw`,
 		};
 	}
 
 	// linux
 	const targetArch = archs[0];
-	const releaseDir = resolve(repoRoot, "dist", `wenyou-pro-${validVersion}-linux-${targetArch}`);
+	const releaseDir = resolve(repoRoot, "dist", `siming-${validVersion}-linux-${targetArch}`);
 	const rawDir = join(releaseDir, "raw");
 	const unpackedDir = join(rawDir, "linux-unpacked");
 	const expectedArtifacts = archs.map(
-		(a) => `Wenyou-Pro-${validVersion}-linux-${formatLinuxArtifactArch(a)}.AppImage`,
+		(a) => `Siming-${validVersion}-linux-${formatLinuxArtifactArch(a)}.AppImage`,
 	);
 	return {
 		platform: "linux",
@@ -244,7 +244,7 @@ export function resolveReleasePaths(repoRoot, version, options = {}) {
 		expectedArtifacts,
 		sha256Path: join(releaseDir, "SHA256SUMS.txt"),
 		notesPath: join(releaseDir, "使用说明.txt"),
-		builderOutputRelative: `../../dist/wenyou-pro-${validVersion}-linux-${targetArch}/raw`,
+		builderOutputRelative: `../../dist/siming-${validVersion}-linux-${targetArch}/raw`,
 	};
 }
 
@@ -280,10 +280,10 @@ export function buildElectronBuilderConfigOverride(
 	const archs = resolveTargetArchitectures(platform, options.arch);
 	const output =
 		platform === "win"
-			? `../../dist/wenyou-pro-${validVersion}-win-x64/raw`
+			? `../../dist/siming-${validVersion}-win-x64/raw`
 			: platform === "mac"
-				? `../../dist/wenyou-pro-${validVersion}-mac/raw`
-				: `../../dist/wenyou-pro-${validVersion}-linux-${archs[0]}/raw`;
+				? `../../dist/siming-${validVersion}-mac/raw`
+				: `../../dist/siming-${validVersion}-linux-${archs[0]}/raw`;
 
 	return {
 		extends: "electron-builder.wenyou.yml",
@@ -473,25 +473,25 @@ export async function checkPrerequisites(repoRoot, options = {}) {
 
 export function formatReleaseNotes(version) {
 	const validVersion = validateVersion(version);
-	const setupName = `Wenyou-Pro-Setup-${validVersion}-x64.exe`;
-	const portableName = `Wenyou-Pro-Portable-${validVersion}-x64.zip`;
+	const setupName = `Siming-Setup-${validVersion}-x64.exe`;
+	const portableName = `Siming-Portable-${validVersion}-x64.zip`;
 	const lines = [
-		`司命 · 文游 Pro（Wenyou Pro v${validVersion} Windows x64）使用说明`,
+		`司命（Siming v${validVersion} Windows x64）使用说明`,
 		"制作与整理：安钰（基于 Jaxton07/percho MIT 开源底座深度定制）",
 		"项目仓库：https://github.com/anyu0804/wenyou-pro",
 		"================================================================",
 		"",
 		"一、安装包选择",
 		`1. 安装版：${setupName}`,
-		"   双击运行中文安装向导，支持自选安装目录，自动创建名为「司命 · 文游 Pro」的桌面与开始菜单快捷方式，自带卸载程序。",
+		"   双击运行中文安装向导，支持自选安装目录，自动创建名为「司命」的桌面与开始菜单快捷方式，自带卸载程序。",
 		`2. 绿色免安装便携版：${portableName}`,
-		"   解压到任意目录后，直接双击其中的 Wenyou Pro.exe 即可运行，适合群文件分发或免安装试用。",
+		"   请先完整解压到普通磁盘文件夹（如 D:\\司命\\），再双击其中的 Siming.exe 运行，适合群文件分发或免安装试用。",
 		"",
 		`二、v${validVersion} 核心特性（零外部依赖开箱即用）`,
-		"1. 全新「司命 · 文游 Pro」品牌视觉与 7 层高清图标（防桌面图标缓存残留）",
-		"   - 桌面与开始菜单快捷方式正式定名为「司命 · 文游 Pro」，同步清理旧名快捷方式并保留自动备份。",
-		"   - 全新重制 7 层多尺寸高清 .ico 图标（覆盖 16x16 至 256x256 图层），并配套版本化独立图标与 Shell 刷新机制，避免 Windows Explorer 缓存旧图标。",
-		"2. 跨世界动态沙盘物理隔离与 FMG .map 精准解析",
+		"1. 正式定名「司命（Siming）」与 7 层高清图标（防桌面图标缓存残留）",
+		"   - 主程序、桌面与开始菜单快捷方式正式统一为「司命」（Siming.exe），自动备份并清理旧版桌面快捷方式。",
+		"   - 内置 7 层多尺寸高清 .ico 图标（覆盖 16x16 至 256x256 图层），并配套版本化独立图标与 Shell 刷新机制，避免 Windows Explorer 缓存旧图标。",
+		"2. 跨世界动态沙盘物理隔离、FMG .map 精准解析与一键检索展示",
 		"   - 通过内置特权协议 wenyou-sandbox:// 离线直载 Pixi 动态沙盘，支持工作区 PNG/JPG/WEBP/SVG",
 		"     地图一键「在沙盘中编辑此图」、自动静默落盘并在重开时恢复，支持比例尺公里测距与邻国核账。",
 		"   - 强化跨世界动态沙盘物理隔离与防串档机制，切换不同世界目录时草稿与态势状态互不污染。",
@@ -501,7 +501,7 @@ export function formatReleaseNotes(version) {
 		"   - 原生输出标准宋体自然段 .docx 国策书案，右侧工作台提供设定实册与编年史只读速览。",
 		"4. 随包内置官方签名 Python 3.13 运行时（彻底免装 Python）",
 		"   - 已直接内置 Python Software Foundation 官方签名的 Windows 绿色嵌入式运行时，",
-		"     普通玩家无需安装 Python 或任何第三方依赖；只要电脑登录着 PC 版 QQ，即可一键提取密钥并只读直采群聊。",
+		"     普通玩家无需安装 Python 或任何第三方依赖；只要电脑登录着新版 PC QQ（9.9+），即可一键提取密钥并只读直采群聊。",
 		"5. 修复本人发言（40030=0）漏采与最高 20,000 条长程传话溯源",
 		"   - 统一以 40027 群号索引列读取本机 NTQQ 群聊记录，完整保留用户本人发出的消息与回复上下文。",
 		"   - 「核查群内传闻辨明真伪」支持全库长程回溯（最高 20,000 条/群），按最早原话（earliest）到最新传播还原",
@@ -510,13 +510,24 @@ export function formatReleaseNotes(version) {
 		"   - 新建世界与「绑定 QQ 群」弹窗支持自选单群拉取历史深度（500 / 2,000 / 5,000 / 20,000 条）",
 		"     与回溯补抓更早历史（按时间线幂等去重合入，不污染未汇报游标）。",
 		"",
-		"三、运行环境须知（免装 Python / 免装 Git）",
-		"- Windows 安装版与绿色便携版开箱即用：日常游玩、本机 QQ 只读抓群、生成宋体国策 .docx 与使用离线动态沙盘，",
-		"  均无需安装 Python，也无需安装 Git。",
-		"- 旧版 v0.2.7 因默认查找 Git Bash 导致的报错提示已彻底移除；默认轻量省流模式亦不再联网拉取外部命令行搜索组件，",
-		"  国内无代理网络环境同样流畅运行。",
-		"- 何时才需要安装 Git：仅当高阶玩家需要使用窗口左下角的「Git 分支切换」管理多条平行世界线存档，",
-		"  或开发者从源码仓库执行 npm install 二次开发构建时，才需安装 Git。",
+		"三、小白防踩坑与运行环境须知（必读）",
+		"1. 免装 Python / 免装 Git：",
+		"   - 日常游玩、本机 QQ 直采、生成宋体国策 .docx 与使用离线动态沙盘，均无需安装 Python，也无需安装 Git。",
+		"   - 默认轻量省流模式不联网拉取外部命令行搜索组件，国内无代理网络环境同样流畅运行。",
+		"   - 仅当使用窗口左下角「Git 分支切换」管理平行世界线存档，或开发者从源码仓库二次开发构建时，才需安装 Git。",
+		"2. 绿色便携包务必先解压再运行：",
+		`   - 下载 ${portableName} 后，请先完整解压到普通文件夹（如 D:\\司命\\），再双击 Siming.exe 运行，`,
+		"     切勿直接在压缩软件（如 WinRAR / 7-Zip / 系统自带压缩预览）窗口内双击运行！",
+		"3. 老版 PC QQ / TIM（Msg3.0.db）与非 C 盘 QQ 说明：",
+		"   - 「一键提取密钥」仅面向新版 NT 架构电脑版 QQ（9.9+），支持自动识别迁往 D/E 盘的聊天目录，",
+		"     也可手动选择任意层级的 QQ 文件夹自动下钻定位数据库。",
+		"   - 若你使用的是老版架构 PC QQ 或 TIM（本地库为 Msg3.0.db / Msg2.0.db），无需提取密钥：",
+		"     直接在 QQ「消息管理器」右键群聊导出 .txt 文本，放入世界目录的 00-群聊收集/ 文件夹即可",
+		"     （自动识别 GBK / UTF-8 / UTF-16 编码零乱码，0 Token 本地解析入库）。",
+		"4. 杀软误报 / 管理员权限 / 纯净系统缺运行库：",
+		"   - 若安全软件（如火绒、360、Windows Defender）误隔离 qq_dump_db.exe，请在杀软隔离区恢复并加入信任区。",
+		"   - 若你的 QQ 勾选了「以管理员身份运行」，提取密钥时请右键 Siming.exe 选择「以管理员身份运行」提取一次即可（密钥保存后日常无需管理员权限）。",
+		"   - 极少数精简版 Windows 若提示缺少 msvcp140.dll，前往微软官网安装免费的 Visual C++ 2015-2022 Redistributable (x64) 即可。",
 		"",
 		"四、Windows 首次运行提示",
 		"由于本版本为社区自编译安装包（未购买商业代码签名证书），首次双击安装或运行时，",
@@ -530,13 +541,13 @@ export function formatReleaseNotes(version) {
 		"   - ChatGPT / OpenAI Codex、Claude、GitHub Copilot、Kimi Code 等支持官方 OAuth",
 		"     登录的订阅账号，请在「接入订阅账号」页签中点击登录。",
 		"2. 第 2 步：绑定本人 QQ 号（可选，无需安装 Python 或 Git）",
-		"   - 保持 PC 版 QQ 处于已登录状态，填入本人 QQ 号并点击「一键提取密钥」即可启用本机只读直采。",
-		"   - 暂不使用本机直采也可先跳过，后续直接把导出的 .txt / .json 聊天记录放入世界目录的",
-		"     00-群聊收集/ 文件夹即可。",
+		"   - 新版 PC QQ（9.9+）保持已登录状态，填入本人 QQ 号并点击「一键提取密钥」即可启用本机只读直采。",
+		"   - 老版 PC QQ / TIM 或暂不使用本机直采也可先跳过，后续直接把导出的 .txt / .json 聊天记录放入世界目录的",
+		"     00-群聊收集/ 文件夹即可（支持 GBK / UTF-8 自动识别，0 Token 入库）。",
 		"",
 		"六、隐私与数据安全说明",
 		"- 所有个人配置、模型 API Key、聊天证据与世界目录默认保存在你本机用户目录",
-		"  %USERPROFILE%\\.wenyou-pro\\ 下，不会上传到任何第三方中转服务器。",
+		"  %USERPROFILE%\\.wenyou-pro\\ 下（与旧版目录完全兼容，升级零数据丢失），不会上传到任何第三方中转服务器。",
 		"- 本机 NTQQ 采集全程为只读解析，绝不修改 QQ 原数据库，也绝不代发任何 QQ 消息。",
 		"- 世界存档、聊天证据与工作区设定均保存在你自选的本地世界目录中，完全由你自主掌控。",
 		"",
@@ -555,49 +566,52 @@ export function formatMacReleaseNotes(version, archs = ["arm64", "x64"]) {
 	if (normalizedArchs.includes("arm64")) {
 		installLines.push(
 			"1. Apple Silicon（M1 / M2 / M3 / M4 芯片 Mac）：",
-			`   - 推荐磁盘镜像安装包：Wenyou-Pro-${validVersion}-mac-arm64.dmg`,
-			`   - 便携压缩包：Wenyou-Pro-${validVersion}-mac-arm64.zip`,
+			`   - 推荐磁盘镜像安装包：Siming-${validVersion}-mac-arm64.dmg`,
+			`   - 便携压缩包：Siming-${validVersion}-mac-arm64.zip`,
 		);
 	}
 	if (normalizedArchs.includes("x64")) {
 		const idx = normalizedArchs.includes("arm64") ? 2 : 1;
 		installLines.push(
 			`${idx}. Intel 芯片 Mac：`,
-			`   - 推荐磁盘镜像安装包：Wenyou-Pro-${validVersion}-mac-x64.dmg`,
-			`   - 便携压缩包：Wenyou-Pro-${validVersion}-mac-x64.zip`,
+			`   - 推荐磁盘镜像安装包：Siming-${validVersion}-mac-x64.dmg`,
+			`   - 便携压缩包：Siming-${validVersion}-mac-x64.zip`,
 		);
 	}
 
 	const lines = [
-		`司命 · 文游 Pro（Wenyou Pro v${validVersion} macOS）使用说明`,
+		`司命（Siming v${validVersion} macOS）使用说明`,
 		"制作与整理：安钰（基于 Jaxton07/percho MIT 开源底座深度定制）",
 		"项目仓库：https://github.com/anyu0804/wenyou-pro",
 		"================================================================",
 		"",
 		"一、安装包选择与安装",
 		...installLines,
-		"安装方法：双击 .dmg 磁盘镜像后，将 Wenyou Pro.app 拖入 Applications（应用程序）文件夹即可。",
+		"安装方法：双击 .dmg 磁盘镜像后，将 Siming.app 拖入 Applications（应用程序）文件夹即可。",
 		"提示：不知道本机芯片类型时，点击屏幕左上角「苹果图标 -> 关于本机」，查看“芯片”或“处理器”一栏。",
 		"",
 		"二、macOS 首次打开 Gatekeeper 放行步骤（必读）",
 		"本版本为社区自编译发行版，采用本地临时签名（ad-hoc signing），未购买 Apple Developer 公证证书。",
 		"首次启动时，macOS Gatekeeper 可能会提示“无法验证开发者”或阻止打开，请按以下任一方式放行：",
 		"方法 1（图形界面推荐）：",
-		"  1. 先双击一次应用程序中的 Wenyou Pro.app（触发系统记录后点“完成”或“取消”）；",
+		"  1. 先双击一次应用程序中的 Siming.app（触发系统记录后点“完成”或“取消”）；",
 		"  2. 打开「系统设置 -> 隐私与安全性」，向下滚动到“安全性”区域；",
-		"  3. 点击 Wenyou Pro 旁的「仍要打开」，并输入本机开机密码确认即可正常启动。",
+		"  3. 点击 Siming 旁的「仍要打开」，并输入本机开机密码确认即可正常启动。",
 		"方法 2（终端一键清除隔离属性）：",
-		"  将 Wenyou Pro.app 放入「应用程序」文件夹后，打开“终端（Terminal）”执行：",
-		'  xattr -cr "/Applications/Wenyou Pro.app"',
+		"  将 Siming.app 放入「应用程序」文件夹后，打开“终端（Terminal）”执行：",
+		'  xattr -cr "/Applications/Siming.app"',
 		"",
-		"三、运行环境须知（免装 Python / 免装 Git）",
-		"- 开箱即用：日常游玩、导入 .txt / .json 群聊记录、生成宋体国策 .docx 与使用离线动态沙盘，",
-		"  均无需安装 Python，也无需安装 Git（默认轻量省流模式亦不再联网拉取外部命令行搜索组件）。",
-		"- 何时才需要安装 Git：仅当高阶玩家需要使用窗口左下角的「Git 分支切换」管理多条平行世界线存档，",
-		"  或开发者从源码仓库执行 npm install 二次开发构建时，才需安装 Git。",
+		"三、小白防踩坑与运行环境须知（免装 Python / 免装 Git）",
+		"1. 免装 Python / 免装 Git：",
+		"   - 日常游玩、导入 .txt / .json 群聊记录、生成宋体国策 .docx 与使用离线动态沙盘，",
+		"     均无需安装 Python，也无需安装 Git（默认轻量省流模式亦不再联网拉取外部命令行搜索组件）。",
+		"   - 仅当使用窗口左下角「Git 分支切换」管理多条平行世界线存档，或开发者从源码仓库二次开发构建时，才需安装 Git。",
+		"2. 群聊导出 .txt 零乱码直导：",
+		"   - 无论使用何种版本 QQ / TIM，只需导出群聊 .txt / .json 放入世界目录 00-群聊收集/，",
+		"     司命自动识别 GBK / UTF-8 / UTF-16 编码并 0 Token 解析入库。",
 		"",
 		`四、v${validVersion} 核心特性`,
-		"1. 全新「司命 · 文游 Pro」原生 1024x1024 品牌图标与跨世界动态沙盘物理隔离",
+		"1. 正式定名「司命（Siming）」原生 1024x1024 品牌图标与跨世界动态沙盘物理隔离",
 		"   - 通过内置特权协议 wenyou-sandbox:// 离线直载 Pixi 动态沙盘，支持工作区 PNG/JPG/WEBP/SVG",
 		"     地图一键「在沙盘中编辑此图」、自动静默落盘并在重开时恢复，支持比例尺公里测距与邻国核账。",
 		"   - 强化跨世界动态沙盘物理隔离与防串档机制，切换不同世界目录时草稿与态势状态互不污染。",
@@ -616,14 +630,14 @@ export function formatMacReleaseNotes(version, archs = ["arm64", "x64"]) {
 		"     登录的订阅账号，请在「接入订阅账号」页签中点击登录。",
 		"2. 第 2 步：导入群聊记录（macOS 推荐方式）",
 		"   - 通用零门槛方式：直接将导出的 .txt / .json 聊天记录放入对应世界目录的",
-		"     00-群聊收集/ 文件夹中即可在 Wenyou Pro 内整理、核查传闻与起草国策。",
+		"     00-群聊收集/ 文件夹中即可在司命内整理、核查传闻与起草国策（支持 GBK / UTF-8 自动识别，0 Token 入库）。",
 		"   - 高级用户本机 NTQQ 只读解析：macOS 发行包内置纯 Python 只读 VFS 脚本（通过系统自带 python3",
 		"     与 macOS 原生 CommonCrypto 解密，零第三方包、且不含任何 Windows .exe/.dll 组件）。",
 		"     如你已准备好 macOS NTQQ 数据库目录与导出的 key_map.json，可在设置页指定目录与密钥文件启用只读采集。",
 		"",
 		"六、隐私与数据安全说明",
-		"- 所有个人配置、模型 API Key、聊天证据与世界目录默认保存在你本机用户目录 ~/.wenyou-pro/ 下；",
-		"  桌面端运行状态与日志保存在 ~/Library/Application Support/Wenyou Pro/ 下，不会上传到任何第三方中转服务器。",
+		"- 所有个人配置、模型 API Key、聊天证据与世界目录默认保存在你本机用户目录 ~/.wenyou-pro/ 下（与旧版目录兼容）；",
+		"  桌面端运行状态与日志保存在 ~/Library/Application Support/Siming/ 下，不会上传到任何第三方中转服务器。",
 		"- 本机聊天解析全程为只读操作，绝不修改原数据库，也绝不代发任何消息。",
 		"- 世界存档、聊天证据与工作区设定均保存在你自选的本地世界目录中，完全由你自主掌控。",
 		"",
@@ -638,27 +652,27 @@ export function formatLinuxReleaseNotes(version, archs = ["x64"]) {
 	const normalizedArchs = Array.isArray(archs) && archs.length > 0 ? archs : ["x64"];
 	const artifactLines = normalizedArchs.map((a, idx) => {
 		const artifactArch = formatLinuxArtifactArch(a);
-		return `${idx + 1}. AppImage (${artifactArch})：Wenyou-Pro-${validVersion}-linux-${artifactArch}.AppImage`;
+		return `${idx + 1}. AppImage (${artifactArch})：Siming-${validVersion}-linux-${artifactArch}.AppImage`;
 	});
 	const lines = [
-		`司命 · 文游 Pro（Wenyou Pro v${validVersion} Linux）使用说明`,
+		`司命（Siming v${validVersion} Linux）使用说明`,
 		"制作与整理：安钰（基于 Jaxton07/percho MIT 开源底座深度定制）",
 		"项目仓库：https://github.com/anyu0804/wenyou-pro",
 		"================================================================",
 		"",
 		"一、安装包与运行方式",
 		...artifactLines,
-		"赋予可执行权限后直接运行：chmod +x Wenyou-Pro-*.AppImage && ./Wenyou-Pro-*.AppImage",
+		"赋予可执行权限后直接运行：chmod +x Siming-*.AppImage && ./Siming-*.AppImage",
 		"",
-		"二、运行环境须知（免装 Python / 免装 Git）",
+		"二、小白防踩坑与运行环境须知（免装 Python / 免装 Git）",
 		"- 开箱即用：日常游玩、导入 .txt / .json 群聊记录、生成宋体国策 .docx 与使用离线动态沙盘，",
 		"  均无需安装 Python，也无需安装 Git（默认轻量省流模式亦不再联网拉取外部命令行搜索组件；Ubuntu 22.04+/24.04+ 运行 AppImage 需 libfuse2）。",
 		"- 何时才需要安装 Git：仅当高阶玩家需要使用窗口左下角的「Git 分支切换」管理多条平行世界线存档，",
 		"  或开发者从源码仓库执行 npm install 二次开发构建时，才需安装 Git。",
 		"",
 		"三、群聊导入与隐私说明",
-		"- 将导出的 .txt / .json 聊天记录放入对应世界目录的 00-群聊收集/ 文件夹即可使用。",
-		"- 个人配置与世界目录默认保存在 ~/.wenyou-pro/ 下，桌面运行状态保存在 ~/.config/Wenyou Pro/ 下。",
+		"- 将导出的 .txt / .json 聊天记录放入对应世界目录的 00-群聊收集/ 文件夹即可使用（自动识别 GBK / UTF-8 编码，0 Token 入库）。",
+		"- 个人配置与世界目录默认保存在 ~/.wenyou-pro/ 下（与旧版目录兼容），桌面运行状态保存在 ~/.config/Siming/ 下。",
 		"",
 		"四、开源致谢",
 		"本软件基于 MIT 协议的开源项目 Percho（https://github.com/Jaxton07/percho）定制开发。",
@@ -768,15 +782,15 @@ export async function collectReleaseArtifacts({
 	const expectedFiles =
 		validPlatform === "win"
 			? [
-					`Wenyou-Pro-Setup-${validVersion}-x64.exe`,
-					`Wenyou-Pro-Portable-${validVersion}-x64.zip`,
+					`Siming-Setup-${validVersion}-x64.exe`,
+					`Siming-Portable-${validVersion}-x64.zip`,
 				]
 			: validPlatform === "mac"
 				? archs.flatMap((a) => [
-						`Wenyou-Pro-${validVersion}-mac-${a}.dmg`,
-						`Wenyou-Pro-${validVersion}-mac-${a}.zip`,
+						`Siming-${validVersion}-mac-${a}.dmg`,
+						`Siming-${validVersion}-mac-${a}.zip`,
 					])
-				: archs.map((a) => `Wenyou-Pro-${validVersion}-linux-${formatLinuxArtifactArch(a)}.AppImage`);
+				: archs.map((a) => `Siming-${validVersion}-linux-${formatLinuxArtifactArch(a)}.AppImage`);
 
 	for (const fileName of expectedFiles) {
 		const srcPath = join(resolvedRawDir, fileName);

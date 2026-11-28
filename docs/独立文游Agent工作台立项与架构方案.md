@@ -1,12 +1,12 @@
-# Wenyou Pro「独立文游 Agent 工作台」立项与架构方案
+# 司命（Siming）「独立文游 Agent 工作台」立项与架构方案
 
-> 立项整理：安钰｜架构主线：`v0.2.x`（基于 Percho + Pi SDK 的独立桌面工作台）
+> 立项整理：安钰｜架构主线：`v0.3.0`（基于 Percho + Pi SDK 的独立桌面工作台）
 
 ## 1. 立项背景与核心定位
 
 国内 QQ 群国策推演与历史架空文游长期受困于两类工具极端：一类是纯手工填表与静态图片涂色的单机组合（几十回合后极易因查旧账过劳与时间线穿帮崩局）；另一类是脱离确定性世界基线的裸大模型聊天（极易遗忘前轮裁定、编造兵力国力前提或与真实群聊记录脱节）。
 
-**司命 · 文游 Pro（Wenyou Pro）** 定位为 **「独立文游 Agent 桌面工作台（Standalone Wenyou Agent Workbench）」**：
+**司命（Siming）** 定位为 **「独立文游 Agent 桌面工作台（Standalone Wenyou Agent Workbench）」**：
 以本地明文世界存档目录（Vault）、零拷贝只读 QQ 群聊采集与内置离线 Pixi 动态沙盘为确定性硬底座，基于 `Jaxton07/percho`（MIT）与 `@earendil-works/pi-coding-agent`（Pi SDK）打造一体化图史推演桌面端。
 
 ### 核心产品主张

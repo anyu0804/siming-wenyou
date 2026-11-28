@@ -10,7 +10,7 @@ You can expect an initial response within a few days. Once confirmed, we will pr
 
 ## Scope & security boundaries
 
-**Wenyou Pro (司命 · 文游 Pro)** handles sensitive LLM credentials, private campaign vaults, and local read-only chat bridges:
+**Siming (司命)** handles sensitive LLM credentials, private campaign vaults, and local read-only chat bridges:
 
 - **Provider credentials**: API keys are supplied via environment variables (referenced as `$VAR` in `models.json`) or local OAuth tokens and are never stored in this repository or bundled into releases.
 - **User data directories**: Local agent state lives under `~/.wenyou-pro/agent/` (`~/.wenyou-pro/agent-dev/` and `~/.wenyou-pro/agent-beta/` for development and Beta builds; including `sessions/*.jsonl`, `auth.json`, and `permission-audit.jsonl`), and default campaign vaults live under `~/.wenyou-pro/worlds/`. Redact keys, tokens, NTQQ `key_map.json`, and private campaign data before sharing logs or issue reports.
