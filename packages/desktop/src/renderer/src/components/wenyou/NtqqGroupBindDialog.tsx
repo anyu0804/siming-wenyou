@@ -8,10 +8,12 @@ import type {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { getPi } from "../../api";
+import { getExecutionApi } from "../../environment-api";
 import { pushExtensionToast } from "../../stores/toasts";
 import { useUiPreferencesStore } from "../../stores/ui-preferences";
 import { useWenyouCanvasStore } from "../../stores/wenyou-canvas";
 import { unwrapCwdPath } from "./wenyou-helpers";
+import type { WenyouDigestPreview, WenyouExtendedExecApi, WenyouWeightMode } from "./world-bootstrap";
 
 type ExtendedNtqqProbeStatus = NtqqProbeStatus & {
 	keyMatchedForCurrentDb?: boolean;
@@ -25,6 +27,16 @@ type ExtendedNtqqProbeStatus = NtqqProbeStatus & {
 	}>;
 };
 
+type DateFilterPreset = "all" | "today" | "3d" | "7d" | "custom";
+
+const DATE_FILTER_OPTIONS: ReadonlyArray<{ value: DateFilterPreset; label: string }> = [
+	{ value: "all", label: "不限日期" },
+	{ value: "today", label: "今天" },
+	{ value: "3d", label: "近 3 天" },
+	{ value: "7d", label: "近 7 天" },
+	{ value: "custom", label: "自选开局日" },
+];
+
 const ROLE_OPTIONS: Array<{ value: GroupRole; label: string }> = [
 	{ value: "main", label: "主群" },
 	{ value: "dice", label: "骰子群" },
@@ -34,11 +46,35 @@ const ROLE_OPTIONS: Array<{ value: GroupRole; label: string }> = [
 ];
 
 const SYNC_LIMIT_OPTIONS = [
-	{ value: 500, label: "500 条（快速）" },
-	{ value: 2000, label: "2,000 条（推荐）" },
+	{ value: 500, label: "500 条（快扫）" },
+	{ value: 2000, label: "2,000 条（常规）" },
 	{ value: 5000, label: "5,000 条（长程）" },
-	{ value: 20000, label: "20,000 条（上限）" },
+	{ value: 20000, label: "20,000 条（全量）" },
 ] as const;
+
+function formatLocalDateYmd(date: Date): string {
+	const pad = (n: number) => String(n).padStart(2, "0");
+	return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function resolveDateFilterSince(preset: DateFilterPreset, customDate: string): string | undefined {
+	if (preset === "all") return undefined;
+	if (preset === "custom") {
+		const trimmed = customDate.trim();
+		return /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? trimmed : undefined;
+	}
+	const now = new Date();
+	const target = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+	if (preset === "3d") target.setDate(target.getDate() - 2);
+	else if (preset === "7d") target.setDate(target.getDate() - 6);
+	return formatLocalDateYmd(target);
+}
+
+function formatTokenEstimate(tokens: number): string {
+	if (!Number.isFinite(tokens) || tokens <= 0) return "0";
+	if (tokens >= 10_000) return `${(tokens / 10_000).toFixed(1)}万`;
+	return tokens.toLocaleString("en-US");
+}
 
 function stripInvokePrefix(err: unknown): string {
 	const raw = err instanceof Error ? err.message : String(err);
@@ -47,7 +83,7 @@ function stripInvokePrefix(err: unknown): string {
 
 /**
  * 为当前战役绑定本机 NTQQ 群并一键增量拉取消息的对话框。
- * 绑定配置仅写入战役私有目录 `.wenyou/ntqq-groups.json`（对外导出自动隔离）。
+ * 支持按开局日期抽取与实时 Token 预估；绑定配置仅写入战役私有目录 `.wenyou/ntqq-groups.json`（对外导出自动隔离）。
  */
 export function NtqqGroupBindDialog({ onClose }: { onClose: () => void }) {
 	const cwd = useWenyouCanvasStore((s) => s.cwd);
@@ -62,12 +98,22 @@ export function NtqqGroupBindDialog({ onClose }: { onClose: () => void }) {
 	const [manualGroupName, setManualGroupName] = useState("");
 	const [syncLimit, setSyncLimit] = useState<number>(2000);
 	const [forceBackfill, setForceBackfill] = useState(false);
+	const [datePreset, setDatePreset] = useState<DateFilterPreset>("all");
+	const [customSinceDate, setCustomSinceDate] = useState<string>(() => formatLocalDateYmd(new Date()));
+	const [digestPreview, setDigestPreview] = useState<WenyouDigestPreview | null>(null);
+	const [loadingPreview, setLoadingPreview] = useState(false);
 	const [loading, setLoading] = useState(true);
 	const [loadingGroups, setLoadingGroups] = useState(false);
 	const [extractingKey, setExtractingKey] = useState(false);
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const extractingKeyRef = useRef(false);
+	const previewSeqRef = useRef(0);
+
+	const resolvedSince = useMemo(
+		() => resolveDateFilterSince(datePreset, customSinceDate),
+		[datePreset, customSinceDate],
+	);
 
 	const loadInitial = useCallback(async () => {
 		if (!rawCwd) return;
@@ -101,6 +147,51 @@ export function NtqqGroupBindDialog({ onClose }: { onClose: () => void }) {
 	useEffect(() => {
 		void loadInitial();
 	}, [loadInitial]);
+
+	// 轻量实时 Token 预估（0 Token，仅读本地已入库消息）
+	useEffect(() => {
+		if (!cwd) {
+			setDigestPreview(null);
+			return;
+		}
+		const seq = ++previewSeqRef.current;
+		let cancelled = false;
+		const runPreview = async () => {
+			try {
+				const rawApi = getExecutionApi(cwd);
+				const execApi = rawApi as unknown as WenyouExtendedExecApi & {
+					getModelPrefs?: () => Promise<{ wenyouWeightMode?: WenyouWeightMode }>;
+				};
+				if (typeof execApi.wenyouPreviewDigest !== "function") return;
+				setLoadingPreview(true);
+				let mode: WenyouWeightMode = "light";
+				if (typeof execApi.getModelPrefs === "function") {
+					const prefs = await execApi.getModelPrefs().catch(() => null);
+					if (prefs?.wenyouWeightMode === "heavy") mode = "heavy";
+				}
+				const res = await execApi.wenyouPreviewDigest({
+					cwd,
+					mode,
+					...(resolvedSince ? { since: resolvedSince } : {}),
+				});
+				if (!cancelled && seq === previewSeqRef.current) {
+					setDigestPreview(res);
+				}
+			} catch {
+				if (!cancelled && seq === previewSeqRef.current) {
+					setDigestPreview(null);
+				}
+			} finally {
+				if (!cancelled && seq === previewSeqRef.current) {
+					setLoadingPreview(false);
+				}
+			}
+		};
+		void runPreview();
+		return () => {
+			cancelled = true;
+		};
+	}, [cwd, resolvedSince]);
 
 	const boundMap = useMemo(() => new Map(bindings.map((b) => [b.groupId, b])), [bindings]);
 
@@ -159,14 +250,27 @@ export function NtqqGroupBindDialog({ onClose }: { onClose: () => void }) {
 		try {
 			const saved = await getPi().wenyouNtqqSaveCampaignBindings({ cwd: rawCwd, bindings });
 			if (syncNow && saved.length > 0) {
-				const syncRes = await getPi().wenyouNtqqSyncCampaign({
+				const syncCampaign = getPi().wenyouNtqqSyncCampaign as unknown as (args: {
+					cwd: string;
+					groupId?: string;
+					limit?: number;
+					force?: boolean;
+					since?: string;
+				}) => Promise<{
+					elapsedMs: number;
+					newlyIngested: number;
+					skippedDuplicates: number;
+					unreportedCount: number;
+				}>;
+				const syncRes = await syncCampaign({
 					cwd: rawCwd,
 					limit: syncLimit,
 					...(forceBackfill ? { force: true } : {}),
+					...(resolvedSince ? { since: resolvedSince } : {}),
 				});
 				pushExtensionToast(
 					"info",
-					`本机 NTQQ 同步完成（${Math.round(syncRes.elapsedMs)} ms）：新入库 ${syncRes.newlyIngested} 条，去重 ${syncRes.skippedDuplicates} 条，待汇报 ${syncRes.unreportedCount} 条`,
+					`本机 NTQQ 同步完成（${Math.round(syncRes.elapsedMs)} ms，0 Token）：新入库 ${syncRes.newlyIngested} 条，去重 ${syncRes.skippedDuplicates} 条，待汇报 ${syncRes.unreportedCount} 条`,
 					"Wenyou Pro",
 				);
 			} else {
@@ -234,7 +338,7 @@ export function NtqqGroupBindDialog({ onClose }: { onClose: () => void }) {
 			aria-modal="true"
 			aria-label="绑定本机 QQ 群"
 		>
-			<div className="flex max-h-[min(84vh,640px)] w-[580px] max-w-full flex-col overflow-hidden rounded-2xl border border-border bg-surface text-ink shadow-dialog">
+			<div className="flex max-h-[min(88vh,700px)] w-[600px] max-w-full flex-col overflow-hidden rounded-2xl border border-border bg-surface text-ink shadow-dialog">
 				<div className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-5 py-4">
 					<div>
 						<h3 className="text-ui-15 font-semibold text-ink">绑定本机 QQ 群（NTQQ 只读直采）</h3>
@@ -393,7 +497,7 @@ export function NtqqGroupBindDialog({ onClose }: { onClose: () => void }) {
 									placeholder="搜索本机 QQ 群名或群号…"
 									className="w-full rounded-lg border border-border bg-canvas px-3 py-1.5 text-ui-12 text-ink outline-none focus:border-accent"
 								/>
-								<div className="max-h-44 divide-y divide-border overflow-y-auto rounded-xl border border-border bg-canvas/40">
+								<div className="max-h-40 divide-y divide-border overflow-y-auto rounded-xl border border-border bg-canvas/40">
 									{loadingGroups ? (
 										<p className="py-6 text-center text-ui-12 text-ink-faint">正在只读解密本机群列表…</p>
 									) : filteredGroups.length === 0 ? (
@@ -449,23 +553,65 @@ export function NtqqGroupBindDialog({ onClose }: { onClose: () => void }) {
 								</button>
 							</div>
 
-							{/* 单群同步回溯深度设置 */}
-							<div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-ui-12">
-								<label className="flex items-center gap-2 text-ink-2">
-									<span>单群拉取上限</span>
-									<select
-										aria-label="单群拉取历史条数上限"
-										value={syncLimit}
-										onChange={(e) => setSyncLimit(Number(e.target.value))}
-										className="rounded-md border border-border bg-canvas px-2 py-1 text-ui-11 text-ink outline-none focus:border-accent"
-									>
-										{SYNC_LIMIT_OPTIONS.map((opt) => (
-											<option key={opt.value} value={opt.value}>
-												{opt.label}
-											</option>
-										))}
-									</select>
-								</label>
+							{/* 抽取起始日期 + 条数上限 + 轻量 Token 预估 */}
+							<div className="space-y-2.5 border-t border-border pt-3 text-ui-12">
+								<div className="space-y-1.5">
+									<div className="flex flex-wrap items-center justify-between gap-2 text-ui-11">
+										<span className="font-medium text-ink-2">抽取起始日期</span>
+										{resolvedSince && (
+											<span className="font-mono text-accent">仅抽取 {resolvedSince} 及之后消息</span>
+										)}
+									</div>
+									<div className="flex flex-wrap items-center gap-1.5">
+										{DATE_FILTER_OPTIONS.map((opt) => {
+											const active = datePreset === opt.value;
+											return (
+												<button
+													key={opt.value}
+													type="button"
+													aria-pressed={active}
+													onClick={() => setDatePreset(opt.value)}
+													className={`rounded-full border px-2.5 py-0.5 text-ui-11 transition-colors ${
+														active
+															? "border-ink bg-ink font-medium text-on-ink"
+															: "border-border bg-canvas text-ink-dim hover:bg-hover hover:text-ink"
+													}`}
+												>
+													{opt.label}
+												</button>
+											);
+										})}
+										{datePreset === "custom" && (
+											<input
+												type="date"
+												aria-label="自选开局日期"
+												value={customSinceDate}
+												onChange={(e) => setCustomSinceDate(e.target.value)}
+												className="rounded-md border border-border bg-canvas px-2 py-0.5 font-mono text-ui-11 text-ink outline-none focus:border-accent"
+											/>
+										)}
+									</div>
+								</div>
+
+								<div className="flex flex-wrap items-center justify-between gap-2">
+									<label className="flex items-center gap-2 text-ink-2">
+										<span>单群拉取上限</span>
+										<select
+											aria-label="单群拉取历史条数上限"
+											value={syncLimit}
+											onChange={(e) => setSyncLimit(Number(e.target.value))}
+											className="rounded-md border border-border bg-canvas px-2 py-1 text-ui-11 text-ink outline-none focus:border-accent"
+										>
+											{SYNC_LIMIT_OPTIONS.map((opt) => (
+												<option key={opt.value} value={opt.value}>
+													{opt.label}
+												</option>
+											))}
+										</select>
+									</label>
+									<span className="text-ui-11 text-ink-faint">本地同步只读 QQ 0 Token</span>
+								</div>
+
 								<label className="flex cursor-pointer items-center gap-1.5 text-ui-11 text-ink-dim hover:text-ink">
 									<input
 										type="checkbox"
@@ -475,6 +621,30 @@ export function NtqqGroupBindDialog({ onClose }: { onClose: () => void }) {
 									/>
 									<span>回溯补抓更早历史（按时间线去重补齐）</span>
 								</label>
+
+								{(loadingPreview || digestPreview) && (
+									<p className="text-ui-11 leading-relaxed text-ink-dim">
+										{loadingPreview && !digestPreview ? (
+											"正在本地估算当前已入库消息的整理 Token…"
+										) : digestPreview && digestPreview.rawMessageCount > 0 ? (
+											<>
+												司命整理预估（{digestPreview.mode === "heavy" ? "重量全开" : "轻量省流"}）：已入库{" "}
+												{digestPreview.rawMessageCount} 条 → 提纯 {digestPreview.keptUnitCount} 条（滤水{" "}
+												{digestPreview.noiseFilteredCount} 条），约{" "}
+												<span className="font-mono text-ink">
+													{formatTokenEstimate(digestPreview.estimatedTokensDs)}
+												</span>{" "}
+												DS /{" "}
+												<span className="font-mono text-ink">
+													{formatTokenEstimate(digestPreview.estimatedTokensOai)}
+												</span>{" "}
+												OAI Tokens
+											</>
+										) : (
+											"当前日期范围内暂无已入库待整理消息；点击「保存并立即同步」仅读取本地 QQ（0 Token）"
+										)}
+									</p>
+								)}
 							</div>
 						</>
 					)}

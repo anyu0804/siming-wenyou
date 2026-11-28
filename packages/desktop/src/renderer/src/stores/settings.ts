@@ -28,6 +28,16 @@ import { useEnvironment } from "../environment-context";
 import { useSessionsStore } from "./sessions";
 import { pushToast } from "./toasts";
 
+export type WenyouWeightMode = "light" | "heavy";
+
+type ModelPrefsWithWenyou = ModelPrefs & {
+	wenyouWeightMode?: WenyouWeightMode;
+};
+
+export function resolveWenyouWeightMode(prefs: ModelPrefs | null | undefined): WenyouWeightMode {
+	return (prefs as ModelPrefsWithWenyou | null | undefined)?.wenyouWeightMode === "heavy" ? "heavy" : "light";
+}
+
 export type SettingsCategory =
 	| "general"
 	| "appearance"
@@ -95,6 +105,8 @@ interface SettingsStore {
 	setSubagentThinking: (agent: string, level: string | null) => Promise<void>;
 	/** 内置 subagent 执行器优先（新会话生效） */
 	setSubagentPreferBuiltin: (enabled: boolean) => Promise<void>;
+	/** 文游战役默认运行档位（light = 轻量省流 / heavy = 重量全开；新开或重开会话生效） */
+	setWenyouWeightMode: (mode: WenyouWeightMode) => Promise<void>;
 	setChannelWatchEnabled: (enabled: boolean) => Promise<void>;
 	setCodemodeEnabled: (enabled: boolean) => Promise<void>;
 	setCodemodeOnly: (only: boolean) => Promise<void>;
@@ -386,6 +398,9 @@ function createSettingsStore(environment: EnvironmentRef) {
 			switch (category) {
 				case "general":
 					loadGeneral();
+					void readPrefs().catch((error) =>
+						pushToast("warning", "toast.modelPrefsLoadFailed", errorMessage(error)),
+					);
 					break;
 				case "models":
 					void loadModelsData("local");
@@ -630,6 +645,17 @@ function createSettingsStore(environment: EnvironmentRef) {
 				changePrefs(
 					(prefs) => ({ ...prefs, subagentPreferBuiltin: enabled }),
 					() => getExecutionApi(environment).setSubagentPreferBuiltin({ enabled }),
+				),
+
+			setWenyouWeightMode: async (mode) =>
+				changePrefs(
+					(prefs) => ({ ...prefs, wenyouWeightMode: mode }) as ModelPrefs,
+					() => {
+						const api = getExecutionApi(environment) as unknown as {
+							setWenyouWeightMode: (args: { mode: WenyouWeightMode }) => Promise<ModelPrefs>;
+						};
+						return api.setWenyouWeightMode({ mode });
+					},
 				),
 
 			test: async (providerId) => {

@@ -14,12 +14,13 @@ import {
 	WENYOU_CANVAS_MAX_WIDTH,
 	WENYOU_CANVAS_MIN_WIDTH,
 } from "../../stores/wenyou-canvas";
-import { CloseIcon } from "../icons";
+import { CloseIcon, SearchIcon } from "../icons";
 import { AtlasComparePanel } from "./AtlasComparePanel";
 import { BriefingPanel } from "./BriefingPanel";
 import { PolicyDeskPanel } from "./PolicyDeskPanel";
 import { ProposalsExportPanel } from "./ProposalsExportPanel";
 import { SourceContextDrawer } from "./SourceContextDrawer";
+import { WenyouSearchPanel } from "./WenyouSearchPanel";
 import { isRemoteCwd, unwrapCwdPath } from "./wenyou-helpers";
 import { bootstrapCampaignWorld } from "./world-bootstrap";
 
@@ -279,17 +280,39 @@ export function WenyouCanvas() {
 	const overview = useWenyouCanvasStore((s) => s.overview);
 	const loading = useWenyouCanvasStore((s) => s.loading);
 	const error = useWenyouCanvasStore((s) => s.error);
+	const searchModeOpen = useWenyouCanvasStore((s) => s.searchModeOpen);
 
 	const setOpen = useWenyouCanvasStore((s) => s.setOpen);
 	const setCreateWorldDialogOpen = useWenyouCanvasStore((s) => s.setCreateWorldDialogOpen);
 	const toggleMaximized = useWenyouCanvasStore((s) => s.toggleMaximized);
 	const setActiveTab = useWenyouCanvasStore((s) => s.setActiveTab);
+	const openSearch = useWenyouCanvasStore((s) => s.openSearch);
+	const closeSearch = useWenyouCanvasStore((s) => s.closeSearch);
 	const refreshOverview = useWenyouCanvasStore((s) => s.refreshOverview);
 	const initCampaign = useWenyouCanvasStore((s) => s.initCampaign);
 
 	const [resizing, setResizing] = useState(false);
 	const [containerWidth, setContainerWidth] = useState(1280);
 	const asideRef = useRef<HTMLElement | null>(null);
+
+	useEffect(() => {
+		if (!open || !cwd || !overview?.initialized) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			const live = useWenyouCanvasStore.getState();
+			if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+				event.preventDefault();
+				if (live.searchModeOpen) live.closeSearch();
+				else live.openSearch("");
+				return;
+			}
+			if (event.key === "Escape" && live.searchModeOpen && !live.sourceDrawer.open) {
+				event.preventDefault();
+				live.closeSearch();
+			}
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [open, cwd, overview?.initialized]);
 
 	useEffect(() => {
 		const update = () => {
@@ -403,10 +426,10 @@ export function WenyouCanvas() {
 				</div>
 			</div>
 
-			{/* 4 页签栏 */}
+			{/* 4 页签栏 + 0 Token 全景搜索入口 */}
 			<div className="flex shrink-0 items-center gap-1 border-b border-border px-3 py-1.5">
 				{TABS.map((tab) => {
-					const active = activeTab === tab.id;
+					const active = !searchModeOpen && activeTab === tab.id;
 					const badge =
 						tab.id === "briefing" && (overview?.unreportedCount ?? 0) > 0
 							? overview?.unreportedCount
@@ -431,6 +454,22 @@ export function WenyouCanvas() {
 						</button>
 					);
 				})}
+				{cwd && overview?.initialized && (
+					<button
+						type="button"
+						onClick={() => (searchModeOpen ? closeSearch() : openSearch(""))}
+						title="全景搜索（0 Token，Ctrl/Cmd+K）"
+						aria-pressed={searchModeOpen}
+						className={`ml-auto inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-ui-12 font-medium transition-colors ${
+							searchModeOpen
+								? "bg-accent/15 text-accent"
+								: "text-ink-dim hover:bg-hover hover:text-ink"
+						}`}
+					>
+						<SearchIcon size={12} />
+						<span>搜索</span>
+					</button>
+				)}
 			</div>
 
 			{/* 内容视口（含原文核查浮层抽屉） */}
@@ -451,6 +490,8 @@ export function WenyouCanvas() {
 					<div className="flex h-full items-center justify-center text-ui-13 text-ink-dim">
 						正在读取文游工作区…
 					</div>
+				) : searchModeOpen ? (
+					<WenyouSearchPanel />
 				) : (
 					<>
 						{activeTab === "briefing" && <BriefingPanel />}

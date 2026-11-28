@@ -2,6 +2,7 @@ import type { BriefingProgressItem, IntelReliability, RollingLedgerCategory } fr
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { getPi } from "../../api";
 import { fillWenyouPrompt, useWenyouCanvasStore } from "../../stores/wenyou-canvas";
+import { SearchIcon } from "../icons";
 import { NtqqGroupBindDialog } from "./NtqqGroupBindDialog";
 import { formatShortTime, isRemoteCwd, unwrapCwdPath } from "./wenyou-helpers";
 
@@ -188,6 +189,7 @@ export function BriefingPanel() {
 	const lastPullSummary = useWenyouCanvasStore((s) => s.lastPullSummary);
 	const pullQqIncremental = useWenyouCanvasStore((s) => s.pullQqIncremental);
 	const openSourceContext = useWenyouCanvasStore((s) => s.openSourceContext);
+	const openSearch = useWenyouCanvasStore((s) => s.openSearch);
 
 	const [ledgerFilter, setLedgerFilter] = useState<RollingLedgerCategory | "all">("all");
 	const [bindDialogOpen, setBindDialogOpen] = useState(false);
@@ -520,6 +522,33 @@ export function BriefingPanel() {
 									/>
 								</p>
 							</section>
+						</div>
+					) : (overview?.totalEvidenceCount ?? 0) > 0 ? (
+						<div className="flex flex-col items-center justify-center gap-3 py-14 text-center">
+							<span className="rounded-full border border-accent/30 bg-accent/10 px-3 py-1 text-ui-12 font-medium text-accent">
+								已本地入库 {overview?.totalEvidenceCount ?? 0} 条群聊（0 Token）
+							</span>
+							<p className="text-ui-14 font-medium text-ink">尚未发布 AI 局势书，可直接 0 Token 检索原文与概况</p>
+							<p className="max-w-sm text-ui-12 leading-relaxed text-ink-dim">
+								现在无需调用大模型就能搜人名、查裁定、跳长公报或看沙盘；需要跨群整理成局势书时再唤起司命。
+							</p>
+							<div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+								<button
+									type="button"
+									onClick={() => openSearch("")}
+									className="inline-flex items-center gap-1.5 rounded-lg bg-ink px-3.5 py-1.5 text-ui-12 font-medium text-on-ink transition-opacity hover:opacity-90"
+								>
+									<SearchIcon size={12} />
+									<span>搜索群聊与概况（0 Token）</span>
+								</button>
+								<button
+									type="button"
+									onClick={handleGenerateBriefingPrompt}
+									className="rounded-lg border border-border px-3 py-1.5 text-ui-12 text-ink-2 transition-colors hover:bg-hover hover:text-ink"
+								>
+									让司命省流整理局势书
+								</button>
+							</div>
 						</div>
 					) : (
 						<div className="flex flex-col items-center justify-center gap-3 py-14 text-center">
