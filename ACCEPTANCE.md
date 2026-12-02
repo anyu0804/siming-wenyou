@@ -3,9 +3,9 @@
 > 整理：安钰｜覆盖范围：`packages/shared`、`packages/pixi-sandbox`、`packages/desktop`、`packages/backend`、`packages/desktop/resources/ntqq-vfs`
 
 ## 1. 特权协议、路径边界与国策书案验收
-1. **`wenyou-asset://` 路径穿越防护与 CORS / CSP**（`packages/desktop/src/main/wenyou-protocol.ts` + `index.ts`）：
-   - `handleWenyouAssetRequest` 仅放行 `GET` / `HEAD` 且强制 `url.hostname === "vault"`，经 `resolveRealPathInsideWorkspace` 校验真实路径处于工作区内，并拒绝任何以 `private` / `.wenyou` 为根或子段的越权路径；
-   - `Access-Control-Allow-Origin` 放行 `wenyou-sandbox://app`、`file://`、`app://` 及合法 `http:` / `https:` 源（含本机回环与局域网）；CSP `frame-src` 放行 `'self' wenyou-sandbox: http: https:`。
+1. **`wenyou-asset://` 路径穿越防护、工作区白名单与 CORS / CSP**（`packages/desktop/src/main/wenyou-protocol.ts` + `index.ts`）：
+   - `handleWenyouAssetRequest` 仅放行 `GET` / `HEAD` 且强制 `url.hostname === "vault"`，仅允许已登记工作区或合法文游战役目录（根目录含 `manifest.json` 或 `.wenyou`），拒绝非战役任意目录（`403 forbidden asset workspace`），经 `resolveRealPathInsideWorkspace` 校验真实路径处于工作区内，并拒绝任何以 `private` / `.wenyou` 为根或子段的越权路径；
+   - `Access-Control-Allow-Origin` 仅放行 `wenyou-sandbox://app`、`file://`、`app://` 以及本机回环/私有局域网 `http:` / `https:` 源（RFC1918 / `169.254.x` / `*.local`），明确拒绝公网域名；CSP `frame-src` 放行 `'self' wenyou-sandbox: http: https:`。
 2. **文游工具链路、国策 `.docx` 与路径护栏**（`packages/backend/src/wenyou/extension.ts` + `service.ts` + `vault-paths.ts`）：
    - Agent 可直接读写维护工作区内的 `01-设定与国力实册/`、`03-国策与文书/`、`04-编年史与条约/` 与 `manifest.json`，不设拦截钩子阻断常规工具调用；
    - `wenyou_write_policy_docx` 直接生成标准宋体自然段 `.md` + `.docx` 书案（文档作者默认留空，按需透传可选 `author` 参数），严格校验清洗 `serialNo` 并通过 `vault-paths.ts` 核验工作区路径边界；
@@ -13,8 +13,8 @@
 
 ## 2. 桌面端跨世界隔离、图片入沙盘与双向同步验收
 1. **按工作区物理隔离沙盘与防串档**（`AtlasComparePanel.tsx` + `theater-cache.ts` + `bridge.ts`）：
-   - 内置沙盘 URL 携带 `?workspace=<cwd>`，沙盘侧按 `workspace` 哈希隔离 IndexedDB 库名并在桥接载荷回传 `workspaceKey`；切换世界时强制重建沙盘实例、重置待导入引用与自动保存队列，杜绝跨世界写穿 `05-沙盘与图集/active-sandbox.json` 或多世界战区混包；
-   - 沙盘桥接（`wenyou-map-bridge/v1`）接受 `viewer` 可选的 `sync_context` 消息并放行合法 `http:` / `https:`（含局域网）、`file:`、`wenyou-sandbox:`、`app:` 宿主源；删除末战区不会触发旧快照僵尸复活；载入沙盘列表仅展示 `wenyou-project` 完整工程。
+   - 内置沙盘 URL 携带 `?workspace=<cwd>&bridgeToken=<token>`，沙盘侧按 `workspace` 哈希隔离 IndexedDB 库名并在桥接载荷回传 `workspaceKey`；外置 `http(s)` 沙盘仅下发确定性不透明 `workspaceKey`（不外泄本机绝对路径），Agent `open_maps` 仅允许内置源或同源路径（阻止静默劫持外部源）；切换世界时强制重建沙盘实例、重置待导入引用与自动保存队列，杜绝跨世界写穿 `05-沙盘与图集/active-sandbox.json` 或多世界战区混包；
+   - 沙盘桥接（`wenyou-map-bridge/v1`）接受 `viewer` 可选的 `sync_context` 消息，对 `http:` / `https:` 仅放行本机回环与私有局域网（RFC1918 / `169.254.x` / `*.local`），拒绝公网域名；高危控制指令强制校验 `?bridgeToken=`，`http(s)` 态握手前禁止向 `'*'` 广播 `autosave_project`；删除末战区不会触发旧快照僵尸复活；载入沙盘列表仅展示 `wenyou-project` 完整工程。
 2. **前端世界切换无残留与监听无泄漏**：
    - 切换世界时立即刷新或清空右侧工作台状态（局势简报、国策书案预览、`设定与编年史` 只读速览及沙盘图集）；
    - `SessionTabBar` 横向滚轮回调 `ref` 正确返回卸载函数零监听器泄漏。

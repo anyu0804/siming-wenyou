@@ -220,14 +220,14 @@ beforeEach(() => {
 	piMocks.wenyouNtqqGetStatus.mockResolvedValue(makeSnapshot(true));
 	piMocks.wenyouNtqqListGroups.mockResolvedValue({
 		groups: [
-			{ groupId: "951594174", groupName: "顺唐文游主群" },
-			{ groupId: "778445673", groupName: "威尼西亚内阁" },
+			{ groupId: "100000001", groupName: "示例推演主群" },
+			{ groupId: "100000002", groupName: "示例内阁" },
 		],
 		elapsedMs: 12,
 	});
 	piMocks.wenyouNtqqSaveCampaignBindings.mockImplementation(async ({ bindings }) => bindings);
 	piMocks.wenyouNtqqSyncCampaign.mockResolvedValue({
-		cwd: "C:\\mock\\.wenyou-pro\\worlds\\顺唐文游主群",
+		cwd: "C:\\mock\\.wenyou-pro\\worlds\\示例推演主群",
 		newlyIngested: 42,
 		skippedDuplicates: 0,
 		totalEvidenceCount: 42,
@@ -243,7 +243,7 @@ beforeEach(() => {
 	execMocks.wenyouInitCampaign.mockImplementation(async ({ cwd, worldTitle }) =>
 		makeOverview(cwd, worldTitle ?? "新建文游世界"),
 	);
-	execMocks.wenyouGetOverview.mockImplementation(async ({ cwd }) => makeOverview(cwd, "顺唐文游主群"));
+	execMocks.wenyouGetOverview.mockImplementation(async ({ cwd }) => makeOverview(cwd, "示例推演主群"));
 	execMocks.wenyouPullQq.mockImplementation(async ({ cwd }) => ({
 		cwd,
 		newlyIngested: 0,
@@ -258,8 +258,8 @@ beforeEach(() => {
 		meaningfulEvidenceCount: 28,
 		groups: [
 			{
-				groupId: "951594174",
-				groupName: "顺唐文游主群",
+				groupId: "100000001",
+				groupName: "示例推演主群",
 				role: "main",
 				totalCount: 42,
 				meaningfulCount: 28,
@@ -282,7 +282,7 @@ beforeEach(() => {
 		estimatedTokensOai: 4100,
 		groupWatermarks: [],
 		digestId: "dg-20260410-01",
-		digestText: "[951594174-aaaa1111] 裁判：第一回合开局，顺唐据守关中。",
+		digestText: "[100000001-aaaa1111] 裁判：第一回合开局，示例政权据守关中。",
 	}));
 	execMocks.prompt.mockResolvedValue(undefined);
 
@@ -323,7 +323,7 @@ describe("CreateWorldDialog", () => {
 
 		const dialog = document.body.querySelector('[role="dialog"]');
 		expect(dialog).not.toBeNull();
-		expect(dialog?.textContent).toContain("顺唐文游主群");
+		expect(dialog?.textContent).toContain("示例推演主群");
 		expect(dialog?.textContent).toContain("本地同步只读 QQ 0 Token");
 		expect(dialog?.textContent).toContain("500 条（快扫）");
 		expect(dialog?.textContent).toContain("2,000 条（常规）");
@@ -337,7 +337,7 @@ describe("CreateWorldDialog", () => {
 		});
 
 		const titleInput = dialog?.querySelector<HTMLInputElement>('input[placeholder*="留空则自动使用主群名"]');
-		expect(titleInput?.value).toBe("顺唐文游主群");
+		expect(titleInput?.value).toBe("示例推演主群");
 
 		const submitBtn = [...(dialog?.querySelectorAll("button") ?? [])].find(
 			(b) => b.textContent === "创建并省流建档",
@@ -348,34 +348,34 @@ describe("CreateWorldDialog", () => {
 			submitBtn?.click();
 		});
 
-		expect(piMocks.wenyouCreateWorldDir).toHaveBeenCalledWith({ worldTitle: "顺唐文游主群" });
+		expect(piMocks.wenyouCreateWorldDir).toHaveBeenCalledWith({ worldTitle: "示例推演主群" });
 		expect(execMocks.wenyouInitCampaign).toHaveBeenCalledWith({
-			cwd: "C:\\mock\\.wenyou-pro\\worlds\\顺唐文游主群",
-			worldTitle: "顺唐文游主群",
+			cwd: "C:\\mock\\.wenyou-pro\\worlds\\示例推演主群",
+			worldTitle: "示例推演主群",
 			currentEra: "起始建档",
 		});
-		expect(projectsMocks.addKnownProject).toHaveBeenCalledWith("C:\\mock\\.wenyou-pro\\worlds\\顺唐文游主群");
+		expect(projectsMocks.addKnownProject).toHaveBeenCalledWith("C:\\mock\\.wenyou-pro\\worlds\\示例推演主群");
 		expect(piMocks.wenyouNtqqSaveCampaignBindings).toHaveBeenCalledWith({
-			cwd: "C:\\mock\\.wenyou-pro\\worlds\\顺唐文游主群",
-			bindings: [{ groupId: "951594174", groupName: "顺唐文游主群", role: "main" }],
+			cwd: "C:\\mock\\.wenyou-pro\\worlds\\示例推演主群",
+			bindings: [{ groupId: "100000001", groupName: "示例推演主群", role: "main" }],
 		});
 		expect(piMocks.wenyouNtqqSyncCampaign).toHaveBeenCalledWith({
-			cwd: "C:\\mock\\.wenyou-pro\\worlds\\顺唐文游主群",
+			cwd: "C:\\mock\\.wenyou-pro\\worlds\\示例推演主群",
 			limit: 500,
 		});
 		expect(execMocks.wenyouPullQq).toHaveBeenCalledWith({
-			cwd: "C:\\mock\\.wenyou-pro\\worlds\\顺唐文游主群",
+			cwd: "C:\\mock\\.wenyou-pro\\worlds\\示例推演主群",
 			skipNtqq: true,
 		});
 		expect(execMocks.wenyouBuildBootstrapDigest).toHaveBeenCalledWith({
-			cwd: "C:\\mock\\.wenyou-pro\\worlds\\顺唐文游主群",
+			cwd: "C:\\mock\\.wenyou-pro\\worlds\\示例推演主群",
 			mode: "light",
 		});
 		expect(sessionsState.createSession).toHaveBeenCalledTimes(1);
 		expect(execMocks.prompt).toHaveBeenCalledTimes(1);
 		const sentPrompt = execMocks.prompt.mock.calls[0]?.[0]?.text ?? "";
-		expect(sentPrompt).toContain("顺唐文游主群");
-		expect(sentPrompt).toContain("951594174");
+		expect(sentPrompt).toContain("示例推演主群");
+		expect(sentPrompt).toContain("100000001");
 		expect(sentPrompt).toContain("dg-20260410-01");
 		expect(sentPrompt).toContain("无需再重复调用 wenyou_pull_qq 循环拉取");
 		expect(sentPrompt).toContain("wenyou_publish_briefing");
@@ -429,17 +429,17 @@ describe("CreateWorldDialog", () => {
 		});
 
 		expect(piMocks.wenyouNtqqSyncCampaign).toHaveBeenCalledWith({
-			cwd: "C:\\mock\\.wenyou-pro\\worlds\\顺唐文游主群",
+			cwd: "C:\\mock\\.wenyou-pro\\worlds\\示例推演主群",
 			limit: 500,
 			since: "2026-04-05",
 		});
 		expect(execMocks.wenyouPullQq).toHaveBeenCalledWith({
-			cwd: "C:\\mock\\.wenyou-pro\\worlds\\顺唐文游主群",
+			cwd: "C:\\mock\\.wenyou-pro\\worlds\\示例推演主群",
 			since: "2026-04-05",
 			skipNtqq: true,
 		});
 		expect(execMocks.wenyouGetLocalStats).toHaveBeenCalledWith({
-			cwd: "C:\\mock\\.wenyou-pro\\worlds\\顺唐文游主群",
+			cwd: "C:\\mock\\.wenyou-pro\\worlds\\示例推演主群",
 			since: "2026-04-05",
 		});
 		expect(execMocks.wenyouBuildBootstrapDigest).not.toHaveBeenCalled();
@@ -498,7 +498,7 @@ describe("CreateWorldDialog", () => {
 		});
 
 		expect(execMocks.wenyouBuildBootstrapDigest).toHaveBeenCalledWith({
-			cwd: "C:\\mock\\.wenyou-pro\\worlds\\顺唐文游主群",
+			cwd: "C:\\mock\\.wenyou-pro\\worlds\\示例推演主群",
 			mode: "heavy",
 		});
 		expect(sessionsState.createSession).not.toHaveBeenCalled();
@@ -550,7 +550,7 @@ describe("CreateWorldDialog", () => {
 
 		// 输入合法群号但故意不点「添加」，直接点创建并省流建档
 		await act(async () => {
-			setInputValue(gidInput!, "1129584655");
+			setInputValue(gidInput!, "100000003");
 		});
 		const submitBtn = [...(dialog?.querySelectorAll("button") ?? [])].find(
 			(b) => b.textContent === "创建并省流建档",
@@ -562,7 +562,7 @@ describe("CreateWorldDialog", () => {
 
 		expect(piMocks.wenyouNtqqSaveCampaignBindings).toHaveBeenCalledWith({
 			cwd: expect.any(String),
-			bindings: [{ groupId: "1129584655", groupName: "1129584655", role: "main" }],
+			bindings: [{ groupId: "100000003", groupName: "100000003", role: "main" }],
 		});
 		expect(piMocks.wenyouNtqqSyncCampaign).not.toHaveBeenCalled();
 		expect(execMocks.wenyouPullQq).toHaveBeenCalledWith({
@@ -613,7 +613,7 @@ describe("CreateWorldDialog", () => {
 		});
 
 		expect(piMocks.wenyouNtqqSyncCampaign).toHaveBeenCalledWith({
-			cwd: "C:\\mock\\.wenyou-pro\\worlds\\顺唐文游主群",
+			cwd: "C:\\mock\\.wenyou-pro\\worlds\\示例推演主群",
 			limit: 20000,
 		});
 	});
@@ -758,7 +758,7 @@ describe("CreateWorldDialog", () => {
 
 		expect(piMocks.wenyouNtqqSaveCampaignBindings).toHaveBeenCalledWith({
 			cwd: expect.any(String),
-			bindings: [{ groupId: "951594174", groupName: "顺唐文游主群", role: "cabinet" }],
+			bindings: [{ groupId: "100000001", groupName: "示例推演主群", role: "cabinet" }],
 		});
 		const savedBinding = piMocks.wenyouNtqqSaveCampaignBindings.mock.calls[0]?.[0]?.bindings[0];
 		expect(savedBinding).not.toHaveProperty("visibility");
@@ -793,7 +793,7 @@ describe("CreateWorldDialog", () => {
 describe("NtqqGroupBindDialog 日期抽取与 Token 预估", () => {
 	it("支持自选开局日期透传 since 给 wenyouNtqqSyncCampaign，并展示 wenyouPreviewDigest 实时 Token 预估", async () => {
 		piMocks.wenyouNtqqGetCampaignBindings.mockResolvedValueOnce([
-			{ groupId: "951594174", groupName: "顺唐文游主群", role: "main" },
+			{ groupId: "100000001", groupName: "示例推演主群", role: "main" },
 		]);
 		execMocks.getModelPrefs.mockResolvedValue({ hiddenModels: {}, subagentModels: {} });
 		execMocks.wenyouPreviewDigest.mockImplementation(async ({ mode, since }) => ({

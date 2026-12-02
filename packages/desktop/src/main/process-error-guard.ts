@@ -8,6 +8,7 @@
  */
 
 export interface ErrorGuardLogger {
+	debug?(message: string, ...args: unknown[]): void;
 	info(message: string, ...args: unknown[]): void;
 	warn(message: string, ...args: unknown[]): void;
 	error(message: string, ...args: unknown[]): void;
@@ -229,10 +230,29 @@ function removeProcessListener(
 	}
 }
 
+/** 判定是否为正常取消操作产生的 AbortError（避免将其记为主进程错误噪音） */
+export function isAbortNoise(error: unknown): boolean {
+	if (error instanceof Error) {
+		return (
+			error.name === "AbortError" ||
+			error.message.includes("aborted") ||
+			error.message.includes("Operation aborted")
+		);
+	}
+	if (error && typeof error === "object") {
+		const record = error as { name?: unknown; message?: unknown };
+		const name = typeof record.name === "string" ? record.name : "";
+		const message = typeof record.message === "string" ? record.message : "";
+		return name === "AbortError" || message.includes("aborted") || message.includes("Operation aborted");
+	}
+	return false;
+}
+
 /**
  * 安装主进程全局异常守卫（幂等）：
  * - 拦截 dialog.showErrorBox，阻止 Electron 弹出阻塞式原生报错弹窗；
- * - 注册 process uncaughtException / unhandledRejection 处理器并按签名做时间窗去重汇总。
+ * - 注册 process uncaughtException / unhandledRejection 处理器并按签名做时间窗去重汇总；
+ * - 正常取消操作产生的 AbortError 降级为 debug 日志，不污染错误日志。
  */
 export function installMainProcessErrorGuard(deps: MainProcessErrorGuardDeps): MainProcessErrorGuardHandle {
 	const proc: ProcessErrorEmitterLike = deps.process ?? process;
@@ -315,6 +335,10 @@ export function installMainProcessErrorGuard(deps: MainProcessErrorGuardDeps): M
 	};
 
 	const onUncaughtException = (error: Error, origin?: string): void => {
+		if (isAbortNoise(error)) {
+			log.debug?.("ignored AbortError uncaughtException", formatErrorPayload(error, origin));
+			return;
+		}
 		const signature = buildErrorSignature(error);
 		observe("uncaughtException", signature, () => {
 			log.error("uncaughtException", formatErrorPayload(error, origin));
@@ -322,6 +346,10 @@ export function installMainProcessErrorGuard(deps: MainProcessErrorGuardDeps): M
 	};
 
 	const onUnhandledRejection = (reason: unknown): void => {
+		if (isAbortNoise(reason)) {
+			log.debug?.("ignored AbortError unhandledRejection", formatErrorPayload(reason));
+			return;
+		}
 		const signature = buildErrorSignature(reason);
 		observe("unhandledRejection", signature, () => {
 			log.error("unhandledRejection", formatErrorPayload(reason));

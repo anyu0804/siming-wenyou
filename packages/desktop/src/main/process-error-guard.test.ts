@@ -324,4 +324,31 @@ describe("installMainProcessErrorGuard", () => {
 		expect(proc.listenerCount("uncaughtException")).toBe(1);
 		expect(() => guard.dispose()).not.toThrow();
 	});
+
+	it("正常取消产生的 AbortError 降级为 debug 日志，不污染 error 日志与重复汇总", () => {
+		const proc = new EventEmitter();
+		const debug = vi.fn();
+		const log = { ...createFakeLogger(), debug };
+
+		const guard = installMainProcessErrorGuard({
+			process: proc,
+			log,
+			autoFlush: false,
+		});
+
+		const abortByName = new Error("user cancelled");
+		abortByName.name = "AbortError";
+		const abortByMsg = new Error("Operation aborted by caller");
+		const abortLike = { name: "AbortError", message: "aborted" };
+
+		proc.emit("uncaughtException", abortByName, "uncaughtException");
+		proc.emit("unhandledRejection", abortByMsg, Promise.resolve());
+		proc.emit("unhandledRejection", abortLike, Promise.resolve());
+
+		expect(log.error).not.toHaveBeenCalled();
+		expect(debug).toHaveBeenCalledTimes(3);
+		expect(guard.flush({ force: true })).toEqual([]);
+
+		guard.dispose();
+	});
 });

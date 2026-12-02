@@ -91,7 +91,7 @@ function makeOverview(totalEvidenceCount = 128): WenyouWorkspaceOverview {
 		cwd: "/mock/world",
 		initialized: true,
 		worldId: "world-search-1",
-		worldTitle: "顺唐文游",
+		worldTitle: "示例推演",
 		currentEra: "开元初年",
 		cursors: [],
 		totalEvidenceCount,
@@ -128,15 +128,15 @@ beforeEach(() => {
 
 	execMocks.wenyouGetOverview.mockResolvedValue(makeOverview(128));
 	execMocks.wenyouLookupSource.mockResolvedValue({
-		targetSourceId: "951594174-aaaa1111",
-		groupId: "951594174",
-		groupName: "顺唐文游主群",
+		targetSourceId: "100000001-aaaa1111",
+		groupId: "100000001",
+		groupName: "示例推演主群",
 		targetIndex: 0,
 		messages: [
 			{
-				sourceId: "951594174-aaaa1111",
-				groupId: "951594174",
-				groupName: "顺唐文游主群",
+				sourceId: "100000001-aaaa1111",
+				groupId: "100000001",
+				groupName: "示例推演主群",
 				sender: "裁判甲",
 				timestamp: "2026-04-08T12:00:00Z",
 				text: "【第一回合公报】关中粮价平稳，威尼斯商船抵港。",
@@ -151,8 +151,8 @@ beforeEach(() => {
 		meaningfulEvidenceCount: 76,
 		groups: [
 			{
-				groupId: "951594174",
-				groupName: "顺唐文游主群",
+				groupId: "100000001",
+				groupName: "示例推演主群",
 				role: "main",
 				totalCount: 98,
 				meaningfulCount: 60,
@@ -160,7 +160,7 @@ beforeEach(() => {
 				latestTimestamp: "2026-04-10T18:00:00Z",
 			},
 			{
-				groupId: "778445673",
+				groupId: "100000002",
 				groupName: "内阁密群",
 				role: "cabinet",
 				totalCount: 30,
@@ -175,9 +175,9 @@ beforeEach(() => {
 		],
 		topBulletins: [
 			{
-				sourceId: "951594174-aaaa1111",
-				groupId: "951594174",
-				groupName: "顺唐文游主群",
+				sourceId: "100000001-aaaa1111",
+				groupId: "100000001",
+				groupName: "示例推演主群",
 				sender: "裁判甲",
 				timestamp: "2026-04-08T12:00:00Z",
 				charCount: 420,
@@ -195,10 +195,10 @@ beforeEach(() => {
 				id: "hit-ev-1",
 				category: "evidence",
 				title: "裁判甲",
-				subtitle: "顺唐文游主群",
+				subtitle: "示例推演主群",
 				snippet: "威尼斯商船已抵达泉州港，带来银币三万枚。",
 				timestamp: "2026-04-08T12:00:00Z",
-				sourceId: "951594174-aaaa1111",
+				sourceId: "100000001-aaaa1111",
 			},
 			{
 				id: "hit-br-1",
@@ -295,7 +295,7 @@ describe("WenyouSearchPanel", () => {
 		});
 		expect(execMocks.wenyouLookupSource).toHaveBeenCalledWith({
 			cwd: "/mock/world",
-			sourceId: "951594174-aaaa1111",
+			sourceId: "100000001-aaaa1111",
 			window: 30,
 		});
 		expect(useWenyouCanvasStore.getState().sourceDrawer.open).toBe(true);
@@ -369,7 +369,7 @@ describe("WenyouSearchPanel", () => {
 		expect(draftMocks.updateDraft).toHaveBeenCalledTimes(1);
 		const updater = draftMocks.updateDraft.mock.calls[0]?.[1] as (e: unknown) => { text: string };
 		const drafted = updater({});
-		expect(drafted.text).toContain("[951594174-aaaa1111]");
+		expect(drafted.text).toContain("[100000001-aaaa1111]");
 
 		// 3. 点击设定命中 -> 关闭搜索并切到 archive-export
 		const canonBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("海贸实册"));
@@ -480,7 +480,7 @@ describe("WenyouSearchPanel", () => {
 		// 原文抽屉打开时按 Escape 只关原文抽屉、不误退搜索模式
 		await act(async () => {
 			useWenyouCanvasStore.setState((s) => ({
-				sourceDrawer: { ...s.sourceDrawer, open: true, sourceId: "951594174-aaaa1111" },
+				sourceDrawer: { ...s.sourceDrawer, open: true, sourceId: "100000001-aaaa1111" },
 			}));
 		});
 		await act(async () => {

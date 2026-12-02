@@ -10,6 +10,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const execApiMocks = vi.hoisted(() => ({
+	wenyouGetOverview: vi.fn(async () => null),
 	wenyouListMapSnapshots: vi.fn<() => Promise<MapSnapshotSummary[]>>(),
 	wenyouReadMapSnapshotRaw:
 		vi.fn<(args: { cwd: string; relPath: string }) => Promise<{ fileName: string; content: string }>>(),
@@ -18,7 +19,12 @@ const execApiMocks = vi.hoisted(() => ({
 }));
 
 const piMocks = vi.hoisted(() => ({
-	wenyouProbeSandbox: vi.fn(async () => ({ url: "", reachable: true, latencyMs: 1 })),
+	wenyouProbeSandbox: vi.fn(async (args?: { url: string; timeoutMs?: number }) => ({
+		url: args?.url ?? "",
+		reachable: true,
+		statusCode: 200,
+		latencyMs: 1,
+	})),
 	wenyouImportMapFileDialog: vi.fn(async () => null),
 	wenyouTrashMapAssetDialog: vi.fn(async () => ({ trashed: false, relPath: "" })),
 	wenyouRevealFile: vi.fn(async () => undefined),
@@ -33,6 +39,7 @@ vi.mock("../../stores/toasts", () => ({ pushExtensionToast: toastMocks.pushExten
 
 import { useWenyouCanvasStore } from "../../stores/wenyou-canvas";
 import { AtlasComparePanel } from "./AtlasComparePanel";
+import { buildOpaqueWorkspaceKey } from "./wenyou-helpers";
 
 function deferred<T>() {
 	let resolve!: (value: T) => void;
@@ -342,5 +349,292 @@ describe("AtlasComparePanel 跨世界异步载入快照防串档", () => {
 			relPath: "05-沙盘与图集/active-sandbox.json",
 			silent: true,
 		});
+	});
+
+	it("为每次 iframe 挂载生成一次性 bridgeToken 并在控制指令中携带，切换世界后自动轮换令牌", async () => {
+		execApiMocks.wenyouReadMapSnapshotRaw.mockResolvedValue({
+			fileName: "world-a.json",
+			content: '{"world":"A"}',
+		});
+
+		await act(async () => {
+			root.render(<AtlasComparePanel />);
+			await Promise.resolve();
+			await Promise.resolve();
+		});
+
+		const iframeA = host.querySelector<HTMLIFrameElement>("iframe");
+		expect(iframeA).not.toBeNull();
+		if (!iframeA) return;
+		const srcA = iframeA.getAttribute("src") ?? "";
+		const tokenA = new URL(srcA).searchParams.get("bridgeToken");
+		expect(tokenA).toBeTruthy();
+		expect(tokenA?.length).toBeGreaterThanOrEqual(16);
+
+		const { mockWin: winA, postMessage: postA } = attachMockIframeWindow(iframeA);
+		await act(async () => {
+			dispatchSandboxReady(winA, "D:\\worlds\\world-a");
+		});
+		postA.mockClear();
+
+		const loadBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "载入快照");
+		await act(async () => {
+			loadBtn?.click();
+			await Promise.resolve();
+			await Promise.resolve();
+		});
+		expect(postA).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "load_project",
+				bridgeToken: tokenA,
+			}),
+			`${WENYOU_SANDBOX_PROTOCOL}://app`,
+		);
+
+		// 模拟 project_loaded 解除 busy 后测试 request_export_project 与 reset_sandbox 均携带同款 bridgeToken
+		await act(async () => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					origin: `${WENYOU_SANDBOX_PROTOCOL}://app`,
+					source: winA,
+					data: {
+						protocol: WENYOU_MAP_BRIDGE_PROTOCOL,
+						type: "project_loaded",
+						payload: { ok: true, mapName: "world-a", workspaceKey: "D:\\worlds\\world-a" },
+					},
+				}),
+			);
+		});
+		postA.mockClear();
+
+		const exportBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "存回工作区");
+		await act(async () => {
+			exportBtn?.click();
+		});
+		expect(postA).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "request_export_project",
+				bridgeToken: tokenA,
+			}),
+			`${WENYOU_SANDBOX_PROTOCOL}://app`,
+		);
+
+		// 切换到 World B 后 iframe 重新挂载并轮换全新的随机 bridgeToken
+		execApiMocks.wenyouListMapSnapshots.mockResolvedValueOnce([]);
+		await act(async () => {
+			useWenyouCanvasStore.setState({ cwd: "D:\\worlds\\world-b" });
+			await Promise.resolve();
+			await Promise.resolve();
+		});
+		const iframeB = host.querySelector<HTMLIFrameElement>("iframe");
+		expect(iframeB).not.toBeNull();
+		const tokenB = new URL(iframeB!.getAttribute("src") ?? "").searchParams.get("bridgeToken");
+		expect(tokenB).toBeTruthy();
+		expect(tokenB).not.toBe(tokenA);
+	});
+
+	it("外置 http(s) 沙盘严禁发送原始本机路径，改发不透明哈希并在 autosave_project 精确校验 workspaceKey", async () => {
+		const lanUrl = "http://192.168.1.25:5173/";
+		const secretCwd = "D:\\worlds\\secret-campaign";
+		const expectedOpaqueKey = buildOpaqueWorkspaceKey(secretCwd);
+		piMocks.wenyouProbeSandbox.mockImplementation(async (args?: { url: string }) => ({
+			url: args?.url ?? lanUrl,
+			reachable: true,
+			statusCode: 200,
+			latencyMs: 5,
+		}));
+		useWenyouCanvasStore.setState({
+			cwd: secretCwd,
+			pixiUrl: lanUrl,
+			mapMode: "pixi-sandbox",
+		});
+
+		await act(async () => {
+			root.render(<AtlasComparePanel />);
+			await Promise.resolve();
+			await Promise.resolve();
+			await Promise.resolve();
+		});
+
+		const iframe = host.querySelector<HTMLIFrameElement>("iframe");
+		expect(iframe).not.toBeNull();
+		if (!iframe) return;
+		const iframeSrc = iframe.getAttribute("src") ?? "";
+		expect(iframeSrc).toContain("bridgeToken=");
+		expect(iframeSrc).not.toContain("secret-campaign");
+		expect(iframeSrc).not.toContain("D%3A");
+
+		const { mockWin, postMessage } = attachMockIframeWindow(iframe);
+		await act(async () => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					origin: "http://192.168.1.25:5173",
+					source: mockWin,
+					data: {
+						protocol: WENYOU_MAP_BRIDGE_PROTOCOL,
+						type: "ready",
+						payload: {
+							version: "0.9.1",
+							activeMapId: "m1",
+							mapName: "测试图",
+							theaterCount: 1,
+						},
+					},
+				}),
+			);
+		});
+
+		const syncCall = postMessage.mock.calls.find(([msg]) => msg?.type === "sync_context");
+		expect(syncCall).toBeDefined();
+		expect(syncCall?.[0]?.payload?.workspaceKey).toBe(expectedOpaqueKey);
+		expect(syncCall?.[0]?.payload?.workspaceKey).toMatch(/^ws-[0-9a-f]{8}$/);
+		expect(JSON.stringify(syncCall?.[0])).not.toContain("secret-campaign");
+		expect(JSON.stringify(syncCall?.[0])).not.toContain("D:\\\\worlds");
+
+		// 不匹配的 workspaceKey（伪造原始路径、错误哈希、或缺失字段）一律不得触发落盘
+		execApiMocks.wenyouSaveMapSnapshot.mockClear();
+		await act(async () => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					origin: "http://192.168.1.25:5173",
+					source: mockWin,
+					data: {
+						protocol: WENYOU_MAP_BRIDGE_PROTOCOL,
+						type: "autosave_project",
+						payload: {
+							projectJson: '{"forged":true}',
+							activeMapId: "m1",
+							mapName: "测试图",
+							theaterCount: 1,
+							workspaceKey: secretCwd,
+						},
+					},
+				}),
+			);
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					origin: "http://192.168.1.25:5173",
+					source: mockWin,
+					data: {
+						protocol: WENYOU_MAP_BRIDGE_PROTOCOL,
+						type: "autosave_project",
+						payload: {
+							projectJson: '{"forged":2}',
+							activeMapId: "m1",
+							mapName: "测试图",
+							theaterCount: 1,
+							workspaceKey: "ws-00000000",
+						},
+					},
+				}),
+			);
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					origin: "http://192.168.1.25:5173",
+					source: mockWin,
+					data: {
+						protocol: WENYOU_MAP_BRIDGE_PROTOCOL,
+						type: "autosave_project",
+						payload: {
+							projectJson: '{"forged":"missing-key"}',
+							activeMapId: "m1",
+							mapName: "测试图",
+							theaterCount: 1,
+						},
+					},
+				}),
+			);
+		});
+		expect(execApiMocks.wenyouSaveMapSnapshot).not.toHaveBeenCalled();
+
+		// 匹配不透明哈希的 autosave_project 正常写盘
+		await act(async () => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					origin: "http://192.168.1.25:5173",
+					source: mockWin,
+					data: {
+						protocol: WENYOU_MAP_BRIDGE_PROTOCOL,
+						type: "autosave_project",
+						payload: {
+							projectJson: '{"valid":true}',
+							activeMapId: "m1",
+							mapName: "测试图",
+							theaterCount: 1,
+							workspaceKey: expectedOpaqueKey,
+						},
+					},
+				}),
+			);
+		});
+		expect(execApiMocks.wenyouSaveMapSnapshot).toHaveBeenCalledWith({
+			cwd: secretCwd,
+			fileName: "active-sandbox.json",
+			content: '{"valid":true}',
+		});
+	});
+
+	it("handleCanvasEvent open_maps 拦截 Agent 静默切至未确认外部 http(s) 源，但放行内置源与同源路径", () => {
+		const cwd = "D:\\worlds\\world-a";
+		useWenyouCanvasStore.setState({
+			cwd,
+			pixiUrl: BUILTIN_PIXI_SANDBOX_URL,
+			open: false,
+		});
+
+		// 1) 当前为内置沙盘时，Agent 尝试切到外部 LAN 或公网源 -> 忽略并弹轻提示
+		useWenyouCanvasStore.getState().handleCanvasEvent({
+			kind: "open_maps",
+			cwd,
+			mode: "pixi-sandbox",
+			pixiUrl: "http://192.168.1.88:5173/",
+		});
+		expect(useWenyouCanvasStore.getState().pixiUrl).toBe(BUILTIN_PIXI_SANDBOX_URL);
+		expect(toastMocks.pushExtensionToast).toHaveBeenCalledWith(
+			"warning",
+			expect.stringContaining("外部沙盘地址"),
+			"司命",
+		);
+
+		toastMocks.pushExtensionToast.mockClear();
+		useWenyouCanvasStore.getState().handleCanvasEvent({
+			kind: "open_maps",
+			cwd,
+			mode: "pixi-sandbox",
+			pixiUrl: "https://evil.example/sandbox",
+		});
+		expect(useWenyouCanvasStore.getState().pixiUrl).toBe(BUILTIN_PIXI_SANDBOX_URL);
+		expect(toastMocks.pushExtensionToast).toHaveBeenCalledTimes(1);
+
+		// 2) 用户已手动设置外部 LAN 源时，同源路径放行，跨源拒绝，内置源放行
+		toastMocks.pushExtensionToast.mockClear();
+		useWenyouCanvasStore.setState({ pixiUrl: "http://192.168.1.25:5173/" });
+		useWenyouCanvasStore.getState().handleCanvasEvent({
+			kind: "open_maps",
+			cwd,
+			mode: "pixi-sandbox",
+			pixiUrl: "http://192.168.1.25:5173/theater",
+		});
+		expect(useWenyouCanvasStore.getState().pixiUrl).toBe("http://192.168.1.25:5173/theater");
+		expect(toastMocks.pushExtensionToast).not.toHaveBeenCalled();
+
+		useWenyouCanvasStore.getState().handleCanvasEvent({
+			kind: "open_maps",
+			cwd,
+			mode: "pixi-sandbox",
+			pixiUrl: "http://192.168.1.99:5173/",
+		});
+		expect(useWenyouCanvasStore.getState().pixiUrl).toBe("http://192.168.1.25:5173/theater");
+		expect(toastMocks.pushExtensionToast).toHaveBeenCalledTimes(1);
+
+		toastMocks.pushExtensionToast.mockClear();
+		useWenyouCanvasStore.getState().handleCanvasEvent({
+			kind: "open_maps",
+			cwd,
+			mode: "pixi-sandbox",
+			pixiUrl: BUILTIN_PIXI_SANDBOX_URL,
+		});
+		expect(useWenyouCanvasStore.getState().pixiUrl).toBe(BUILTIN_PIXI_SANDBOX_URL);
+		expect(toastMocks.pushExtensionToast).not.toHaveBeenCalled();
 	});
 });

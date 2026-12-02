@@ -666,4 +666,102 @@ print(json.dumps({
 		expect(rendered.imgNone).not.toContain("None");
 		expect(rendered.stkNone).not.toContain("None");
 	});
+
+	it("paged_query_desc 遇到坏页时收缩至 batch == 1 逐行跨过并找回紧邻正常记录且输出跳过告警（不再整批跳 8 行）", () => {
+		const dir = makeTempDir("wenyou-rc15-desc-corrupt-");
+		const dbPath = join(dir, "desc_corrupt.db");
+
+		const res = runPythonJson<{
+			rowIds: string[];
+			observedBatches: number[];
+			logMessages: string[];
+		}>(
+			`
+import contextlib, json, sqlite3, sys
+from unittest.mock import patch
+sys.path.insert(0, sys.argv[1])
+import wenyou_read as reader
+${SEED_MODERN_DB_PY}
+
+db = sys.argv[2]
+with contextlib.closing(sqlite3.connect(db)) as conn:
+    conn.executescript('''
+        CREATE TABLE group_msg_table (
+            "40001" INTEGER PRIMARY KEY,
+            "40002" INTEGER,
+            "40003" INTEGER,
+            "40027" INTEGER,
+            "40030" INTEGER,
+            "40033" INTEGER,
+            "40050" INTEGER,
+            "40058" INTEGER,
+            "40800" BLOB
+        );
+    ''')
+    rows = [
+        (rid, 1, rid, 10001, 10001, 20001, 1795670000 + rid, 1795651200, text_blob(f"消息-{rid}"))
+        for rid in range(101, 113)
+    ]
+    conn.executemany(
+        'INSERT INTO group_msg_table ("40001","40002","40003","40027","40030","40033","40050","40058","40800") '
+        'VALUES (?,?,?,?,?,?,?,?,?)',
+        rows,
+    )
+    conn.commit()
+
+class CorruptDescPageConn:
+    """Wrap a real SQLite connection and simulate a corrupt page at rowid 108 during reverse paging."""
+    def __init__(self, inner):
+        self._inner = inner
+        self._corrupt_rid = 108
+        self.observed_batches = []
+
+    def execute(self, sql, params=()):
+        if "WHERE rowid <= ?" in sql:
+            _last, batch = params
+            self.observed_batches.append(batch)
+            rows = self._inner.execute(sql, params).fetchall()
+            if any(r[0] == self._corrupt_rid for r in rows):
+                raise sqlite3.DatabaseError("database disk image is malformed")
+            class _Cur:
+                def fetchall(self_cur):
+                    return rows
+            return _Cur()
+        return self._inner.execute(sql, params)
+
+    def rollback(self):
+        return self._inner.rollback()
+
+captured_logs = []
+with contextlib.closing(reader.open_readonly(db)) as conn:
+    corrupt_conn = CorruptDescPageConn(conn)
+    with patch.object(reader, "log", side_effect=lambda msg: captured_logs.append(str(msg))):
+        out = reader.paged_query_desc(corrupt_conn, "group_msg_table", 10001, limit=50)
+
+print(json.dumps({
+    "rowIds": [str(r[0]) for r in out],
+    "observedBatches": corrupt_conn.observed_batches,
+    "logMessages": captured_logs,
+}, ensure_ascii=False))
+`,
+			[dbPath],
+		);
+
+		// 坏页仅在 rowid 108：紧邻的 109 与 107..101 必须全部找回，绝不能被旧逻辑 last -= batch (>=8) 整批跳丢
+		expect(res.rowIds).toEqual([
+			"112",
+			"111",
+			"110",
+			"109",
+			"107",
+			"106",
+			"105",
+			"104",
+			"103",
+			"102",
+			"101",
+		]);
+		expect(res.observedBatches).toContain(1);
+		expect(res.logMessages.some((msg) => msg.includes("跳过 1"))).toBe(true);
+	});
 });

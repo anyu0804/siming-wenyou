@@ -12,6 +12,7 @@ import {
 	WINDOW_MIN_HEIGHT,
 	WINDOW_MIN_WIDTH,
 } from "./window-bounds";
+import { lockWindowZoom } from "./window-zoom";
 
 const __dirname = import.meta.dirname;
 
@@ -187,6 +188,7 @@ export function createWindow(
 		},
 	});
 
+	lockWindowZoom(window);
 	attachComposerEditMenu(window);
 	window.on("ready-to-show", () => {
 		if (window.isDestroyed()) return;

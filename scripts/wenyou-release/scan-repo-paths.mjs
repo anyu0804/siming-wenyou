@@ -101,8 +101,8 @@ export const ALLOWED_TEST_FIXTURE_USER_SEGMENTS = new Set([
 const TEST_FILE_PATTERN =
 	/(?:^|\/)(?:test|tests|__tests__)\/|\.(?:test|spec)\.[cm]?[jt]sx?$/i;
 
-// Narrow allowlist for upstream Percho UI input placeholder example (placeholder="/home/user/project").
-const UPSTREAM_UI_PLACEHOLDER_PREFIX_PATTERN = /\bplaceholder\s*=\s*["']$/;
+// Narrow allowlist for upstream Percho UI input placeholder example (placeholder="/home/user/project" or compiled JSX placeholder:"/home/user/project").
+const UPSTREAM_UI_PLACEHOLDER_PREFIX_PATTERN = /\bplaceholder\s*[:=]\s*["']$/;
 
 function normalizeSlashes(value) {
 	return String(value).replaceAll("\\", "/");

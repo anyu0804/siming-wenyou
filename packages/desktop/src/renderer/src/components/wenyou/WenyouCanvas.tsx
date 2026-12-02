@@ -208,7 +208,7 @@ function InitCampaignGuide({
 									type="text"
 									value={worldTitle}
 									onChange={(e) => setWorldTitle(e.target.value)}
-									placeholder="例如：文明不朽 / 顺唐文游"
+									placeholder="例如：文明不朽 / 示例推演"
 									className="w-full rounded-lg border border-border bg-canvas px-3 py-1.5 text-ui-13 text-ink outline-none focus:border-accent"
 								/>
 							</label>
@@ -220,7 +220,7 @@ function InitCampaignGuide({
 											type="text"
 											value={mainGroupId}
 											onChange={(e) => setMainGroupId(e.target.value)}
-											placeholder="主群号（如 951594174）"
+											placeholder="主群号（如 100000001）"
 											className="w-40 rounded-lg border border-border bg-canvas px-2.5 py-1.5 font-mono text-ui-12 text-ink outline-none focus:border-accent"
 										/>
 										<input

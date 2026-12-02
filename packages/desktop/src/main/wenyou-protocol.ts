@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream, existsSync } from "node:fs";
+import { createReadStream, existsSync, realpathSync, statSync } from "node:fs";
 import { mkdir, open, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
@@ -8,7 +8,11 @@ import { Readable } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { isPrivateVaultPath, normalizeVaultPath, resolveRealPathInsideWorkspace } from "@percho/backend";
-import { WENYOU_ASSET_PROTOCOL, WENYOU_SANDBOX_PROTOCOL } from "@percho/shared";
+import {
+	isLoopbackOrPrivateLanHostname,
+	WENYOU_ASSET_PROTOCOL,
+	WENYOU_SANDBOX_PROTOCOL,
+} from "@percho/shared";
 import { app, nativeImage, net, protocol } from "electron";
 
 const execFileAsync = promisify(execFile);
@@ -78,6 +82,13 @@ export type WenyouAssetRequest = Pick<Request, "url" | "method"> & {
 	headers?: Pick<Headers, "get">;
 };
 
+const allowedAssetWorkspaces = new Set<string>();
+
+function normalizeWorkspaceRegistryKey(realRoot: string): string {
+	const cleaned = resolve(realRoot).replace(/[\\/]+$/, "");
+	return process.platform === "win32" ? cleaned.toLowerCase() : cleaned;
+}
+
 /**
  * 拦截把战役内部私有目录（`<campaign>/private`、`<campaign>/.wenyou` 及其子目录）直接作为 `cwd` 传入的绕过尝试。
  */
@@ -98,6 +109,63 @@ export function isPrivateWorkspaceRoot(realRoot: string): boolean {
 	return false;
 }
 
+/** 判断指定真实根目录是否为合法文游战役目录（存在 `manifest.json` 或 `.wenyou` 目录） */
+export function isWenyouCampaignRoot(realRoot: string): boolean {
+	return existsSync(join(realRoot, "manifest.json")) || existsSync(join(realRoot, ".wenyou"));
+}
+
+const MAX_REGISTERED_ASSET_WORKSPACES = 256;
+
+/**
+ * 登记允许经 `wenyou-asset://` 读取的合法工作区：
+ * 默认必须同时满足「存在目录」「非私有/内部目录」「本身是合法文游战役目录（manifest.json 或 .wenyou）」；
+ * 仅在显式用户交互授权路径（`allowNonCampaign: true`）下才允许登记非战役目录。
+ */
+export function registerAllowedAssetWorkspace(
+	cwd: string | null | undefined,
+	options?: { allowNonCampaign?: boolean },
+): string | null {
+	const trimmed = cwd?.trim();
+	if (!trimmed) return null;
+	let realRoot: string;
+	try {
+		realRoot = realpathSync(resolve(trimmed));
+		if (!statSync(realRoot).isDirectory()) return null;
+	} catch {
+		return null;
+	}
+	if (isPrivateWorkspaceRoot(realRoot)) {
+		return null;
+	}
+	if (!options?.allowNonCampaign && !isWenyouCampaignRoot(realRoot)) {
+		return null;
+	}
+	const key = normalizeWorkspaceRegistryKey(realRoot);
+	if (!allowedAssetWorkspaces.has(key) && allowedAssetWorkspaces.size >= MAX_REGISTERED_ASSET_WORKSPACES) {
+		const oldest = allowedAssetWorkspaces.values().next().value;
+		if (oldest) allowedAssetWorkspaces.delete(oldest);
+	}
+	allowedAssetWorkspaces.add(key);
+	return realRoot;
+}
+
+/** 校验指定 `realRoot` 是否已登记为允许访问的 `wenyou-asset://` 工作区 */
+export function isRegisteredAssetWorkspace(realRoot: string): boolean {
+	if (!realRoot) return false;
+	let canonical = realRoot;
+	try {
+		canonical = realpathSync(resolve(realRoot));
+	} catch {
+		canonical = resolve(realRoot);
+	}
+	return allowedAssetWorkspaces.has(normalizeWorkspaceRegistryKey(canonical));
+}
+
+/** 清空已登记的资产工作区白名单（供单测隔离使用） */
+export function clearRegisteredAssetWorkspaces(): void {
+	allowedAssetWorkspaces.clear();
+}
+
 export function isAllowedCorsOrigin(origin: string): boolean {
 	if (origin === "file://" || origin.startsWith("file://")) {
 		return true;
@@ -105,12 +173,17 @@ export function isAllowedCorsOrigin(origin: string): boolean {
 	try {
 		const parsed = new URL(origin);
 		if (parsed.protocol === `${WENYOU_SANDBOX_PROTOCOL}:`) {
-			return parsed.hostname.toLowerCase() === "app";
+			return parsed.hostname.toLowerCase() === "app" && !parsed.port && !parsed.username && !parsed.password;
 		}
 		if (parsed.protocol === "app:" || parsed.protocol === "file:") {
 			return true;
 		}
-		if ((parsed.protocol === "http:" || parsed.protocol === "https:") && Boolean(parsed.hostname)) {
+		if (
+			(parsed.protocol === "http:" || parsed.protocol === "https:") &&
+			!parsed.username &&
+			!parsed.password &&
+			isLoopbackOrPrivateLanHostname(parsed.hostname)
+		) {
 			return true;
 		}
 		return false;
@@ -354,7 +427,10 @@ export async function handleWenyouAssetRequest(
 		}
 
 		const realRoot = await realpath(resolve(cwd));
-		if (isPrivateWorkspaceRoot(realRoot)) {
+		if (
+			isPrivateWorkspaceRoot(realRoot) ||
+			(!isRegisteredAssetWorkspace(realRoot) && !isWenyouCampaignRoot(realRoot))
+		) {
 			return new Response("forbidden asset workspace", { status: 403 });
 		}
 

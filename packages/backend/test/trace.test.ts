@@ -152,8 +152,12 @@ describe("TraceRecorder", () => {
 		await traces.stop("s-custom");
 
 		const lines = await allLines(dir, "s-custom");
-		expect(lines).toHaveLength(3);
-		const custom = JSON.parse(lines[1] ?? "{}") as {
+		// 新版 SessionTraces 会在新段首行写入 trace_segment 元数据行（供 30 天过期/配额追踪），随后为 3 条事件行
+		expect(lines).toHaveLength(4);
+		const segment = JSON.parse(lines[0] ?? "{}") as { type: string; kind: string };
+		expect(segment.type).toBe("trace_custom");
+		expect(segment.kind).toBe("trace_segment");
+		const custom = JSON.parse(lines[2] ?? "{}") as {
 			type: string;
 			kind: string;
 			data: Record<string, unknown>;
@@ -168,7 +172,8 @@ describe("TraceRecorder", () => {
 		const { emptyTranscript, reduceEvent } = await import("@percho/shared");
 		const state = reduceEvent(emptyTranscript(), { type: "agent_start" } as never);
 		const nextState = reduceEvent(state, { type: "turn_start" } as never);
-		expect(reduceEvent(nextState, JSON.parse(lines[1] ?? "{}") as never)).toBe(nextState);
+		expect(reduceEvent(nextState, JSON.parse(lines[0] ?? "{}") as never)).toBe(nextState);
+		expect(reduceEvent(nextState, JSON.parse(lines[2] ?? "{}") as never)).toBe(nextState);
 	});
 
 	it("create 时已有超大文件先轮转（按注入限额判定）", async () => {

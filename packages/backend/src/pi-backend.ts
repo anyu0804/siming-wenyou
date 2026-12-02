@@ -139,7 +139,6 @@ import { KeyedSingleFlight } from "./session/single-flight";
 import { SessionSourceSnapshots } from "./session/source-snapshot";
 import { StreamGuard } from "./session/stream-guard";
 import { measureSessionSwitch, recordSessionSwitchPayload } from "./session/switch-diagnostics";
-import { TraceRecorder } from "./session/trace";
 import { SessionTraces } from "./session/traces";
 import { makeUiContext } from "./session/ui-context";
 import { CacheWarmingSettings } from "./settings/cache-warming";
@@ -354,7 +353,13 @@ export class PiBackend {
 			for (const result of [...aborted, ...disposed])
 				if (result.status === "rejected") this.shutdownFailures.push(result.reason);
 			const channels = await this.stopChannels();
-			for (const result of channels)
+			// Callers may remove private storage after shutdown; worker exit must precede that.
+			const workers = await Promise.allSettled([
+				this.sessionCatalog?.dispose(),
+				this.mediaMaintenance?.dispose(),
+				this.traces.disposeAll(),
+			]);
+			for (const result of [...channels, ...workers])
 				if (result.status === "rejected") this.shutdownFailures.push(result.reason);
 			this.dispose();
 			if (this.shutdownFailures.length)
@@ -754,8 +759,11 @@ export class PiBackend {
 		(req) => this.publishInteraction(this.trustEmitter, req),
 		(requestId) => this.publishInteraction(this.trustResolvedEmitter, { requestId }),
 	);
-	/** 会话事件 trace（JSONL，离线可重放） */
-	private readonly traces = new SessionTraces();
+	/** 会话事件 trace（JSONL，跨项目共享 8 GiB 盘限与 30 天保留，离线可重放） */
+	private readonly traces = new SessionTraces({ agentDir: getAgentDir() });
+	getTraceStats() {
+		return this.traces.snapshot();
+	}
 	private readonly streamGuard = new StreamGuard();
 	private readonly historyGate = new SessionHydrationGate();
 	private readonly historyTokens = new WeakMap<PermissionModeRef, string>();
@@ -1410,7 +1418,7 @@ export class PiBackend {
 	private emitEvent(
 		sessionId: string,
 		event: SessionEvent,
-		options: { forward?: boolean; recordTrace?: boolean; abort?: () => Promise<void> } = {},
+		options: { forward?: boolean; recordTrace?: boolean; abort?: () => Promise<void>; owner?: object } = {},
 	): void {
 		const rawUser =
 			event.type === "message_start" && event.message.role === "user" ? event.message : undefined;
@@ -1469,11 +1477,12 @@ export class PiBackend {
 			event.type !== "subagent_mutex" &&
 			event.type !== "stream_guard_tripped"
 		)
-			this.traces.record(sessionId, event);
+			this.traces.record(sessionId, event, options.owner);
 		this.publishEvent(sessionId, event, options.forward, rawUser, rawToolResult);
 	}
 
 	async init(): Promise<void> {
+		this.traces.initialize();
 		await this.getModelRuntime();
 	}
 
@@ -1879,7 +1888,7 @@ export class PiBackend {
 						? { ...event, message: projectComposerMessage(event.message) }
 						: event,
 				);
-				this.emitEvent(session.sessionId, event);
+				this.emitEvent(session.sessionId, event, { owner: session });
 			});
 			this.constructionGates.delete(gate);
 			try {
@@ -1929,7 +1938,8 @@ export class PiBackend {
 				});
 				throw error;
 			}
-			if (!readOnly) await this.traces.start(session.sessionId, session.sessionManager.getSessionDir());
+			if (!readOnly)
+				await this.traces.start(session.sessionId, session.sessionManager.getSessionDir(), session);
 			this.assertRunning();
 			return session;
 		} catch (error) {
@@ -2160,7 +2170,7 @@ export class PiBackend {
 			}
 			this.historyGate.cancel(entry.session.sessionId, this.historyToken(entry.modeRef));
 			this.afterSessionDispose(entry);
-			if (!entry.readOnly) await this.traces.stop(entry.session.sessionId);
+			if (!entry.readOnly) await this.traces.stop(entry.session.sessionId, entry.session);
 			this.registry.deleteStrict(entry.session.sessionId);
 		})();
 		this.sessionDisposals.set(entry, disposal);
@@ -2233,7 +2243,7 @@ export class PiBackend {
 			failures.push(error);
 		}
 		try {
-			if (!entry.readOnly) await this.traces.stop(sessionId);
+			if (!entry.readOnly) await this.traces.stop(sessionId, entry.session);
 		} catch (error) {
 			failures.push(error);
 		}
@@ -2375,7 +2385,6 @@ export class PiBackend {
 			} else if (checked.status !== "missing" || !sessionFile)
 				throw new Error("Session identity unavailable or ambiguous");
 		}
-		const sessionDir = entry?.session.sessionManager.getSessionDir();
 		const requestedFile = sessionFile ?? loadedFile;
 		const file = requestedFile
 			? (this.options.localSessionPaths?.resolveFile(requestedFile, true) ?? requestedFile)
@@ -2446,7 +2455,7 @@ export class PiBackend {
 		});
 		this.sourceSnapshots.invalidateOwner(sessionId);
 		await this.media.deleteOwner(sessionId);
-		if (sessionDir) await TraceRecorder.removeAll(sessionDir, sessionId);
+		if (file) await this.traces.remove(sessionId, file);
 		await channelService.completeMaintenance(sessionId, operationId, "deleted");
 		this.channelSubs.delete(sessionId);
 		log.info("session deleted", sessionId);
@@ -3492,7 +3501,7 @@ export class PiBackend {
 		this.extensionEditorTextEmitter.clear();
 		this.trustGate.dispose();
 		this.login.dispose();
-		this.traces.disposeAll();
+		void this.traces.disposeAll();
 		log.info("backend disposed");
 	}
 

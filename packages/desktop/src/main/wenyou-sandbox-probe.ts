@@ -1,20 +1,31 @@
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { type SandboxProbeResult, WENYOU_SANDBOX_PROTOCOL } from "@percho/shared";
+import {
+	isLoopbackOrPrivateLanHostname,
+	type SandboxProbeResult,
+	WENYOU_SANDBOX_PROTOCOL,
+} from "@percho/shared";
 
 const DEFAULT_TIMEOUT_MS = 800;
 const MIN_TIMEOUT_MS = 100;
 const MAX_TIMEOUT_MS = 5000;
 const MAX_PROBE_BYTES = 16 * 1024;
 
-/** 放行内置 `wenyou-sandbox://app` 或有效的 `http://` / `https://` 地址（含局域网 IP 与主机名） */
+/** 仅放行内置 `wenyou-sandbox://app` 或本机回环 / 私有局域网 `http://` / `https://` 地址，拒绝公网域名 */
 export function parseSandboxProbeUrl(rawUrl: string): URL | null {
 	try {
 		const parsed = new URL(rawUrl.trim());
 		if (parsed.protocol === `${WENYOU_SANDBOX_PROTOCOL}:`) {
-			return parsed.hostname.toLowerCase() === "app" ? parsed : null;
+			return parsed.hostname.toLowerCase() === "app" && !parsed.username && !parsed.password
+				? parsed
+				: null;
 		}
-		if ((parsed.protocol === "http:" || parsed.protocol === "https:") && Boolean(parsed.hostname)) {
+		if (
+			(parsed.protocol === "http:" || parsed.protocol === "https:") &&
+			!parsed.username &&
+			!parsed.password &&
+			isLoopbackOrPrivateLanHostname(parsed.hostname)
+		) {
 			return parsed;
 		}
 		return null;
@@ -46,7 +57,7 @@ export function probeLocalSandbox(
 			url: trimmed,
 			reachable: false,
 			latencyMs: 0,
-			error: "仅允许探测有效的 http:// / https:// 或 wenyou-sandbox://app 地址",
+			error: "仅允许探测本机回环 / 私有局域网 http:// / https:// 或 wenyou-sandbox://app 地址",
 		});
 	}
 

@@ -1,6 +1,7 @@
 import {
 	BUILTIN_PIXI_SANDBOX_URL,
 	type SourceContextWindow,
+	WENYOU_SANDBOX_PROTOCOL,
 	type WenyouCanvasEvent,
 	type WenyouCanvasTab,
 	type WenyouWorkspaceOverview,
@@ -61,6 +62,28 @@ const LEGACY_PRE_BUILTIN_URLS = new Set([
 	"http://127.0.0.1:5173",
 	"http://127.0.0.1:5173/",
 ]);
+
+function resolveSandboxOrigin(rawUrl: string | null | undefined): string | null {
+	if (!rawUrl) return null;
+	try {
+		const parsed = new URL(rawUrl);
+		if (parsed.protocol === `${WENYOU_SANDBOX_PROTOCOL}:`) {
+			return parsed.hostname.toLowerCase() === "app" ? `${WENYOU_SANDBOX_PROTOCOL}://app` : null;
+		}
+		return parsed.origin && parsed.origin !== "null" ? parsed.origin : null;
+	} catch {
+		return null;
+	}
+}
+
+function isBuiltinSandboxUrl(rawUrl: string): boolean {
+	try {
+		const parsed = new URL(rawUrl);
+		return parsed.protocol === `${WENYOU_SANDBOX_PROTOCOL}:` && parsed.hostname.toLowerCase() === "app";
+	} catch {
+		return false;
+	}
+}
 
 function readStoredPixiUrl(): string {
 	try {
@@ -483,7 +506,7 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 		if (!sanitized) {
 			pushExtensionToast(
 				"warning",
-				"沙盘仅支持内置 wenyou-sandbox://app 或有效的 http:// / https:// 地址",
+				"沙盘仅支持内置 wenyou-sandbox://app 或本机/私有局域网 http:// / https:// 地址",
 				"司命",
 			);
 			return;
@@ -595,7 +618,28 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 				break;
 
 			case "open_maps": {
-				const safePixiUrl = event.pixiUrl ? sanitizePixiSandboxUrl(event.pixiUrl) : null;
+				const rawRequestedPixiUrl = event.pixiUrl?.trim();
+				let acceptedPixiUrl: string | null = null;
+				if (rawRequestedPixiUrl) {
+					const safePixiUrl = sanitizePixiSandboxUrl(rawRequestedPixiUrl);
+					if (safePixiUrl) {
+						const candidateOrigin = resolveSandboxOrigin(safePixiUrl);
+						const currentOrigin = resolveSandboxOrigin(state.pixiUrl);
+						if (
+							isBuiltinSandboxUrl(safePixiUrl) ||
+							(Boolean(candidateOrigin) && candidateOrigin === currentOrigin)
+						) {
+							acceptedPixiUrl = safePixiUrl;
+						}
+					}
+					if (!acceptedPixiUrl) {
+						pushExtensionToast(
+							"warning",
+							"已忽略未确认的外部沙盘地址，如需连接请在沙盘地址栏手动确认",
+							"司命",
+						);
+					}
+				}
 				set((prev) => ({
 					open: true,
 					unreadCount: 0,
@@ -606,7 +650,7 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 					leftMapPath: event.leftMapPath ?? prev.leftMapPath,
 					rightMapPath: event.rightMapPath ?? prev.rightMapPath,
 					syncViewport: event.mode === "side-by-side" ? true : prev.syncViewport,
-					...(safePixiUrl ? { pixiUrl: safePixiUrl } : {}),
+					...(acceptedPixiUrl ? { pixiUrl: acceptedPixiUrl } : {}),
 				}));
 				void get().refreshOverview(targetCwd, { silent: true });
 				break;

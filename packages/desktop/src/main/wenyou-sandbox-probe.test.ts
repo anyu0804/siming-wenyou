@@ -23,15 +23,23 @@ afterEach(async () => {
 });
 
 describe("wenyou-sandbox-probe", () => {
-	it("parseSandboxProbeUrl 放行内置 wenyou-sandbox://app 与任意有效 http:// / https://（含局域网），拒绝非法协议", () => {
+	it("parseSandboxProbeUrl 仅放行内置 wenyou-sandbox://app 与本机回环 / 私有局域网 http(s)，拒绝公网域名与非法协议", () => {
 		expect(parseSandboxProbeUrl("http://127.0.0.1:5173")?.hostname).toBe("127.0.0.1");
 		expect(parseSandboxProbeUrl("http://localhost:5174/")?.hostname).toBe("localhost");
 		expect(parseSandboxProbeUrl("http://[::1]:5173")).not.toBeNull();
+		expect(parseSandboxProbeUrl("http://10.0.0.5:5173")?.hostname).toBe("10.0.0.5");
+		expect(parseSandboxProbeUrl("http://172.16.0.9:5173")?.hostname).toBe("172.16.0.9");
 		expect(parseSandboxProbeUrl("http://192.168.1.2:5173")?.hostname).toBe("192.168.1.2");
+		expect(parseSandboxProbeUrl("http://169.254.1.2:5173")?.hostname).toBe("169.254.1.2");
 		expect(parseSandboxProbeUrl("https://192.168.1.2:8443/map")?.protocol).toBe("https:");
 		expect(parseSandboxProbeUrl("https://sandbox.example.local:5173")?.hostname).toBe("sandbox.example.local");
 		expect(parseSandboxProbeUrl("wenyou-sandbox://app/index.html")?.protocol).toBe("wenyou-sandbox:");
 
+		expect(parseSandboxProbeUrl("https://evil.example/")).toBeNull();
+		expect(parseSandboxProbeUrl("http://8.8.8.8:5173")).toBeNull();
+		expect(parseSandboxProbeUrl("http://172.15.0.1:5173")).toBeNull();
+		expect(parseSandboxProbeUrl("http://172.32.0.1:5173")).toBeNull();
+		expect(parseSandboxProbeUrl("http://user:pass@127.0.0.1:5173")).toBeNull();
 		expect(parseSandboxProbeUrl("wenyou-sandbox://evil/index.html")).toBeNull();
 		expect(parseSandboxProbeUrl("file:///etc/passwd")).toBeNull();
 		expect(parseSandboxProbeUrl("ftp://192.168.1.2:21")).toBeNull();

@@ -231,4 +231,14 @@ describe("无 Monaco/Shiki 依赖下的表格与纯文本代码块回退", () =>
 			expect.stringContaining("No session working directory"),
 		);
 	});
+
+	it("长下划线/波浪线/星号段落在线性时间内解析不卡顿且正文完整（stream-markdown-parser 补丁回归）", async () => {
+		const dense = `${Array.from({ length: 400 }, (_, i) => `wenyou_fact_id_${i}_alpha_beta`).join(" ")} ~note *tail`;
+		const start = performance.now();
+		await renderMessage(dense, false, "dense-underscore");
+		const elapsedMs = performance.now() - start;
+		expect(container.textContent).toContain("wenyou_fact_id_0_alpha_beta");
+		expect(container.textContent).toContain("wenyou_fact_id_399_alpha_beta");
+		expect(elapsedMs).toBeLessThan(2000);
+	});
 });

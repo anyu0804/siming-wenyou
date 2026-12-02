@@ -12,9 +12,12 @@ vi.mock("electron", () => ({
 }));
 
 import {
+	clearRegisteredAssetWorkspaces,
 	handleWenyouAssetRequest,
 	handleWenyouSandboxRequest,
 	isAllowedCorsOrigin,
+	isRegisteredAssetWorkspace,
+	registerAllowedAssetWorkspace,
 } from "./wenyou-protocol";
 
 const tempDirs: string[] = [];
@@ -38,6 +41,7 @@ const localFileFetcher = async (fileUrl: string): Promise<Response> => {
 };
 
 afterEach(async () => {
+	clearRegisteredAssetWorkspaces();
 	while (tempDirs.length > 0) {
 		const dir = tempDirs.pop();
 		if (dir) await rm(dir, { recursive: true, force: true });
@@ -270,7 +274,7 @@ describe("wenyou-protocol (wenyou-asset://)", () => {
 		}
 	});
 
-	it("校验协议与主机名、放行任意普通工作区目录、仍拦截 private/.wenyou 为 cwd 并支持 http(s)/file/app/sandbox CORS Origin", async () => {
+	it("校验协议与主机名、收口工作区白名单（拦截非战役普通目录与 private/.wenyou）并仅对回环/局域网与内置源回显 CORS Origin", async () => {
 		const cwd = await makeTempWorkspace();
 		const worldCampaign = await mkdtemp(join(tmpdir(), "wenyou-world-any-"));
 		tempDirs.push(worldCampaign);
@@ -284,7 +288,45 @@ describe("wenyou-protocol (wenyou-asset://)", () => {
 		await writeFile(join(worldCampaign, ".wenyou", "internal.png"), Buffer.from("internal"));
 		await writeFile(join(cwd, "05-沙盘与图集", "ok.png"), Buffer.from("ok-png"));
 
-		// 任意普通目录均可读取非受限图片，不再受工作区白名单 403 拦截
+		// 未登记且无 manifest.json / .wenyou 的普通非战役目录（如桌面/系统目录）必须返回 403 forbidden asset workspace
+		const nonCampaignDir = await mkdtemp(join(tmpdir(), "wenyou-plain-non-campaign-"));
+		tempDirs.push(nonCampaignDir);
+		await writeFile(join(nonCampaignDir, "desktop-photo.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+		expect(isRegisteredAssetWorkspace(nonCampaignDir)).toBe(false);
+		const plainBlockedRes = await handleWenyouAssetRequest(
+			{ url: buildWenyouAssetUrl(nonCampaignDir, "desktop-photo.png"), method: "GET" },
+			localFileFetcher,
+		);
+		expect(plainBlockedRes.status).toBe(403);
+		expect(await plainBlockedRes.text()).toContain("forbidden asset workspace");
+
+		// 私有目录与未显式授权的非战役普通目录默认一律拒绝登记
+		expect(registerAllowedAssetWorkspace(join(worldCampaign, "private"))).toBeNull();
+		expect(registerAllowedAssetWorkspace(join(worldCampaign, ".wenyou"))).toBeNull();
+		expect(registerAllowedAssetWorkspace(nonCampaignDir)).toBeNull();
+		expect(isRegisteredAssetWorkspace(nonCampaignDir)).toBe(false);
+		expect(
+			(
+				await handleWenyouAssetRequest(
+					{ url: buildWenyouAssetUrl(nonCampaignDir, "desktop-photo.png"), method: "GET" },
+					localFileFetcher,
+				)
+			).status,
+		).toBe(403);
+
+		// 仅显式传入 allowNonCampaign: true（用户交互授权路径）时才可登记非战役目录
+		expect(registerAllowedAssetWorkspace(nonCampaignDir, { allowNonCampaign: true })).not.toBeNull();
+		expect(isRegisteredAssetWorkspace(nonCampaignDir)).toBe(true);
+		expect(
+			(
+				await handleWenyouAssetRequest(
+					{ url: buildWenyouAssetUrl(nonCampaignDir, "desktop-photo.png"), method: "GET" },
+					localFileFetcher,
+				)
+			).status,
+		).toBe(200);
+
+		// 合法战役目录（存在 manifest.json 或 .wenyou）无需重复登记即可读取非受限图片
 		expect(
 			(
 				await handleWenyouAssetRequest(
@@ -332,7 +374,7 @@ describe("wenyou-protocol (wenyou-asset://)", () => {
 			expect(await res.text()).toContain("forbidden asset workspace");
 		}
 
-		// CORS Origin 校验：放行 wenyou-sandbox://app、app://、file://、以及任意 http:// / https://（含局域网）
+		// CORS Origin 校验：放行 wenyou-sandbox://app、app://、file://，以及回环与私有局域网 http(s)
 		for (const allowedOrigin of [
 			"wenyou-sandbox://app",
 			"app://wenyou",
@@ -340,7 +382,10 @@ describe("wenyou-protocol (wenyou-asset://)", () => {
 			"http://127.0.0.1:5173",
 			"http://localhost:5174",
 			"http://[::1]:5173",
+			"http://10.0.0.5:5173",
+			"http://172.16.0.8:5173",
 			"http://192.168.1.50:5173",
+			"http://169.254.1.2:5173",
 			"https://sandbox.example.local:8443",
 		]) {
 			expect(isAllowedCorsOrigin(allowedOrigin)).toBe(true);
@@ -357,8 +402,16 @@ describe("wenyou-protocol (wenyou-asset://)", () => {
 			expect(res.headers.get("vary")).toBe("Origin");
 		}
 
-		// 非法 Origin 协议或非 app 的 sandbox host 不回显 ACAO
-		for (const disallowedOrigin of ["wenyou-sandbox://evil", "ftp://192.168.1.50", "javascript:alert(1)"]) {
+		// 公网域名、公网 IP、非法 Origin 协议或非 app 的 sandbox host 不回显 ACAO
+		for (const disallowedOrigin of [
+			"https://evil.example",
+			"http://8.8.8.8:5173",
+			"http://172.32.0.1:5173",
+			"http://evil.local.example:5173",
+			"wenyou-sandbox://evil",
+			"ftp://192.168.1.50",
+			"javascript:alert(1)",
+		]) {
 			expect(isAllowedCorsOrigin(disallowedOrigin)).toBe(false);
 			const badRes = await handleWenyouAssetRequest(
 				{

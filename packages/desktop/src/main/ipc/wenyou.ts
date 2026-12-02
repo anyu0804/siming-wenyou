@@ -11,6 +11,7 @@ import {
 } from "@percho/backend";
 import { IpcChannels, WENYOU_CHANNELS, WENYOU_DESKTOP_CHANNELS } from "@percho/shared";
 import { BrowserWindow, dialog, shell } from "electron";
+import { registerAllowedAssetWorkspace } from "../wenyou-protocol";
 import { probeLocalSandbox } from "../wenyou-sandbox-probe";
 import { createWorldDirectory, defaultWorldsRootDir } from "../wenyou-world-dir";
 import { registerInvokeHandlers } from "./invoke";
@@ -147,7 +148,15 @@ export async function trashMapAssetDialogInWorkspace({
 
 /** 文游领域 IPC：执行域全部委派 createExecutionHandlers，本机原生域处理导出对话框与目录定位 */
 export function registerWenyouIpc(backend: PiBackend): void {
-	registerInvokeHandlers(WENYOU_CHANNELS, createExecutionHandlers(backend));
+	const executionHandlers = createExecutionHandlers(backend);
+	registerInvokeHandlers(WENYOU_CHANNELS, {
+		...executionHandlers,
+		wenyouInitCampaign: async (args) => {
+			const overview = await executionHandlers.wenyouInitCampaign(args);
+			registerAllowedAssetWorkspace(args.cwd);
+			return overview;
+		},
+	});
 
 	registerInvokeHandlers(WENYOU_DESKTOP_CHANNELS, {
 		wenyouExportDocxDialog: async ({ cwd, relPath, defaultName }) => {
@@ -188,11 +197,14 @@ export function registerWenyouIpc(backend: PiBackend): void {
 
 		wenyouGetDefaultWorldsDir: async () => defaultWorldsRootDir(),
 
-		wenyouCreateWorldDir: async (args) =>
-			createWorldDirectory({
+		wenyouCreateWorldDir: async (args) => {
+			const created = await createWorldDirectory({
 				worldTitle: args?.worldTitle,
 				parentDir: args?.parentDir,
-			}),
+			});
+			registerAllowedAssetWorkspace(created.cwd);
+			return created;
+		},
 
 		wenyouNtqqGetStatus: async () => backend.wenyou.ntqq.getStatus(),
 
@@ -292,6 +304,7 @@ export function registerWenyouIpc(backend: PiBackend): void {
 			assertPathInsideWorkspace(cwd, relPath);
 			const destAbs = join(realAtlasDir, candidateName);
 			await copyFile(sourcePath, destAbs);
+			registerAllowedAssetWorkspace(cwd);
 			sendToRenderer(IpcChannels.WenyouCanvasEvent, {
 				kind: "workspace_changed",
 				cwd,

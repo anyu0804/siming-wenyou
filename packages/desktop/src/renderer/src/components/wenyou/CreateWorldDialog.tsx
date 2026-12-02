@@ -386,7 +386,7 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 									setWorldTitle(e.target.value);
 									setTitleTouched(true);
 								}}
-								placeholder="留空则自动使用主群名，如：文明不朽 / 顺唐文游"
+								placeholder="留空则自动使用主群名，如：文明不朽 / 示例推演"
 								className="w-full rounded-lg border border-border bg-canvas px-3 py-1.5 text-ui-13 text-ink outline-none focus:border-accent"
 							/>
 						</label>
@@ -552,7 +552,7 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 								onKeyDown={(e) => {
 									if (e.key === "Enter") handleAddManual();
 								}}
-								placeholder="输入 QQ 群号（如 951594174）"
+								placeholder="输入 QQ 群号（如 100000001）"
 								className="w-56 rounded-lg border border-border bg-canvas px-2.5 py-1.5 font-mono text-ui-12 text-ink outline-none focus:border-accent"
 							/>
 							<input

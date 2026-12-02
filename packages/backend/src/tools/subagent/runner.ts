@@ -330,7 +330,7 @@ export async function runSubagent(deps: RunSubagentDeps, input: RunSubagentInput
 	// （正常结束 / 异常逃逸 / abort）都触发；agent_end 在 overflow 重试（willRetry）或异常时不算终结。
 	const endPromise = new Promise<void>((resolve) => {
 		unsubscribeEvents = session.subscribe((event: AgentSessionEvent) => {
-			deps.traces.record(session.sessionId, event);
+			deps.traces.record(session.sessionId, event, session);
 			deps.onEvent?.(session.sessionId, event, handle.abort);
 			if (event.type === "message_end") addUsage(result.usage, usageFromMessage(event.message));
 			if (event.type === "agent_settled") {
@@ -355,7 +355,7 @@ export async function runSubagent(deps: RunSubagentDeps, input: RunSubagentInput
 		await session.bindExtensions({ uiContext: makeUiContext({}), mode: "rpc" });
 		// sessionFile 已在创建时落盘；先通知父工具/UI，用户即可在首个模型事件前进入实时子会话。
 		input.onProgress?.(result);
-		await deps.traces.start(session.sessionId, session.sessionManager.getSessionDir());
+		await deps.traces.start(session.sessionId, session.sessionManager.getSessionDir(), session);
 		// expandPromptTemplates: false——子会话无任何模板/命令，任务文本以 "/" 开头也不触发命令解析
 		if (!aborted) await session.prompt(input.task, { expandPromptTemplates: false });
 		if (!settled && !aborted) await endPromise;
@@ -384,8 +384,8 @@ export async function runSubagent(deps: RunSubagentDeps, input: RunSubagentInput
 			unsubscribeEvents?.();
 			input.signal?.removeEventListener("abort", abort);
 			result.summary = summarizeSubagentRun(session.sessionManager, Date.now() - startedAt);
-			deps.traces.recordCustom?.(session.sessionId, "subagent_summary", result.summary);
-			await deps.traces.stop(session.sessionId);
+			deps.traces.recordCustom?.(session.sessionId, "subagent_summary", result.summary, session);
+			await deps.traces.stop(session.sessionId, session);
 		} finally {
 			try {
 				handle.dispose();

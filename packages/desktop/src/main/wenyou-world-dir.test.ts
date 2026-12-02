@@ -27,21 +27,21 @@ describe("wenyou-world-dir", () => {
 		const root = await mkdtemp(join(tmpdir(), "wenyou-world-dir-test-"));
 		createdRoots.push(root);
 
-		const first = await createWorldDirectory({ worldTitle: "顺唐文游", parentDir: root });
-		expect(first.worldTitle).toBe("顺唐文游");
-		expect(basename(first.cwd)).toBe("顺唐文游");
+		const first = await createWorldDirectory({ worldTitle: "示例推演", parentDir: root });
+		expect(first.worldTitle).toBe("示例推演");
+		expect(basename(first.cwd)).toBe("示例推演");
 		expect(existsSync(first.cwd)).toBe(true);
 
 		// 在首个目录写入标记文件，确认二次同名创建绝不覆写它
 		await writeFile(join(first.cwd, "keep.txt"), "existing", "utf8");
 
-		const second = await createWorldDirectory({ worldTitle: "顺唐文游", parentDir: root });
-		expect(basename(second.cwd)).toBe("顺唐文游-2");
+		const second = await createWorldDirectory({ worldTitle: "示例推演", parentDir: root });
+		expect(basename(second.cwd)).toBe("示例推演-2");
 		expect(existsSync(second.cwd)).toBe(true);
 		expect(existsSync(join(first.cwd, "keep.txt"))).toBe(true);
 
-		const third = await createWorldDirectory({ worldTitle: "顺唐文游", parentDir: root });
-		expect(basename(third.cwd)).toBe("顺唐文游-3");
+		const third = await createWorldDirectory({ worldTitle: "示例推演", parentDir: root });
+		expect(basename(third.cwd)).toBe("示例推演-3");
 	});
 
 	it("世界名留空时自动生成带时间戳的默认世界名", async () => {

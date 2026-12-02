@@ -4,6 +4,8 @@ import { useT } from "../../i18n";
 import { selectActiveCwd } from "../../lib/active-cwd";
 import { getDailyDirCached, isDailyCwd } from "../../lib/daily";
 import { pathLastSegment } from "../../lib/path-display";
+import { useNavigationPersistenceStatus } from "../../stores/navigation-persistence-status";
+import { useProjectVisibilityStore } from "../../stores/project-visibility";
 import { deriveProjects, useProjectsStore } from "../../stores/projects";
 import { useSessionCatalogStore } from "../../stores/session-catalog";
 import { useSessionsStore } from "../../stores/sessions";
@@ -11,13 +13,16 @@ import { useWenyouCanvasStore } from "../../stores/wenyou-canvas";
 import { CoffeeIcon } from "../icons";
 import { AddProjectDialog } from "../sidebar/AddProjectDialog";
 import { Dropdown } from "../ui/Dropdown";
+import { NavigationPersistenceNotice } from "../ui/NavigationPersistenceNotice";
 
 /** 空态 Composer 下方：世界/项目目录选择器 */
 export function ProjectBranchPicker() {
 	const activeSessionId = useSessionsStore((s) => s.activeSessionId);
+	const navigationReady = useNavigationPersistenceStatus((s) => s.read === "ready");
 	// 真实会话的项目在创建时已绑定、不可更改：只在新会话页（无 active）提供切换，
 	// 避免选择器看起来能切、实际不生效的假交互
 	if (activeSessionId) return null;
+	if (!navigationReady) return <NavigationPersistenceNotice />;
 	return (
 		<div className="flex items-center justify-center gap-2 text-ui-13 text-ink-dim">
 			<ProjectPicker />
@@ -33,14 +38,15 @@ function ProjectPicker() {
 	const setDraftCwd = useSessionsStore((s) => s.setDraftCwd);
 	const allSessions = useProjectsStore((s) => s.allSessions);
 	const addedProjects = useProjectsStore((s) => s.addedProjects);
+	const hiddenProjects = useProjectVisibilityStore((s) => s.hiddenProjects);
 	const catalogs = useSessionCatalogStore((s) => s.byEnvironment);
 	const projects = useMemo(
 		() =>
 			deriveProjects(
-				{ allSessions, addedProjects },
+				{ allSessions, addedProjects, hiddenProjects },
 				Object.values(catalogs).flatMap((entry) => entry.projects?.projects ?? []),
 			),
-		[allSessions, addedProjects, catalogs],
+		[allSessions, addedProjects, hiddenProjects, catalogs],
 	);
 	const name = cwd ? pathLastSegment(cwd) : undefined;
 	const daily = isDailyCwd(cwd);

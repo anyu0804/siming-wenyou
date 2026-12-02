@@ -1046,6 +1046,96 @@ test("Negative #7: missing, 32px-only legacy, or corrupt resources/wenyou-pro.ic
 	);
 });
 
+test("Negative #8: packaged app.asar JS bundles, ntqq-vfs/*.py, and wenyou-skills/**/*.md leaking local user paths are fail-closed blocked", async (t) => {
+	const baseDir = await createTempDir(t);
+	const fixture = await createCompleteReleaseFixture(baseDir);
+
+	// 1. Renderer JS bundle in app.asar embeds unmasked C:\Users\<user>\... -> must be rejected with redacted error
+	const leakedUser = "someone";
+	const leakedWinPath = ["C:", "Users", leakedUser, "Desktop", "secret.json"].join("\\\\");
+	await buildAsarFromFiles(
+		baseDir,
+		join(fixture.resourcesDir, "app.asar"),
+		defaultAsarFiles(fixture.version, {
+			extraAsarFiles: {
+				"out/renderer/assets/index-main.js": `export const leaked = "${leakedWinPath}";\n`,
+			},
+		}),
+	);
+	await assert.rejects(
+		() => verifyUnpackedApp(fixture.unpackedDir, fixture.version),
+		(err) => {
+			assert.match(err.message, /artifact path sanitization gate/i);
+			assert.match(err.message, /out\/renderer\/assets\/index-main\.js/);
+			assert.match(err.message, /<REDACTED>/);
+			assert.equal(err.message.includes(leakedUser), false);
+			return true;
+		},
+	);
+
+	// 2. Main process JS bundle in app.asar embeds leaked path -> must be rejected
+	await buildAsarFromFiles(
+		baseDir,
+		join(fixture.resourcesDir, "app.asar"),
+		defaultAsarFiles(fixture.version, {
+			extraAsarFiles: {
+				"out/main/index.js": `const p = "${leakedWinPath}";\n`,
+			},
+		}),
+	);
+	await assert.rejects(
+		() => verifyUnpackedApp(fixture.unpackedDir, fixture.version),
+		(err) => {
+			assert.match(err.message, /artifact path sanitization gate/i);
+			assert.match(err.message, /out\/main\/index\.js/);
+			assert.equal(err.message.includes(leakedUser), false);
+			return true;
+		},
+	);
+
+	// Restore clean app.asar
+	await buildAsarFromFiles(
+		baseDir,
+		join(fixture.resourcesDir, "app.asar"),
+		defaultAsarFiles(fixture.version),
+	);
+
+	// 3. resources/ntqq-vfs/*.py embeds leaked path -> must be rejected
+	const pyPath = join(fixture.resourcesDir, "ntqq-vfs", "wenyou_read.py");
+	await writeFile(pyPath, `DEBUG_PATH = r"${["C:", "Users", leakedUser, "nt_db"].join("\\")}"\n`, "utf8");
+	await assert.rejects(
+		() => verifyUnpackedApp(fixture.unpackedDir, fixture.version),
+		(err) => {
+			assert.match(err.message, /artifact path sanitization gate/i);
+			assert.match(err.message, /ntqq-vfs\/wenyou_read\.py/);
+			assert.equal(err.message.includes(leakedUser), false);
+			return true;
+		},
+	);
+	await writeFile(pyPath, "print('read')\n", "utf8");
+
+	// 4. resources/wenyou-skills/**/*.md embeds leaked path -> must be rejected
+	const skillPath = join(fixture.resourcesDir, "wenyou-skills", "wenyou-handwritten-policy", "SKILL.md");
+	await writeFile(skillPath, `# policy\nSee ${["", "Users", leakedUser, "notes.md"].join("/")}\n`, "utf8");
+	await assert.rejects(
+		() => verifyUnpackedApp(fixture.unpackedDir, fixture.version),
+		(err) => {
+			assert.match(err.message, /artifact path sanitization gate/i);
+			assert.match(err.message, /wenyou-handwritten-policy\/SKILL\.md/);
+			assert.equal(err.message.includes(leakedUser), false);
+			return true;
+		},
+	);
+	await writeFile(skillPath, "# policy skill\n", "utf8");
+
+	// Clean package passes again with non-zero scannedFiles counts
+	const cleanReport = await verifyUnpackedApp(fixture.unpackedDir, fixture.version);
+	assert.ok(cleanReport.pathScan.scannedFiles >= 2);
+	assert.equal(cleanReport.pathScan.violationCount, 0);
+	assert.ok(cleanReport.extraResources.pathScan.scannedFiles >= 6);
+	assert.equal(cleanReport.extraResources.pathScan.violationCount, 0);
+});
+
 test("parseVerifyArgs, extractLocalHtmlAssetRefs, and sanitizePathForDisplay handle edge cases", () => {
 	assert.deepEqual(
 		parseVerifyArgs(["--version", "0.2.4", "--release-dir=dist/out", "--extract-check"]),

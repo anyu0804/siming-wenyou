@@ -11,6 +11,7 @@ import { getDailyDirsCached, isDailyCwd } from "../../lib/daily";
 import { pathLastSegment } from "../../lib/path-display";
 import { deriveSidebarGroups } from "../../lib/sidebar-groups";
 import { useLocalSessionsStore } from "../../stores/local-sessions";
+import { isProjectHidden, useProjectVisibilityStore } from "../../stores/project-visibility";
 import { type ProjectEntry, useProjectsStore } from "../../stores/projects";
 import { useRemoteConnectionStore } from "../../stores/remote-connection";
 import { sessionCatalogPageKey, useSessionCatalogStore } from "../../stores/session-catalog";
@@ -35,6 +36,7 @@ export function usePagedSidebar(input: {
 			),
 		[environments, connectedEnvironment],
 	);
+	const hiddenProjects = useProjectVisibilityStore((s) => s.hiddenProjects);
 	const catalogs = useSessionCatalogStore((s) => s.byEnvironment);
 	const memory = useSessionsStore((s) => s.sessions);
 	const known = useProjectsStore((s) => s.allSessions);
@@ -188,6 +190,7 @@ export function usePagedSidebar(input: {
 			expandedGroupsTouched: input.expandedGroupsTouched,
 		});
 		const visible = (cwd: string) => {
+			if (isProjectHidden(cwd, hiddenProjects)) return false;
 			if (!search) return true;
 			const environment = environmentEntityRef(cwd).environment;
 			const key = environmentKey(environment);
@@ -229,6 +232,7 @@ export function usePagedSidebar(input: {
 	}, [
 		catalogs,
 		environments,
+		hiddenProjects,
 		connectedEnvironment,
 		known,
 		memory,

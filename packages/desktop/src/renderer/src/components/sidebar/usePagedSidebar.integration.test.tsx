@@ -4,6 +4,7 @@ import { type EnvironmentRef, environmentEntityKey, environmentKey, LOCAL_ENVIRO
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
+import { useProjectVisibilityStore } from "../../stores/project-visibility";
 import { useProjectsStore } from "../../stores/projects";
 import { useRemoteConnectionStore } from "../../stores/remote-connection";
 import { useSessionCatalogStore } from "../../stores/session-catalog";
@@ -33,8 +34,14 @@ const input = {
 };
 const meta = { sessionId: "new", cwd: "/new", createdAt: 1, name: "new" } as never;
 let result: ReturnType<typeof usePagedSidebar>;
-function Harness({ pins = input.pinnedSessions }: { pins?: string[] }) {
-	result = usePagedSidebar({ ...input, pinnedSessions: pins });
+function Harness({
+	pins = input.pinnedSessions,
+	added = input.addedProjects,
+}: {
+	pins?: string[];
+	added?: string[];
+}) {
+	result = usePagedSidebar({ ...input, pinnedSessions: pins, addedProjects: added });
 	return null;
 }
 function deferred<T>() {
@@ -47,9 +54,33 @@ function deferred<T>() {
 afterEach(() => {
 	useSessionCatalogStore.getState().clear();
 	useProjectsStore.setState({ allSessions: [], search: "" });
+	useProjectVisibilityStore.setState({ hiddenProjects: [] });
 	useSessionsStore.setState({ sessions: [] });
 	useRemoteConnectionStore.setState({ status: { revision: 0, state: "disconnected" } });
 	vi.unstubAllGlobals();
+});
+
+it("hides exact project identities across summaries, added projects and pending runtime updates", async () => {
+	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	const remoteCwd = environmentEntityKey(remote, "/new");
+	api.querySessionProjects.mockResolvedValue({
+		projects: [{ cwd: "/new", sessionCount: 1, lastActive: 1 }],
+		complete: true,
+		revision: "hidden",
+		errors: 0,
+	});
+	useSessionsStore.setState({ sessions: [meta] });
+	const root = createRoot(document.createElement("div"));
+	await act(async () => root.render(<Harness added={["/new", "/new-child", remoteCwd]} />));
+	expect(result.data.projects.map((p) => p.cwd)).toContain("/new");
+	await act(() => useProjectVisibilityStore.setState({ hiddenProjects: ["/new"] }));
+	expect(result.data.projects.map((p) => p.cwd)).toEqual(expect.arrayContaining(["/new-child", remoteCwd]));
+	expect(result.data.projects.map((p) => p.cwd)).not.toContain("/new");
+	await act(() => useSessionsStore.setState({ sessions: [meta] }));
+	expect(result.data.projects.map((p) => p.cwd)).not.toContain("/new");
+	await act(() => useProjectVisibilityStore.setState({ hiddenProjects: [] }));
+	expect(result.data.projects.map((p) => p.cwd)).toContain("/new");
+	await act(() => root.unmount());
 });
 
 it("verifies more than 100 pinned sessions in bounded batches", async () => {

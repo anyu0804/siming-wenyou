@@ -94,6 +94,7 @@ interface NormalizedTheater {
 	width: number;
 	height: number;
 	heights: number[];
+	landCellCount?: number;
 	statesByCell: number[];
 	cellNeighbors?: number[][];
 	states: NormalizedState[];
@@ -523,9 +524,9 @@ function inferDimensions(
 	return { width: 1000, height: 1000 };
 }
 
-/** 折合 FMG .map 内多行 <svg>...</svg>（含任意层级嵌套国徽 <svg> 与自闭合 <svg .../>）中的裸换行，使 lines[14/15/18/25/30] 行号严格对齐 */
+/** 折合 FMG .map 内多行 <svg>...</svg>（含任意层级嵌套国徽 <svg> 与自闭合 <svg .../>）中的裸换行，并优先按 CRLF 拆段对齐 records[0..N] */
 export function splitFmgMapLines(content: string): string[] {
-	const clean = content.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+	const clean = content.replace(/^\uFEFF/, "");
 	const tagRe = /<\/?svg(?=\s|\/?>)(?:"[^"]*"|'[^']*'|[^>"'])*>/gi;
 	let depth = 0;
 	let out = "";
@@ -534,10 +535,10 @@ export function splitFmgMapLines(content: string): string[] {
 		const idx = match.index ?? 0;
 		const tag = match[0];
 		const chunk = clean.slice(lastIdx, idx);
-		out += depth > 0 ? chunk.replace(/\n+/g, " ") : chunk;
+		out += depth > 0 ? chunk.replace(/\r?\n+/g, " ") : chunk;
 		const isClosing = tag.startsWith("</");
 		const isSelfClosing = !isClosing && /\/\s*>$/.test(tag);
-		out += tag.replace(/\n+/g, " ");
+		out += tag.replace(/\r?\n+/g, " ");
 		if (isClosing) {
 			if (depth > 0) depth -= 1;
 		} else if (!isSelfClosing) {
@@ -546,8 +547,11 @@ export function splitFmgMapLines(content: string): string[] {
 		lastIdx = idx + tag.length;
 	}
 	const tail = clean.slice(lastIdx);
-	out += depth > 0 ? tail.replace(/\n+/g, " ") : tail;
-	return out.split("\n");
+	out += depth > 0 ? tail.replace(/\r?\n+/g, " ") : tail;
+	if (out.includes("\r\n")) {
+		return out.split("\r\n");
+	}
+	return out.replace(/\r/g, "\n").split("\n");
 }
 
 function extractSourceStateNeighbors(source: string | undefined): Map<number, number[]> {
@@ -770,6 +774,105 @@ function parseCommaIntLine(line: string | undefined, maxVal: number): number[] {
 	return out;
 }
 
+const FMG_KM_PER_DISTANCE_UNIT: Readonly<Record<string, number>> = {
+	km: 1,
+	mi: 1.609344,
+	lg: 4.828032,
+	vr: 1.0668,
+	nmi: 1.852,
+	nlg: 5.556,
+};
+
+interface FmgSettingsMeta {
+	mapName?: string;
+	kmPerPixel?: number;
+}
+
+function resolveFmgKmPerPixel(scale: number | undefined, unit: string | undefined): number | undefined {
+	if (scale === undefined || !Number.isFinite(scale) || scale <= 0) return undefined;
+	const normalizedUnit = (unit ?? "").trim().toLowerCase() || "km";
+	const kmFactor = FMG_KM_PER_DISTANCE_UNIT[normalizedUnit];
+	if (kmFactor === undefined) return undefined;
+	return scale * kmFactor;
+}
+
+/** 解析 FMG lines[1]（兼容 v1.152+ options.map JSON 与更早版本管道分隔选项行）提取地图名与比例尺 */
+function parseFmgSettingsMeta(line1: string | undefined): FmgSettingsMeta {
+	if (!line1) return {};
+	const trimmed = line1.trim();
+	if (!trimmed) return {};
+	if (trimmed.startsWith("{")) {
+		try {
+			const settings = JSON.parse(trimmed) as unknown;
+			if (!isRecord(settings)) return {};
+			const lore = isRecord(settings.lore) ? settings.lore : undefined;
+			const units = isRecord(settings.units) ? settings.units : undefined;
+			const distance = units && isRecord(units.distance) ? units.distance : undefined;
+			const mapName = toNonEmptyString(lore?.name);
+			const kmPerPixel = resolveFmgKmPerPixel(
+				toFiniteNumber(distance?.scale),
+				typeof distance?.unit === "string" ? distance.unit : undefined,
+			);
+			return {
+				...(mapName ? { mapName } : {}),
+				...(kmPerPixel !== undefined ? { kmPerPixel } : {}),
+			};
+		} catch {
+			return {};
+		}
+	}
+	const parts = line1.split("|");
+	const distanceUnit = parts[0]?.trim();
+	const distanceScale = toFiniteNumber(parts[1]);
+	const kmPerPixel = resolveFmgKmPerPixel(distanceScale, distanceUnit);
+	const jsonIdx = parts.findIndex((part) => part.trimStart().startsWith("{"));
+	const mapName = toNonEmptyString(jsonIdx >= 0 ? parts[jsonIdx + 1] : parts[20]);
+	return {
+		...(mapName ? { mapName } : {}),
+		...(kmPerPixel !== undefined ? { kmPerPixel } : {}),
+	};
+}
+
+/**
+ * 计算 FMG .map 真实陆地 pack 地块数：
+ * 1. 优先读取 lines[16]（pack.cells.biome，与 pack.cells.state 等长；0 恒为 Marine 水域，>0 恒为陆地）；
+ * 2. 次优读取 lines[12]（pack.features JSON）汇总所有陆地/岛屿特征的 cells 数；
+ * 注：lines[18] 在 FMG 规范中是 pack.cells.conf（河口汇流），不是高程，绝不可误读为高程。
+ */
+function parseFmgLandCellCount(lines: readonly string[], statesByCellLength: number): number | undefined {
+	const biomes = parseCommaIntLine(lines[16], 255);
+	if (biomes.length > 0 && (statesByCellLength === 0 || biomes.length === statesByCellLength)) {
+		let land = 0;
+		for (const biomeId of biomes) {
+			if (biomeId > 0) land += 1;
+		}
+		return land;
+	}
+	if (lines[12]?.trim()) {
+		try {
+			const features = JSON.parse(lines[12]) as unknown;
+			if (Array.isArray(features)) {
+				let land = 0;
+				let hasLandCount = false;
+				for (const feature of features) {
+					if (!isRecord(feature)) continue;
+					if (feature.land === true || feature.type === "island") {
+						const cells = toFiniteNumber(feature.cells);
+						if (cells !== undefined && Number.isInteger(cells) && cells > 0) {
+							land += cells;
+							hasLandCount = true;
+						}
+					}
+				}
+				if (hasLandCount) return land;
+			}
+		} catch {
+			// ignore malformed features JSON
+		}
+	}
+	return undefined;
+}
+
 function parseFmgMapText(content: string, fallbackName: string): NormalizedMapSnapshot | null {
 	const lines = splitFmgMapLines(content);
 	if (lines.length < 16) return null;
@@ -799,14 +902,11 @@ function parseFmgMapText(content: string, fallbackName: string): NormalizedMapSn
 		}
 	}
 
+	const settingsMeta = parseFmgSettingsMeta(lines[1]);
 	const statesByCell = parseCommaIntLine(lines[25], 65535);
-	// FMG 标准格式：lines[18] 为 cells.h（高程 0..100），lines[20] 为 cells.fl（河流流量）；
-	// 仅在 lines[18] 为空时向下兼容旧版测试 mock。
-	const primaryHeights = parseCommaIntLine(lines[18], 100);
-	const fallbackHeights = !lines[18]?.trim() ? parseCommaIntLine(lines[20], 100) : [];
-	const heightsCandidate = primaryHeights.length > 0 ? primaryHeights : fallbackHeights;
-	const heights =
-		statesByCell.length === 0 || heightsCandidate.length === statesByCell.length ? heightsCandidate : [];
+	const landCellCount = parseFmgLandCellCount(lines, statesByCell.length);
+	const kmPerPixel = settingsMeta.kmPerPixel;
+	const mapWidthKm = kmPerPixel !== undefined ? kmPerPixel * width : undefined;
 	const states = parseStatesArray(rawStates);
 	const provinces = parseProvincesArray(rawProvinces);
 	const burgs = parseBurgsArray(rawBurgs, statesByCell);
@@ -820,11 +920,14 @@ function parseFmgMapText(content: string, fallbackName: string): NormalizedMapSn
 		theaters: [
 			{
 				mapId,
-				name: fallbackName,
+				name: settingsMeta.mapName ?? fallbackName,
 				baseKind: "fmg",
+				...(kmPerPixel !== undefined ? { kmPerPixel } : {}),
+				...(mapWidthKm !== undefined ? { mapWidthKm } : {}),
 				width,
 				height,
-				heights,
+				heights: [],
+				...(landCellCount !== undefined ? { landCellCount } : {}),
 				statesByCell,
 				states,
 				provinces,
@@ -1484,9 +1587,11 @@ export async function inspectMapSnapshot(
 		.map(({ matchedStateId: _ignored, ...rest }) => rest);
 
 	const totalLandCells =
-		theater.heights.length > 0
-			? theater.heights.reduce((sum, h) => sum + (h >= 20 ? 1 : 0), 0)
-			: theater.statesByCell.reduce((sum, s) => sum + (s > 0 ? 1 : 0), 0);
+		theater.landCellCount !== undefined
+			? theater.landCellCount
+			: theater.heights.length > 0
+				? theater.heights.reduce((sum, h) => sum + (h >= 20 ? 1 : 0), 0)
+				: theater.statesByCell.reduce((sum, s) => sum + (s > 0 ? 1 : 0), 0);
 
 	const keyDistancesKm = kmPerPixel !== undefined ? buildKeyDistancesKm(activeBurgs, kmPerPixel) : [];
 

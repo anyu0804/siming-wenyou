@@ -3,6 +3,12 @@ import type { Messages } from "./zh";
 
 /** English language pack (mirrors zh.ts shape) */
 export const en: Messages = {
+	navigationPersistence: {
+		loading: "Restoring navigation…",
+		readError: "Unable to read navigation. Please retry.",
+		saveError: "Unable to save navigation. Please retry.",
+		retry: "Retry",
+	},
 	notifications: {
 		...TASK_NOTIFICATION_COPY.en,
 		title: "Desktop task notifications",
@@ -756,7 +762,7 @@ export const en: Messages = {
 		removeProject: "Remove project",
 		removeProjectTitle: "Remove {name}?",
 		removeProjectDesc:
-			"This deletes {count} unarchived and {archived} archived sessions under this project in Siming; the project files on your computer stay untouched.",
+			"This hides the project from the project list. Project files and session history are not deleted, and open sessions stay unaffected. Add the same directory again to restore its visibility.",
 		removeProjectRetry: "Could not remove {name}. Retry",
 		catalogOffline: "Remote disconnected",
 		catalogConnect: "Connect",

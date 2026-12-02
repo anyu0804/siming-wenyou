@@ -43,7 +43,8 @@ interface Internals {
 	streamGuard: StreamGuard;
 	eventRates: EventRateTracker;
 	channelWatchCleanups: WeakMap<RegisteredSession["modeRef"], () => void>;
-	traces: { stop(id: string): Promise<void>; disposeAll(): void };
+	traces: { stop(id: string): Promise<void>; disposeAll(): Promise<void> };
+	stopChannels(): Promise<unknown>;
 }
 const backends: PiBackend[] = [];
 const pendingResourceCleanup: Array<() => void> = [];
@@ -63,8 +64,11 @@ afterEach(async () => {
 	// Assertions may fail before a deferred release; settle retained resource timers independently.
 	for (const cleanup of pendingResourceCleanup.splice(0)) cleanup();
 	for (const backend of backends.splice(0)) {
-		await (backend as unknown as Internals).sessionCatalog?.dispose();
+		const internals = backend as unknown as Internals;
+		await internals.sessionCatalog?.dispose();
+		await internals.stopChannels?.();
 		backend.dispose();
+		await internals.traces?.disposeAll();
 	}
 	vi.restoreAllMocks();
 	vi.unstubAllEnvs();
@@ -720,6 +724,39 @@ describe("registry owns entry release, not SDK lifetime on delete", () => {
 });
 
 describe("irreversible remote shutdown", () => {
+	it("waits for the real catalog worker to release its SQLite database before shutdown resolves", async () => {
+		const { backend } = setup("catalog-stop");
+		const catalog = backend.getSessionCatalog();
+		await catalog.projects();
+		const dispose = catalog.dispose.bind(catalog);
+		let stopped = false,
+			closing: Promise<void> | undefined;
+		vi.spyOn(catalog, "dispose").mockImplementation(() => {
+			closing = dispose().then(() => {
+				stopped = true;
+			});
+			return closing;
+		});
+		try {
+			await backend.shutdown();
+			expect(stopped).toBe(true);
+		} finally {
+			await closing;
+		}
+	});
+	it("reports a catalog close failure after releasing the remaining backend resources", async () => {
+		const { backend, internal, entry } = setup("catalog-failed-stop");
+		const dispose = vi
+			.spyOn(backend.getSessionCatalog(), "dispose")
+			.mockRejectedValue(new Error("Catalog close failed"));
+		try {
+			await expect(backend.shutdown()).rejects.toThrow("did not complete cleanly");
+			expect(entry.session.dispose).toHaveBeenCalledOnce();
+			expect(internal.registry.list()).toEqual([]);
+		} finally {
+			dispose.mockRestore();
+		}
+	});
 	it("cancels pending work, fences channel wakeups and awaits shutdown before invalidating SDK context", async () => {
 		let finish!: () => void;
 		const waiting = new Promise<void>((resolve) => {

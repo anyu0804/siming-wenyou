@@ -426,6 +426,7 @@ def paged_query_desc(conn, table, group, until_ts=0, until_rowid=0, since_ts=0, 
     batch = 2048
     guard = 0
     fail_streak = 0
+    skipped = 0
     seq = 0
     # 最小堆（存 (ts, rowid, seq, row5)）保留全表满足条件的最大 limit 条，内存恒定 O(limit)
     heap = []
@@ -449,8 +450,11 @@ def paged_query_desc(conn, table, group, until_ts=0, until_rowid=0, since_ts=0, 
                         f"明文库不可读：连续 {fail_streak} 次反向读页失败且无任何产出，已中止扫描")
                 log(f"反向分页连续 {fail_streak} 次读页失败，保留已收集 {len(heap)} 条结果并中止")
                 break
-            last -= batch
-            batch = max(8, batch // 2)
+            if batch == 1:
+                last -= 1
+                skipped += 1
+            else:
+                batch = max(1, batch // 4)
             continue
         fail_streak = 0
         if not rows:
@@ -477,6 +481,8 @@ def paged_query_desc(conn, table, group, until_ts=0, until_rowid=0, since_ts=0, 
             elif item > heap[0]:
                 heapq.heapreplace(heap, item)
         batch = min(2048, batch * 2)
+    if skipped > 0:
+        log(f"反向分页扫描跳过 {skipped} 条不可读记录")
     out = [entry[3] for entry in heap]
     out.sort(key=lambda r: (r[1], r[0]), reverse=True)
     return out

@@ -420,3 +420,69 @@ test('Bug #27 回归：城邑编辑器前置拦截同 Voronoi 地块新建与拖
     else globalThis.document = prevDocument;
   }
 });
+
+test('FMG v1.160+ 与未来无 SVG（record 5 为空）及空省份段可无损加载、回写导出并保留尾部扩展段', () => {
+  const baseRecords = source.split('\r\n');
+  const [colorList, , nameList] = baseRecords[3].split('|');
+  const biomeJson = JSON.stringify(colorList.split(',').map((color, i) => ({ i, color, name: nameList.split(',')[i] })));
+  const legacyCoords = JSON.parse(baseRecords[2]);
+
+  const v160 = new Array(57).fill('');
+  for (let i = 0; i < Math.min(baseRecords.length, v160.length); i++) v160[i] = baseRecords[i];
+  v160[0] = baseRecords[0].replace(/^1\.\d+\.\d+/, '1.160.0');
+  v160[1] = JSON.stringify({
+    geography: { coordinates: legacyCoords },
+    lore: { name: '沧澜新纪', calendar: { year: 1600 } },
+    graph: { sampling: 'square', jitter: 0.9 },
+    units: { distance: { unit: 'km', scale: 4 } },
+  });
+  v160[2] = '';
+  v160[3] = biomeJson;
+  v160[4] = '';
+  v160[5] = ''; // 模拟上游移除临时安全 SVG 后第 5 段留空
+  v160[30] = ''; // 空省份段
+  v160[31] = ''; // v1.160 起 nameBases 迁入 options.map，第 31 段留空
+  v160[53] = JSON.stringify([{ name: 'States', items: [] }]);
+  v160[54] = new Array(map.cells.count).fill(50).join(',');
+  v160[55] = new Array(map.cells.count).fill(35).join(',');
+  v160[56] = JSON.stringify([{ i: 1, type: 'war', name: '东海之战' }]);
+
+  const loaded = parseWorkingMap(v160.join('\r\n'));
+  assert.equal(loaded.source.name, '沧澜新纪');
+  assert.equal(loaded.cells.count, map.cells.count);
+  assert.deepEqual(loaded.provinces, []);
+
+  // 修改一个国家名称后导出（不注入 DOMParser，验证空 SVG 时确实跳过 SVG 重写而不报错）
+  const targetState = loaded.states.find(s => s.i > 0 && !s.removed);
+  assert.ok(targetState);
+  targetState.name = '新周帝国';
+
+  const exported = serializeMap(loaded);
+  const exportedRecords = exported.split('\r\n');
+  assert.equal(exportedRecords.length, 57);
+  assert.equal(exportedRecords[5], '');
+  assert.equal(exportedRecords[31], '');
+  assert.equal(exportedRecords[56], v160[56]);
+
+  const reloaded = parseWorkingMap(exported);
+  assert.equal(reloaded.states.find(s => s.i === targetState.i)?.name, '新周帝国');
+  assert.equal(reloaded.cells.count, loaded.cells.count);
+
+  // 若原图非空 SVG 损坏，仍必须报错，不得静默吞掉
+  const brokenSvg = structuredClone(loaded);
+  const brokenRecords = exported.split('\r\n');
+  brokenRecords[5] = '<svg><unclosed';
+  brokenSvg.source.originalMap = brokenRecords.join('\r\n');
+  const prevDOMParser = globalThis.DOMParser;
+  try {
+    globalThis.DOMParser = class {
+      parseFromString() {
+        return { querySelector: (sel) => (sel === 'parsererror' ? {} : null) };
+      }
+    };
+    assert.throws(() => serializeMap(brokenSvg), /原始地图 SVG 无效/);
+  } finally {
+    if (prevDOMParser) globalThis.DOMParser = prevDOMParser;
+    else delete globalThis.DOMParser;
+  }
+});

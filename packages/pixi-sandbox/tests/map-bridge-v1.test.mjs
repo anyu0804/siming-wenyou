@@ -17,13 +17,14 @@ const {
   WENYOU_MAP_BRIDGE_PROTOCOL,
   WENYOU_SANDBOX_VERSION,
   isAllowedHostOrigin,
+  resolveBridgeTokenFromUrl,
   resolveReplyTargetOrigin,
   initMapBridge,
 } = await server.ssrLoadModule('/src/bridge.ts');
 
 const fixtureSource = await fs.readFile(new URL('./fixtures/fmg-legacy-default.map', import.meta.url), 'utf8');
 
-function createMockWindow(embedded = true, protocol = 'wenyou-sandbox:') {
+function createMockWindow(embedded = true, protocol = 'wenyou-sandbox:', search = '') {
   const listeners = new Set();
   const sent = [];
   const parent = {
@@ -33,7 +34,7 @@ function createMockWindow(embedded = true, protocol = 'wenyou-sandbox:') {
   };
   const win = {
     parent: null,
-    location: { protocol },
+    location: { protocol, search },
     addEventListener(type, fn) {
       if (type === 'message') listeners.add(fn);
     },
@@ -64,14 +65,16 @@ function resetAppStore() {
   appStore.selectedTacticalId = null;
 }
 
-test('origin 校验与回复目标计算：放行合法 http(s)://（含局域网）、Electron file:// 与精确 wenyou-sandbox://app', () => {
+test('origin 校验与回复目标计算：仅放行回环与私有局域网 http(s)://、Electron file:// 与精确 wenyou-sandbox://app，拒绝公网域名', () => {
   assert.equal(isAllowedHostOrigin('http://127.0.0.1:5173', 'http:'), true);
   assert.equal(isAllowedHostOrigin('http://localhost:3000', 'http:'), true);
   assert.equal(isAllowedHostOrigin('http://[::1]:5174', 'http:'), true);
   assert.equal(isAllowedHostOrigin('http://192.168.1.10:5173', 'http:'), true);
   assert.equal(isAllowedHostOrigin('http://10.0.0.5:7331', 'http:'), true);
+  assert.equal(isAllowedHostOrigin('http://172.16.0.10:5173', 'http:'), true);
+  assert.equal(isAllowedHostOrigin('http://172.31.255.1:5173', 'http:'), true);
+  assert.equal(isAllowedHostOrigin('http://169.254.1.2:5173', 'http:'), true);
   assert.equal(isAllowedHostOrigin('https://wenyou.local:8443', 'https:'), true);
-  assert.equal(isAllowedHostOrigin('https://sandbox.example.com', 'https:'), true);
   assert.equal(isAllowedHostOrigin('null', 'wenyou-sandbox:'), true);
   assert.equal(isAllowedHostOrigin('', 'wenyou-sandbox:'), true);
   assert.equal(isAllowedHostOrigin('null', 'file:'), true);
@@ -80,6 +83,15 @@ test('origin 校验与回复目标计算：放行合法 http(s)://（含局域�
   assert.equal(isAllowedHostOrigin('wenyou-sandbox://app', 'wenyou-sandbox:'), true);
   assert.equal(isAllowedHostOrigin('wenyou-sandbox://APP', 'wenyou-sandbox:'), true);
   assert.equal(isAllowedHostOrigin('app://renderer', 'wenyou-sandbox:'), true);
+
+  // 公网域名与公网 IP 必须明确拒绝
+  assert.equal(isAllowedHostOrigin('https://evil.example', 'https:'), false);
+  assert.equal(isAllowedHostOrigin('https://sandbox.example.com', 'https:'), false);
+  assert.equal(isAllowedHostOrigin('http://8.8.8.8:5173', 'http:'), false);
+  assert.equal(isAllowedHostOrigin('http://172.15.0.1:5173', 'http:'), false);
+  assert.equal(isAllowedHostOrigin('http://172.32.0.1:5173', 'http:'), false);
+  assert.equal(isAllowedHostOrigin('http://evil.local.example:5173', 'http:'), false);
+  assert.equal(isAllowedHostOrigin('http://.local:5173', 'http:'), false);
 
   // 'null' / '' 源在 http: / https: / 未提供协议时必须拒绝（防 sandboxed iframe '*' 广播泄漏）
   assert.equal(isAllowedHostOrigin('null', 'http:'), false);
@@ -763,4 +775,160 @@ test('createImageTheaterFromBridge 在异步 probeImageDimensions 期间立即�
     if (prevImage) globalThis.Image = prevImage;
     else delete globalThis.Image;
   }
+});
+
+test('bridgeToken 令牌门禁：从 URL 解析并拦截缺失/伪造令牌的高危控制指令，仅放行匹配令牌', async () => {
+  resetAppStore();
+  assert.equal(resolveBridgeTokenFromUrl(''), null);
+  assert.equal(resolveBridgeTokenFromUrl('?workspace=demo'), null);
+  assert.equal(resolveBridgeTokenFromUrl('?workspace=demo&bridgeToken=tok-abc-123'), 'tok-abc-123');
+
+  const { win, parent, sent } = createMockWindow(true, 'http:', '?bridgeToken=secret-token-xyz');
+  let importCalls = 0;
+  let exportCalls = 0;
+  let resetCalls = 0;
+  let createImgCalls = 0;
+
+  const bridge = initMapBridge({
+    win,
+    doc: null,
+    listTheaters: async () => [],
+    importProject: async () => {
+      importCalls += 1;
+      return { activeMapId: 'm1', mapName: 'm1', theaterCount: 1 };
+    },
+    exportProject: async () => {
+      exportCalls += 1;
+      return { projectJson: '{"ok":true}', activeMapId: 'm1', mapName: 'm1', theaterCount: 1 };
+    },
+    resetSandbox: async () => {
+      resetCalls += 1;
+    },
+    createImageTheater: async () => {
+      createImgCalls += 1;
+      return { activeMapId: 'm-img', mapName: 'img', cellCount: 10, theaterCount: 1 };
+    },
+  });
+  await flushMicrotasks();
+  sent.length = 0;
+
+  // 1) 缺失令牌或错误令牌的高危控制指令必须全部拒绝
+  const forgedCommands = [
+    { protocol: WENYOU_MAP_BRIDGE_PROTOCOL, type: 'load_project', requestId: 'f1', payload: { fileName: 'a.json', projectJson: '{}' } },
+    { protocol: WENYOU_MAP_BRIDGE_PROTOCOL, type: 'load_project', requestId: 'f2', bridgeToken: 'wrong', payload: { fileName: 'a.json', projectJson: '{}' } },
+    { protocol: WENYOU_MAP_BRIDGE_PROTOCOL, type: 'reset_sandbox', requestId: 'f3' },
+    { protocol: WENYOU_MAP_BRIDGE_PROTOCOL, type: 'reset_sandbox', requestId: 'f4', bridgeToken: 'wrong' },
+    { protocol: WENYOU_MAP_BRIDGE_PROTOCOL, type: 'request_export_project', requestId: 'f5' },
+    { protocol: WENYOU_MAP_BRIDGE_PROTOCOL, type: 'request_export_project', requestId: 'f6', bridgeToken: 'wrong' },
+    { protocol: WENYOU_MAP_BRIDGE_PROTOCOL, type: 'create_image_theater', requestId: 'f7', payload: { name: 'bad', imageUrl: 'wenyou-asset://vault?path=a.png' } },
+    { protocol: WENYOU_MAP_BRIDGE_PROTOCOL, type: 'create_image_theater', requestId: 'f8', bridgeToken: 'wrong', payload: { name: 'bad', imageUrl: 'wenyou-asset://vault?path=a.png' } },
+  ];
+  for (const data of forgedCommands) {
+    win.dispatchMessage({ source: parent, origin: 'http://127.0.0.1:5179', data });
+  }
+  await flushMicrotasks();
+  assert.equal(importCalls, 0);
+  assert.equal(exportCalls, 0);
+  assert.equal(resetCalls, 0);
+  assert.equal(createImgCalls, 0);
+  assert.equal(sent.length, 0);
+
+  // 2) ping / sync_context 允许不带令牌（但携带错误令牌时仍拒绝）
+  win.dispatchMessage({
+    source: parent,
+    origin: 'http://127.0.0.1:5179',
+    data: { protocol: WENYOU_MAP_BRIDGE_PROTOCOL, type: 'ping', requestId: 'p-wrong', bridgeToken: 'wrong' },
+  });
+  await flushMicrotasks();
+  assert.equal(sent.length, 0);
+
+  win.dispatchMessage({
+    source: parent,
+    origin: 'http://127.0.0.1:5179',
+    data: { protocol: WENYOU_MAP_BRIDGE_PROTOCOL, type: 'ping', requestId: 'p-ok' },
+  });
+  await flushMicrotasks();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].message.type, 'pong');
+
+  // 3) 携带合法 bridgeToken 的 4 类控制指令全部放行
+  sent.length = 0;
+  win.dispatchMessage({
+    source: parent,
+    origin: 'http://127.0.0.1:5179',
+    data: { protocol: WENYOU_MAP_BRIDGE_PROTOCOL, type: 'load_project', requestId: 'ok-load', bridgeToken: 'secret-token-xyz', payload: { fileName: 'a.json', projectJson: '{}' } },
+  });
+  win.dispatchMessage({
+    source: parent,
+    origin: 'http://127.0.0.1:5179',
+    data: { protocol: WENYOU_MAP_BRIDGE_PROTOCOL, type: 'request_export_project', requestId: 'ok-exp', bridgeToken: 'secret-token-xyz' },
+  });
+  win.dispatchMessage({
+    source: parent,
+    origin: 'http://127.0.0.1:5179',
+    data: { protocol: WENYOU_MAP_BRIDGE_PROTOCOL, type: 'create_image_theater', requestId: 'ok-img', bridgeToken: 'secret-token-xyz', payload: { name: 'ok', imageUrl: 'wenyou-asset://vault?path=a.png' } },
+  });
+  win.dispatchMessage({
+    source: parent,
+    origin: 'http://127.0.0.1:5179',
+    data: { protocol: WENYOU_MAP_BRIDGE_PROTOCOL, type: 'reset_sandbox', requestId: 'ok-reset', bridgeToken: 'secret-token-xyz' },
+  });
+  await flushMicrotasks();
+  assert.equal(importCalls, 1);
+  assert.equal(exportCalls, 1);
+  assert.equal(createImgCalls, 1);
+  assert.equal(resetCalls, 1);
+  assert.equal(sent.length, 4);
+
+  bridge.destroy();
+});
+
+test('http(s) 沙盘未收到合法宿主握手前禁止向 * 广播 autosave_project，握手后仅发精确 origin', async () => {
+  resetAppStore();
+  const map = parseWorkingMap(fixtureSource);
+  appStore.mapData = map;
+  appStore.mapId = map.source.mapId;
+
+  const { win, parent, sent } = createMockWindow(true, 'http:');
+  const bridge = initMapBridge({
+    win,
+    doc: null,
+    listTheaters: async () => [{ mapId: map.source.mapId, name: map.source.name }],
+    readTheater: async () => undefined,
+  });
+  await flushMicrotasks();
+  sent.length = 0;
+
+  // 1) 未握手状态下触发 project:autosaved -> 绝不向 '*' 广播整份工程 JSON
+  appStore.emit('project:autosaved');
+  await flushMicrotasks();
+  assert.equal(sent.filter(item => item.message.type === 'autosave_project').length, 0);
+
+  // 2) 公网非法宿主尝试握手必须被拒绝，仍不能触发 autosave 广播
+  win.dispatchMessage({
+    source: parent,
+    origin: 'https://evil.example',
+    data: { protocol: WENYOU_MAP_BRIDGE_PROTOCOL, type: 'ping', requestId: 'evil-ping' },
+  });
+  appStore.emit('project:autosaved');
+  await flushMicrotasks();
+  assert.equal(sent.length, 0);
+
+  // 3) 收到合法私有局域网宿主握手后，project:autosaved 仅发往该精确 origin
+  win.dispatchMessage({
+    source: parent,
+    origin: 'http://192.168.1.25:5179',
+    data: { protocol: WENYOU_MAP_BRIDGE_PROTOCOL, type: 'ping', requestId: 'lan-ping' },
+  });
+  await flushMicrotasks();
+  sent.length = 0;
+
+  appStore.emit('project:autosaved');
+  await flushMicrotasks();
+  const autosave = sent.find(item => item.message.type === 'autosave_project');
+  assert.ok(autosave, '合法握手后应发送 autosave_project');
+  assert.equal(autosave.targetOrigin, 'http://192.168.1.25:5179');
+  assert.notEqual(autosave.targetOrigin, '*');
+
+  bridge.destroy();
 });

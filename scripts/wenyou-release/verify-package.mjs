@@ -2,7 +2,7 @@
 
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { createReadStream, existsSync } from "node:fs";
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
@@ -19,6 +19,7 @@ import {
 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { scanTextForPathLeaks } from "./scan-repo-paths.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -85,6 +86,56 @@ const FORBIDDEN_ASAR_NODE_MODULES = [
 ];
 
 const ALLOWED_LOCALE_PAKS = ["en-US.pak", "zh-CN.pak"];
+const MAX_ARTIFACT_TEXT_SCAN_BYTES = 16 * 1024 * 1024;
+const ASAR_JS_BUNDLE_PATTERN = /^(?:out\/(?:main|preload)\/.+\.[cm]?js|out\/renderer\/assets\/.+\.[cm]?js)$/i;
+
+function bufferLooksBinary(buf) {
+	const sampleLen = Math.min(buf.length, 8192);
+	for (let i = 0; i < sampleLen; i += 1) {
+		if (buf[i] === 0) return true;
+	}
+	return false;
+}
+
+function decodeArtifactTextBuffer(buf) {
+	if (!Buffer.isBuffer(buf) || buf.length === 0) {
+		return { text: null, reason: "empty" };
+	}
+	if (buf.length > MAX_ARTIFACT_TEXT_SCAN_BYTES) {
+		return { text: null, reason: "tooLarge" };
+	}
+	if (bufferLooksBinary(buf)) {
+		return { text: null, reason: "binary" };
+	}
+	// 使用非 fatal UTF-8 解码避免单个异常字节让整份 JS bundle 被静默跳过，仍确保路径模式可被检出
+	return { text: new TextDecoder("utf-8", { fatal: false }).decode(buf), reason: null };
+}
+
+function assertNoArtifactPathLeaks(scopeLabel, violations) {
+	if (violations.length === 0) return;
+	const preview = violations
+		.slice(0, 10)
+		.map((item) => `${item.file}:${item.line} (${item.kind}: ${item.match})`)
+		.join("; ");
+	const extra = violations.length > 10 ? ` (+${violations.length - 10} more)` : "";
+	throw new Error(
+		`${scopeLabel} failed artifact path sanitization gate (unmasked local path leak): ${preview}${extra}`,
+	);
+}
+
+async function collectFilesMatching(rootDir, currentDir, predicate, out = []) {
+	const entries = await readdir(currentDir, { withFileTypes: true });
+	for (const entry of entries) {
+		const fullPath = join(currentDir, entry.name);
+		const relPosix = normalizeSlashes(relative(rootDir, fullPath));
+		if (entry.isDirectory()) {
+			await collectFilesMatching(rootDir, fullPath, predicate, out);
+		} else if (entry.isFile() && predicate(relPosix, entry.name)) {
+			out.push({ fullPath, relPosix });
+		}
+	}
+	return out;
+}
 
 function normalizeSlashes(value) {
 	return String(value).replaceAll("\\", "/");
@@ -969,12 +1020,84 @@ export async function verifyExtraResources(resourcesDir, options = {}) {
 		"Forbidden removed resource present in package",
 	);
 
+	// 产物脱敏扫描：核查 ntqq-vfs/*.py、wenyou-skills/**/*.md 与 pixi-sandbox/**/*.{js,mjs,cjs,html,css}
+	const ntqqDir = resolve(resourcesDir, "ntqq-vfs");
+	const ntqqEntries = await readdir(ntqqDir, { withFileTypes: true });
+	const resourceTextTargets = ntqqEntries
+		.filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith(".py"))
+		.map((entry) => ({
+			fullPath: join(ntqqDir, entry.name),
+			relLabel: `resources/ntqq-vfs/${entry.name}`,
+		}));
+
+	const skillMarkdownFiles = await collectFilesMatching(
+		skillsDir,
+		skillsDir,
+		(_relPosix, name) => name.toLowerCase().endsWith(".md"),
+	);
+	for (const item of skillMarkdownFiles) {
+		resourceTextTargets.push({
+			fullPath: item.fullPath,
+			relLabel: `resources/wenyou-skills/${item.relPosix}`,
+		});
+	}
+
+	const sandboxDir = resolve(resourcesDir, "pixi-sandbox");
+	if (existsSync(sandboxDir)) {
+		const sandboxTextFiles = await collectFilesMatching(
+			sandboxDir,
+			sandboxDir,
+			(_relPosix, name) => /\.(?:[cm]?js|html|css)$/i.test(name),
+		);
+		for (const item of sandboxTextFiles) {
+			resourceTextTargets.push({
+				fullPath: item.fullPath,
+				relLabel: `resources/pixi-sandbox/${item.relPosix}`,
+			});
+		}
+	}
+
+	const resourcePathViolations = [];
+	let scannedResourceTextFiles = 0;
+	let skippedResourceTooLarge = 0;
+	let skippedResourceBinary = 0;
+	for (const target of resourceTextTargets) {
+		const fileInfo = await stat(target.fullPath);
+		if (!fileInfo.isFile()) continue;
+		if (fileInfo.size > MAX_ARTIFACT_TEXT_SCAN_BYTES) {
+			skippedResourceTooLarge += 1;
+			continue;
+		}
+		const buf = await readFile(target.fullPath);
+		const decoded = decodeArtifactTextBuffer(buf);
+		if (decoded.text === null) {
+			if (decoded.reason === "tooLarge") skippedResourceTooLarge += 1;
+			else if (decoded.reason === "binary") skippedResourceBinary += 1;
+			continue;
+		}
+		scannedResourceTextFiles += 1;
+		const findings = scanTextForPathLeaks(decoded.text, {
+			filePath: target.relLabel,
+			isTestFile: false,
+		});
+		if (findings.length > 0) {
+			resourcePathViolations.push(...findings);
+		}
+	}
+	assertNoArtifactPathLeaks("resources extraResources", resourcePathViolations);
+
 	return {
 		pixiSandbox,
 		ntqqVfs,
 		skills: [...REQUIRED_WENYOU_SKILLS_FILES],
 		otherFiles: [...otherFiles],
 		...(appIcon ? { appIcon } : {}),
+		pathScan: {
+			scannedFiles: scannedResourceTextFiles,
+			skippedTooLarge: skippedResourceTooLarge,
+			skippedBinary: skippedResourceBinary,
+			violationCount: 0,
+		},
 	};
 }
 
@@ -991,6 +1114,9 @@ export async function verifyAppAsar(archivePath, version, options = {}) {
 	const rendererCheckedAssets = [];
 	let rendererJsCount = 0;
 	let rendererCssCount = 0;
+	let scannedAsarJsCount = 0;
+	let skippedAsarTooLarge = 0;
+	let skippedAsarBinary = 0;
 
 	try {
 		const rawEntries = asar.listPackage(archivePath);
@@ -1075,6 +1201,36 @@ export async function verifyAppAsar(archivePath, version, options = {}) {
 				`Broken static asset closure in app.asar out/renderer/index.html; missing: ${missingRendererAssets.join(", ")}`,
 			);
 		}
+
+		// 产物脱敏扫描：核查主进程、preload 与渲染进程 JS bundle，并显式记录跳过计数
+		const jsEntriesToScan = normalizedEntries.filter((entry) => ASAR_JS_BUNDLE_PATTERN.test(entry));
+		const asarPathViolations = [];
+		for (const entry of jsEntriesToScan) {
+			const entryInfo = statAsarEntry(asar, archivePath, entry);
+			if (entryInfo?.files) {
+				continue;
+			}
+			if (entryInfo && typeof entryInfo.size === "number" && entryInfo.size > MAX_ARTIFACT_TEXT_SCAN_BYTES) {
+				skippedAsarTooLarge += 1;
+				continue;
+			}
+			const buf = extractAsarFile(asar, archivePath, entry);
+			const decoded = decodeArtifactTextBuffer(buf);
+			if (decoded.text === null) {
+				if (decoded.reason === "tooLarge") skippedAsarTooLarge += 1;
+				else if (decoded.reason === "binary") skippedAsarBinary += 1;
+				continue;
+			}
+			scannedAsarJsCount += 1;
+			const findings = scanTextForPathLeaks(decoded.text, {
+				filePath: `app.asar/${entry}`,
+				isTestFile: false,
+			});
+			if (findings.length > 0) {
+				asarPathViolations.push(...findings);
+			}
+		}
+		assertNoArtifactPathLeaks("resources/app.asar", asarPathViolations);
 	} finally {
 		if (typeof asar.uncache === "function") {
 			asar.uncache(archivePath);
@@ -1093,6 +1249,12 @@ export async function verifyAppAsar(archivePath, version, options = {}) {
 			jsCount: rendererJsCount,
 			cssCount: rendererCssCount,
 			checkedAssets: rendererCheckedAssets,
+		},
+		pathScan: {
+			scannedFiles: scannedAsarJsCount,
+			skippedTooLarge: skippedAsarTooLarge,
+			skippedBinary: skippedAsarBinary,
+			violationCount: 0,
 		},
 	};
 }

@@ -55,6 +55,11 @@ vi.mock("./interactions", () => ({
 vi.mock("./toasts", () => ({ pushToast: vi.fn() }));
 vi.mock("./settings", () => ({ useSettingsStore: { getState: () => ({ setOpen: fixture.closeSettings }) } }));
 
+import {
+	configureProjectVisibilityPersistence,
+	hideProject,
+	useProjectVisibilityStore,
+} from "./project-visibility";
 import { initRemoteConnectionBridge, useRemoteConnectionStore } from "./remote-connection";
 import { claimActivation } from "./session-navigation";
 import { invalidateEnvironmentSessions, synchronizeEnvironmentSessions } from "./sessions";
@@ -63,6 +68,15 @@ const environment: EnvironmentRef = { kind: "ssh", connectionId: "company", envi
 beforeEach(() => {
 	vi.clearAllMocks();
 	fixture.target = null;
+	useProjectVisibilityStore.setState({ hiddenProjects: [] });
+	let confirmed: string[] = [];
+	configureProjectVisibilityPersistence({
+		save: async () => {
+			confirmed = [...useProjectVisibilityStore.getState().hiddenProjects];
+			return { hiddenProjects: confirmed };
+		},
+		confirmed: () => confirmed,
+	});
 	fixture.validate.mockResolvedValue("/literal %2F [project] ");
 	fixture.trust.mockResolvedValue(true);
 	useRemoteConnectionStore.setState({
@@ -337,7 +351,25 @@ describe("remote project entry", () => {
 		expect(fixture.trust).not.toHaveBeenCalled();
 		expect(fixture.add).not.toHaveBeenCalled();
 	});
-	it("late trust can register its original project but cannot steal a newer navigation", async () => {
+	it("restores only the full remote identity after validation and trust", async () => {
+		const path = "/literal %2F [project] ";
+		const other = { kind: "ssh", connectionId: "other", environmentId: "data" } as const;
+		const rebound = { ...environment, environmentId: "new-data" } as const;
+		const identities = [
+			path,
+			environmentEntityKey(environment, path),
+			environmentEntityKey(other, path),
+			environmentEntityKey(rebound, path),
+			environmentEntityKey(environment, `${path}/child`),
+		];
+		for (const identity of identities) await hideProject(identity);
+		await useRemoteConnectionStore.getState().openProject(path);
+		expect(useProjectVisibilityStore.getState().hiddenProjects).toEqual(
+			identities.filter((key) => key !== identities[1]),
+		);
+		expect(fixture.add).toHaveBeenCalledWith(identities[1]);
+	});
+	it("late trust cannot register its original project or steal a newer navigation", async () => {
 		let finish!: (trusted: boolean) => void, entered!: () => void;
 		const waiting = new Promise<void>((resolve) => {
 			entered = resolve;
@@ -353,7 +385,7 @@ describe("remote project entry", () => {
 		claimActivation();
 		finish(true);
 		await opening;
-		expect(fixture.add).toHaveBeenCalledOnce();
+		expect(fixture.add).not.toHaveBeenCalled();
 		expect(fixture.select).not.toHaveBeenCalled();
 		expect(fixture.draft).not.toHaveBeenCalled();
 	});

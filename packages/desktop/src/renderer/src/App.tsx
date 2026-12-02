@@ -34,6 +34,8 @@ import {
 } from "./stores/channel-subscriptions";
 import { startEnvironmentUiPersistence } from "./stores/environment-ui-restore";
 import { useInteractionStore } from "./stores/interactions";
+import { useNavigationPersistenceStatus } from "./stores/navigation-persistence-status";
+import { isProjectHidden } from "./stores/project-visibility";
 import { restoreSessionWorkspace } from "./stores/session-workspace-restore";
 import { useSessionsStore } from "./stores/sessions";
 import { useHasParentRelation } from "./stores/subagent-return";
@@ -104,13 +106,20 @@ export default function App() {
 	useEffect(() => {
 		// 上次项目目录：启动即预填（用户不用重选项目）。**只带 cwd，不恢复任何会话**——
 		// v10 启动仍是纯空会话页，历史全在左栏。偏好已在 main.tsx render 前 init 完毕，这里同步可用。
-		const lastCwd = useUiPreferencesStore.getState().lastCwd;
-		useSessionsStore.getState().activateNewSessionDraft(lastCwd ?? undefined);
+		// 导航读盘失败或目录已隐藏时，不预填旧目录，避免把已移除项目重新带回新会话草稿。
+		const lastCwd =
+			useNavigationPersistenceStatus.getState().read === "ready"
+				? useUiPreferencesStore.getState().lastCwd
+				: null;
+		useSessionsStore
+			.getState()
+			.activateNewSessionDraft(lastCwd && !isProjectHidden(lastCwd) ? lastCwd : undefined);
 		void Promise.allSettled([useSessionsStore.getState().loadModels(LOCAL_ENVIRONMENT)]).then(() =>
 			finishSplash(),
 		);
 		// 后台恢复工作区成员与顺序；历史内容只在用户点击会话时加载。
-		void restoreSessionWorkspace().finally(startEnvironmentUiPersistence);
+		if (useNavigationPersistenceStatus.getState().read === "ready")
+			void restoreSessionWorkspace().finally(startEnvironmentUiPersistence);
 		initUpdateStore();
 		// 退出确认（Windows）：挂载即向 main 声明接管，点 ✕ 才会拦下来弹窗
 		initAppQuit();

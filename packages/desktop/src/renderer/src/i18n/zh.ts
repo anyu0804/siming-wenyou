@@ -1,6 +1,12 @@
 import { TASK_NOTIFICATION_COPY, UI_WORKBENCH_TRUST_COPY } from "@percho/shared";
 /** 中文语言包（作为 key 的结构定义，en.ts 与之同形） */
 export const zh = {
+	navigationPersistence: {
+		loading: "正在恢复导航…",
+		readError: "无法读取导航记录，请重试。",
+		saveError: "导航保存失败，请重试。",
+		retry: "重试",
+	},
 	notifications: {
 		...TASK_NOTIFICATION_COPY.zh,
 		title: "桌面任务通知",
@@ -729,7 +735,7 @@ export const zh = {
 		removeProject: "移除项目",
 		removeProjectTitle: "移除 {name}？",
 		removeProjectDesc:
-			"这会删除司命中该项目下的 {count} 个未归档会话和 {archived} 个已归档会话；你电脑上的项目文件不受影响。",
+			"该项目将从项目列表中隐藏，项目文件和历史会话不会被删除，已打开的会话不受影响。重新添加同一目录后可恢复展示。",
 		removeProjectRetry: "移除 {name} 失败，请重试",
 		catalogOffline: "远端未连接",
 		catalogConnect: "连接",

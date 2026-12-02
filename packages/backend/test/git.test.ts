@@ -95,3 +95,51 @@ describe("Git bound to its repository", () => {
 		await expect(getGitBranch(`${root}/missing`)).rejects.toThrow();
 	});
 });
+
+describe("Git unavailable across platforms (macOS xcode-select, EACCES, command not found)", () => {
+	afterEach(() => {
+		vi.doUnmock("node:child_process");
+		vi.resetModules();
+	});
+	const mockFailure = (error: Error & { stderr?: string; code?: string | number }) => {
+		vi.resetModules();
+		vi.doMock("node:child_process", () => ({
+			execFile: (
+				_file: string,
+				_args: string[],
+				_options: unknown,
+				callback: (err: unknown, stdout: string, stderr: string) => void,
+			) => callback(error, "", error.stderr ?? ""),
+		}));
+	};
+	it("handles macOS missing Xcode developer tools gracefully and surfaces friendly checkout error", async () => {
+		mockFailure(
+			Object.assign(new Error("Command failed"), {
+				stderr:
+					"xcode-select: note: No developer tools were found, requesting install. See `man xcode-select`.",
+				code: 1,
+			}),
+		);
+		const gitMod = await import("../src/git");
+		expect(await gitMod.getGitBranch(repo)).toBeNull();
+		expect(await gitMod.listGitBranches(repo)).toEqual({ current: null, branches: [] });
+		await expect(gitMod.checkoutBranch(repo, "main")).rejects.toThrow("当前系统未安装 Git，无法切换分支");
+		await expect(gitMod.getGitBranch(`${root}/missing`)).rejects.toThrow(/xcode-select/i);
+	});
+	it("handles EACCES and command-not-found git failures without swallowing missing cwd", async () => {
+		mockFailure(Object.assign(new Error("spawn git EACCES"), { code: "EACCES" }));
+		let gitMod = await import("../src/git");
+		expect(await gitMod.getGitBranch(repo)).toBeNull();
+		await expect(gitMod.checkoutBranch(repo, "main")).rejects.toThrow("当前系统未安装 Git，无法切换分支");
+		await expect(gitMod.getGitBranch(`${root}/missing`)).rejects.toThrow(/EACCES/);
+
+		mockFailure(
+			Object.assign(new Error("Command failed"), {
+				stderr: "/bin/sh: 1: command not found: git",
+				code: 127,
+			}),
+		);
+		gitMod = await import("../src/git");
+		expect(await gitMod.listGitBranches(repo)).toEqual({ current: null, branches: [] });
+	});
+});

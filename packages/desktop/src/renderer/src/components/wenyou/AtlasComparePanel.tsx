@@ -36,6 +36,7 @@ import {
 	zoomCentered,
 } from "./atlas-viewport";
 import {
+	buildOpaqueWorkspaceKey,
 	formatFileSize,
 	isRemoteCwd,
 	sameDirectoryPath,
@@ -81,6 +82,15 @@ function isHttpSandboxUrl(rawUrl: string): boolean {
 	} catch {
 		return false;
 	}
+}
+
+function createBridgeToken(): string {
+	if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+		const bytes = new Uint8Array(16);
+		crypto.getRandomValues(bytes);
+		return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+	}
+	return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 14)}`;
 }
 
 function formatSigned(n: number): string {
@@ -964,10 +974,10 @@ export function AtlasComparePanel() {
 		[sanitizedPixiUrl],
 	);
 
-	const effectiveIframeSrc = useMemo(() => {
-		if (!sanitizedPixiUrl) return null;
-		return isBuiltinSandbox ? buildBuiltinSandboxUrl(rawCwd) : sanitizedPixiUrl;
-	}, [sanitizedPixiUrl, isBuiltinSandbox, rawCwd]);
+	const effectiveWorkspaceKey = useMemo(() => {
+		if (!rawCwd) return undefined;
+		return isBuiltinSandbox ? rawCwd : buildOpaqueWorkspaceKey(rawCwd);
+	}, [rawCwd, isBuiltinSandbox]);
 
 	const targetOrigin = useMemo(() => {
 		if (!sanitizedPixiUrl) return null;
@@ -1025,13 +1035,35 @@ export function AtlasComparePanel() {
 	const isHttpTarget = sanitizedPixiUrl ? isHttpSandboxUrl(sanitizedPixiUrl) : false;
 	const canMountIframe = Boolean(sanitizedPixiUrl) && (isBuiltinSandbox || !isHttpTarget || activeProbe?.reachable === true);
 
+	const iframeMountKey = `${sanitizedPixiUrl ?? ""}::${cwd ?? ""}::${pixiNonce}::${mapMode}::${canMountIframe ? "1" : "0"}`;
+	const bridgeToken = useMemo(() => {
+		void iframeMountKey;
+		return createBridgeToken();
+	}, [iframeMountKey]);
+
+	const effectiveIframeSrc = useMemo(() => {
+		if (!sanitizedPixiUrl) return null;
+		const baseUrl = isBuiltinSandbox ? buildBuiltinSandboxUrl(rawCwd) : sanitizedPixiUrl;
+		try {
+			const parsed = new URL(baseUrl);
+			parsed.searchParams.set("bridgeToken", bridgeToken);
+			return parsed.toString();
+		} catch {
+			return `${baseUrl}${baseUrl.includes("?") ? "&" : "?"}bridgeToken=${encodeURIComponent(bridgeToken)}`;
+		}
+	}, [sanitizedPixiUrl, isBuiltinSandbox, rawCwd, bridgeToken]);
+
 	const sendHostMessage = useCallback(
 		(msg: WenyouBridgeHostMessage): boolean => {
 			if (!iframeRef.current?.contentWindow || !targetOrigin) return false;
-			iframeRef.current.contentWindow.postMessage(msg, targetOrigin);
+			const payloadWithToken: WenyouBridgeHostMessage = {
+				...msg,
+				bridgeToken,
+			};
+			iframeRef.current.contentWindow.postMessage(payloadWithToken, targetOrigin);
 			return true;
 		},
-		[targetOrigin],
+		[targetOrigin, bridgeToken],
 	);
 
 	const dispatchLoadSnapshotByPath = useCallback(
@@ -1288,14 +1320,14 @@ export function AtlasComparePanel() {
 					worldId: overview?.worldId ?? "",
 					worldTitle: overview?.worldTitle ?? "",
 					currentEra: overview?.currentEra ?? "",
-					...(rawCwd ? { workspaceKey: rawCwd } : {}),
+					...(effectiveWorkspaceKey ? { workspaceKey: effectiveWorkspaceKey } : {}),
 				},
 			});
 			if (ok && !silent) {
 				setBridgeStatus(`已发送上下文（${overview?.currentEra ?? "当前"}）`);
 			}
 		},
-		[sendHostMessage, overview?.worldId, overview?.worldTitle, overview?.currentEra, rawCwd],
+		[sendHostMessage, overview?.worldId, overview?.worldTitle, overview?.currentEra, effectiveWorkspaceKey],
 	);
 
 	// 已握手状态下，世界 ID / 纪年变化时自动重新同步上下文
@@ -1387,10 +1419,13 @@ export function AtlasComparePanel() {
 		const restoreKey = `${cwd ?? ""}::${sanitizedPixiUrl ?? ""}::${pixiNonce}`;
 		const matchesWorkspaceKey = (payloadWorkspaceKey?: string): boolean => {
 			if (!payloadWorkspaceKey) {
-				return !(isBuiltinSandbox && Boolean(rawCwd));
+				return isBuiltinSandbox && !rawCwd;
 			}
-			if (!rawCwd) return false;
-			return sameDirectoryPath(payloadWorkspaceKey, rawCwd);
+			if (!effectiveWorkspaceKey) return false;
+			if (isBuiltinSandbox) {
+				return sameDirectoryPath(payloadWorkspaceKey, effectiveWorkspaceKey);
+			}
+			return payloadWorkspaceKey.trim() === effectiveWorkspaceKey;
 		};
 		const onMessage = (event: MessageEvent) => {
 			if (!iframeRef.current?.contentWindow || event.source !== iframeRef.current.contentWindow) return;
@@ -1571,6 +1606,7 @@ export function AtlasComparePanel() {
 		pixiNonce,
 		cwd,
 		rawCwd,
+		effectiveWorkspaceKey,
 		overview?.currentEra,
 		openSourceContext,
 		refreshOverview,
@@ -2073,7 +2109,7 @@ export function AtlasComparePanel() {
 
 						{!sanitizedPixiUrl || !effectiveIframeSrc ? (
 							<div className="flex flex-1 items-center justify-center rounded-xl border border-border bg-surface p-6 text-center text-ui-12 text-ink-dim">
-								仅支持内置沙盘（{BUILTIN_PIXI_SANDBOX_URL}）或有效的 http:// / https:// 沙盘服务地址。
+								仅支持内置沙盘（{BUILTIN_PIXI_SANDBOX_URL}）或本机/私有局域网 http:// / https:// 沙盘服务地址。
 							</div>
 						) : !canMountIframe ? (
 							<div className="flex flex-1 flex-col items-center justify-center gap-3 rounded-xl border border-border bg-surface p-6 text-center">

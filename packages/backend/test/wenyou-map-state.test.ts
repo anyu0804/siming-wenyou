@@ -796,4 +796,103 @@ describe("map-state 纯算法与多格式解析/跨回合差分/安全边界", (
 		const snapshots = await listMapSnapshots(root);
 		expect(snapshots.map((s) => s.relPath)).toEqual(["05-沙盘与图集/z-sandbox.json", "00-world-root.map"]);
 	});
+
+	it("FMG v1.160+ 无 SVG .map：从 lines[16] biome 算准含无主陆地的陆地格（不被 lines[18] conf=0 污染），并解析 lines[1] 地图名与比例尺", async () => {
+		const root = await mkdtemp(join(tmpdir(), "wenyou-map-fmg160-"));
+		tempDirs.push(root);
+		await mkdir(join(root, "05-沙盘与图集"), { recursive: true });
+
+		const makeV160 = (distance: { unit: string; scale: number }, opts?: { omitBiome?: boolean }) => {
+			const lines = new Array<string>(57).fill("");
+			lines[0] = "1.160.0|File can be loaded in azgaar.github.io/Fantasy-Map-Generator|2026-12-2|seed160|1000|800|1779999999999";
+			lines[1] = JSON.stringify({
+				lore: { name: "新纪大陆", calendar: { year: 1600 } },
+				units: { distance },
+			});
+			lines[5] = ""; // 上游未来移除临时 SVG 后第 5 段为空
+			lines[12] = JSON.stringify([0, { i: 1, type: "ocean", land: false, cells: 1 }, { i: 2, type: "island", land: true, cells: 4 }]);
+			lines[14] = JSON.stringify([
+				{ i: 0, name: "Neutrals" },
+				{ i: 1, name: "齐国", neighbors: [2], capital: 1 },
+				{ i: 2, name: "楚国", neighbors: [1], capital: 2 },
+			]);
+			lines[15] = JSON.stringify([
+				{},
+				{ i: 1, name: "临淄", x: 100, y: 100, cell: 1, state: 1, capital: 1, port: 1, population: 20 },
+				{ i: 2, name: "郢都", x: 400, y: 500, cell: 3, state: 2, capital: 1, port: 0, population: 25 },
+			]);
+			// 5 格：0 为海洋，1/2/3 为有主陆地，4 为无主陆地（state=0 但 biome=6）
+			lines[16] = opts?.omitBiome ? "" : "0,6,4,6,8";
+			// lines[18] 是真实 FMG 的 pack.cells.conf（汇流值全 0），绝不可误当高程把陆地格算成 0
+			lines[18] = "0,0,0,0,0";
+			lines[25] = "0,1,1,2,0";
+			lines[31] = ""; // v1.160 起 nameBases 迁入 lines[1]
+			lines[56] = JSON.stringify([{ i: 1, type: "war", name: "河济会战" }]);
+			return lines.join("\r\n");
+		};
+
+		// 1. km 比例尺（3-4-5 三角形：距离 500px * 2 km/px = 1000 km）
+		await writeFile(join(root, "05-沙盘与图集", "v160-km.map"), makeV160({ unit: "km", scale: 2 }), "utf8");
+		const kmInsp = await inspectMapSnapshot(root, "05-沙盘与图集/v160-km.map");
+		expect(kmInsp.theaterName).toBe("新纪大陆");
+		expect(kmInsp.totalLandCells).toBe(4); // 含第 4 格无主陆地，不被 lines[18]="0,0,0,0,0" 污染
+		expect(kmInsp.kmPerPixel).toBe(2);
+		expect(kmInsp.mapWidthKm).toBe(2000);
+		expect(kmInsp.keyDistancesKm).toEqual([{ from: "郢都", to: "临淄", distanceKm: 1000 }]);
+
+		// 2. mi 比例尺自动换算为 km（1 mi = 1.609344 km），且缺失 lines[16] 时回退 lines[12] features.cells
+		await writeFile(
+			join(root, "05-沙盘与图集", "v160-mi.map"),
+			makeV160({ unit: "mi", scale: 2 }, { omitBiome: true }),
+			"utf8",
+		);
+		const miInsp = await inspectMapSnapshot(root, "05-沙盘与图集/v160-mi.map");
+		expect(miInsp.totalLandCells).toBe(4);
+		expect(miInsp.kmPerPixel).toBeCloseTo(3.218688, 6);
+		expect(miInsp.mapWidthKm).toBeCloseTo(3218.7, 1);
+
+		// 3. 未知自定义单位不伪造 km 比例尺
+		await writeFile(join(root, "05-沙盘与图集", "v160-custom.map"), makeV160({ unit: "里", scale: 5 }), "utf8");
+		const customInsp = await inspectMapSnapshot(root, "05-沙盘与图集/v160-custom.map");
+		expect(customInsp.kmPerPixel).toBeUndefined();
+		expect(customInsp.mapWidthKm).toBeUndefined();
+		expect(customInsp.keyDistancesKm).toBeUndefined();
+
+		// 4. CRLF 存档中某段含裸 LF 时 splitFmgMapLines 不错位
+		const lfInsideLines = new Array<string>(34).fill("");
+		lfInsideLines[0] = "1.154.0|FMG|2026|s1|1000|800|m1";
+		lfInsideLines[5] = "<svg id=\"map\">\r\n  <g/>\r\n</svg>";
+		lfInsideLines[31] = "BaseA|4|10||0|a,b\n/BaseB|4|10||0|c,d";
+		lfInsideLines[32] = JSON.stringify([{ i: 1, name: "黄河" }]);
+		const split = splitFmgMapLines(lfInsideLines.join("\r\n"));
+		expect(split[31]).toBe(lfInsideLines[31]);
+		expect(split[32]).toBe(lfInsideLines[32]);
+	});
+
+	it("真实 FMG .map 夹具（fmg-legacy-default.map）直读精确提取地图名、比例尺与陆地格数", async () => {
+		const fixturePath = join(__dirname, "../../pixi-sandbox/tests/fixtures/fmg-legacy-default.map");
+		const raw = await readFile(fixturePath, "utf8");
+		const records = splitFmgMapLines(raw);
+		const expectedLandCells = (records[16] ?? "")
+			.split(",")
+			.map(Number)
+			.reduce((sum, biome) => sum + (biome > 0 ? 1 : 0), 0);
+		expect(expectedLandCells).toBeGreaterThan(1000);
+
+		const root = await mkdtemp(join(tmpdir(), "wenyou-map-real-fixture-"));
+		tempDirs.push(root);
+		await mkdir(join(root, "05-沙盘与图集"), { recursive: true });
+		await writeFile(join(root, "05-沙盘与图集", "real-fmg.map"), raw, "utf8");
+
+		const insp = await inspectMapSnapshot(root, "05-沙盘与图集/real-fmg.map");
+		expect(insp.theaterName).toBe("E群岛");
+		expect(insp.width).toBe(1432);
+		expect(insp.height).toBe(834);
+		expect(insp.kmPerPixel).toBe(7.5);
+		expect(insp.mapWidthKm).toBe(10740);
+		expect(insp.totalLandCells).toBe(expectedLandCells);
+		expect(insp.states.length).toBeGreaterThan(0);
+		expect(insp.burgs.length).toBeGreaterThan(0);
+		expect(insp.keyDistancesKm && insp.keyDistancesKm.length > 0).toBe(true);
+	});
 });

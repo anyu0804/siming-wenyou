@@ -5,17 +5,30 @@ import { promisify } from "node:util";
 const exec = promisify(execFile);
 
 /**
- * 判定 git 调用失败是否为「系统未安装 git 可执行文件」：
- * `execFile("git", ..., { cwd })` 在 git 缺失与 cwd 不存在时都可能报 ENOENT，
- * 因此必须同时校验 cwd 是真实存在的目录，避免误吞不存在工作目录的错误。
+ * 判定 git 调用失败是否为「系统未安装 git 或 Git 不可用」：
+ * - `ENOENT` / `EACCES` 时必须同时校验 cwd 是真实存在的目录，避免误吞不存在工作目录的错误；
+ * - macOS 未装 Xcode 命令行工具时 `git` 占位桩会报 `xcode-select` / `developer tools`（非 ENOENT）；
+ * - POSIX 环境可能返回 `command not found`。
  */
 export function isGitBinaryMissing(error: unknown, cwd: string): boolean {
-	if ((error as NodeJS.ErrnoException | null | undefined)?.code !== "ENOENT") return false;
-	try {
-		return statSync(cwd).isDirectory();
-	} catch {
-		return false;
+	const failure = error as (Error & { code?: string | number }) | null | undefined;
+	const code = failure?.code;
+	const message = error instanceof Error ? error.message : String(error ?? "");
+	if (code === "ENOENT" || code === "EACCES") {
+		try {
+			return statSync(cwd).isDirectory();
+		} catch {
+			return false;
+		}
 	}
+	if (/xcode-select|developer tools/i.test(message) || /command not found.*git/i.test(message)) {
+		try {
+			return statSync(cwd).isDirectory();
+		} catch {
+			return false;
+		}
+	}
+	return false;
 }
 
 /** Cwd determines the repository; inherited shell/extension overrides cannot redirect UI actions. */

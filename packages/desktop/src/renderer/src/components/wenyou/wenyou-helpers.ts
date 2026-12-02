@@ -1,4 +1,9 @@
-import { environmentEntityRef, sameEnvironment, WENYOU_SANDBOX_PROTOCOL } from "@percho/shared";
+import {
+	environmentEntityRef,
+	isLoopbackOrPrivateLanHostname,
+	sameEnvironment,
+	WENYOU_SANDBOX_PROTOCOL,
+} from "@percho/shared";
 
 /** 剥离 environmentEntityKey 前缀，拿到真实目录路径（local 直接原样返回） */
 export function unwrapCwdPath(cwd: string | null | undefined): string | null {
@@ -37,7 +42,22 @@ export function sameDirectoryPath(a: string | null | undefined, b: string | null
 	return normalizeDirForCompare(a) === normalizeDirForCompare(b);
 }
 
-/** 允许内置 `wenyou-sandbox://app...` 或有效的 `http://` / `https://` 地址（含局域网 IP 与主机名）接入沙盘桥接 */
+function fnv1a32Hex(input: string): string {
+	let hash = 0x811c9dc5;
+	for (let i = 0; i < input.length; i += 1) {
+		hash ^= input.charCodeAt(i);
+		hash = Math.imul(hash, 0x01000193);
+	}
+	return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+/** 为外置 http(s) 沙盘生成确定性不透明工作区标识，避免向外部沙盘泄露本机绝对路径 */
+export function buildOpaqueWorkspaceKey(rawCwd: string): string {
+	const normalized = normalizeDirForCompare(rawCwd);
+	return `ws-${fnv1a32Hex(normalized)}`;
+}
+
+/** 仅允许内置 `wenyou-sandbox://app...` 或本机回环 / 私有局域网 `http://` / `https://` 地址接入沙盘桥接，拒绝公网域名 */
 export function sanitizePixiSandboxUrl(rawUrl: string | null | undefined): string | null {
 	if (!rawUrl) return null;
 	const trimmed = rawUrl.trim();
@@ -45,9 +65,16 @@ export function sanitizePixiSandboxUrl(rawUrl: string | null | undefined): strin
 	try {
 		const parsed = new URL(trimmed);
 		if (parsed.protocol === `${WENYOU_SANDBOX_PROTOCOL}:`) {
-			return parsed.hostname.toLowerCase() === "app" ? parsed.toString() : null;
+			return parsed.hostname.toLowerCase() === "app" && !parsed.username && !parsed.password
+				? parsed.toString()
+				: null;
 		}
-		if ((parsed.protocol === "http:" || parsed.protocol === "https:") && Boolean(parsed.hostname)) {
+		if (
+			(parsed.protocol === "http:" || parsed.protocol === "https:") &&
+			!parsed.username &&
+			!parsed.password &&
+			isLoopbackOrPrivateLanHostname(parsed.hostname)
+		) {
 			return parsed.toString();
 		}
 		return null;

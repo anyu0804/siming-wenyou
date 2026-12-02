@@ -31,7 +31,7 @@ export function serializeMap(map: MapData): string {
   }
 
   const states = JSON.parse(records[14]) as Record<string, any>[];
-  const provinces = JSON.parse(records[30]) as Array<Record<string, any> | 0>;
+  const provinces = (records[30]?.trim() ? JSON.parse(records[30]) : [0]) as Array<Record<string, any> | 0>;
   const burgs = JSON.parse(records[15]) as Record<string, any>[];
   const cultures = records[19].split(',').map(Number);
   const features = records[9].split(',').map(Number);
@@ -95,7 +95,10 @@ export function serializeMap(map: MapData): string {
   records[26] = cells.religion.join(',');
   records[27] = cells.province.join(',');
   records[30] = JSON.stringify(provinces);
-  records[5] = serializeSvg(records[5], map);
+  // FMG v1.156+ 加载已不读取第 5 段 SVG，且上游计划后续版本移除该段；原图无 SVG 时保留空串避免导出失败
+  if (records[5]?.trim()) {
+    records[5] = serializeSvg(records[5], map);
+  }
   return records.join('\r\n');
 }
 

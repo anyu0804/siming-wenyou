@@ -24,24 +24,26 @@ export interface BridgeSyncContextPayload {
 }
 
 export type BridgeHostMessage =
-  | { protocol: typeof WENYOU_MAP_BRIDGE_PROTOCOL; type: 'ping'; requestId?: string }
-  | { protocol: typeof WENYOU_MAP_BRIDGE_PROTOCOL; type: 'reset_sandbox'; requestId?: string }
-  | { protocol: typeof WENYOU_MAP_BRIDGE_PROTOCOL; type: 'sync_context'; payload: BridgeSyncContextPayload }
+  | { protocol: typeof WENYOU_MAP_BRIDGE_PROTOCOL; type: 'ping'; requestId?: string; bridgeToken?: string }
+  | { protocol: typeof WENYOU_MAP_BRIDGE_PROTOCOL; type: 'reset_sandbox'; requestId?: string; bridgeToken?: string }
+  | { protocol: typeof WENYOU_MAP_BRIDGE_PROTOCOL; type: 'sync_context'; bridgeToken?: string; payload: BridgeSyncContextPayload }
   | {
       protocol: typeof WENYOU_MAP_BRIDGE_PROTOCOL;
       type: 'load_project';
       requestId?: string;
+      bridgeToken?: string;
       payload: {
         fileName: string;
         projectJson: string;
         forceOverwrite?: boolean;
       };
     }
-  | { protocol: typeof WENYOU_MAP_BRIDGE_PROTOCOL; type: 'request_export_project'; requestId?: string }
+  | { protocol: typeof WENYOU_MAP_BRIDGE_PROTOCOL; type: 'request_export_project'; requestId?: string; bridgeToken?: string }
   | {
       protocol: typeof WENYOU_MAP_BRIDGE_PROTOCOL;
       type: 'create_image_theater';
       requestId?: string;
+      bridgeToken?: string;
       payload: {
         name: string;
         imageUrl: string;
@@ -150,7 +152,7 @@ export type BridgeSandboxMessage =
 
 export interface BridgeWindowLike {
   parent: { postMessage(message: unknown, targetOrigin: string): void } | null;
-  location?: { protocol?: string };
+  location?: { protocol?: string; search?: string };
   addEventListener(type: 'message', listener: (event: MessageEvent) => void): void;
   removeEventListener(type: 'message', listener: (event: MessageEvent) => void): void;
 }
@@ -160,6 +162,7 @@ export interface InitMapBridgeOptions {
   doc?: Document | null;
   version?: string;
   workspaceScope?: string | null;
+  bridgeToken?: string | null;
   earlyMessages?: MessageEvent[];
   listTheaters?: () => Promise<{ mapId: string; name: string }[]>;
   readTheater?: (mapId: string) => Promise<TheaterState | undefined>;
@@ -177,9 +180,55 @@ export interface MapBridgeHandle {
   destroy(): void;
 }
 
+const TOKEN_PROTECTED_COMMANDS = new Set([
+  'load_project',
+  'reset_sandbox',
+  'create_image_theater',
+  'request_export_project',
+]);
+
+/** 仅放行本机回环（localhost / 127.0.0.0/8 / ::1）与私有局域网主机（RFC1918 / 169.254.x / *.local），拒绝公网域名与公网 IP。 */
+export function isLoopbackOrPrivateLanHostname(rawHostname: string): boolean {
+  const trimmed = rawHostname.trim().toLowerCase();
+  if (!trimmed) return false;
+  const host = trimmed.startsWith('[') && trimmed.endsWith(']') ? trimmed.slice(1, -1) : trimmed;
+  if (!host) return false;
+  if (host === 'localhost' || host === '::1') return true;
+
+  const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (ipv4Match) {
+    const a = Number(ipv4Match[1]);
+    const b = Number(ipv4Match[2]);
+    const c = Number(ipv4Match[3]);
+    const d = Number(ipv4Match[4]);
+    if (a > 255 || b > 255 || c > 255 || d > 255) return false;
+    if (a === 127) return true;
+    if (a === 10) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 169 && b === 254) return true;
+    return false;
+  }
+
+  return /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.local$/.test(host);
+}
+
+/** 从当前 URL（或显式 search 字符串）解析 `?bridgeToken=` 一次性会话令牌。 */
+export function resolveBridgeTokenFromUrl(search?: string): string | null {
+  const rawSearch =
+    search !== undefined
+      ? search
+      : typeof globalThis !== 'undefined' && typeof globalThis.location?.search === 'string'
+        ? globalThis.location.search
+        : '';
+  if (!rawSearch) return null;
+  const token = new URLSearchParams(rawSearch).get('bridgeToken')?.trim() ?? '';
+  return token.length > 0 ? token : null;
+}
+
 /**
- * 放行合法 http(s):// 宿主源（含回环与局域网/远端域名或 IP）、Electron file:// 与内置协议源（精确 wenyou-sandbox://app、app://）。
- * 仅当沙盘自身运行于 wenyou-sandbox: 或 file: 协议时，才放行 'null' / '' 源，防止局域网 http(s) 下被 sandboxed iframe 借 '*' 广播窃取数据。
+ * 放行本机回环与私有局域网 http(s):// 宿主源（RFC1918 / 169.254.x / *.local）、Electron file:// 与内置协议源（精确 wenyou-sandbox://app、app://），
+ * 明确拒绝公网域名与公网 IP。仅当沙盘自身运行于 wenyou-sandbox: 或 file: 协议时，才放行 'null' / '' 源。
  */
 export function isAllowedHostOrigin(origin: string, sandboxProtocol?: string): boolean {
   if (origin === 'null' || origin === '') {
@@ -222,7 +271,7 @@ export function isAllowedHostOrigin(origin: string, sandboxProtocol?: string): b
     }
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
     return (
-      Boolean(parsed.hostname) &&
+      isLoopbackOrPrivateLanHostname(parsed.hostname) &&
       parsed.pathname === '/' &&
       !parsed.search &&
       !parsed.hash &&
@@ -275,6 +324,10 @@ export function initMapBridge(options: InitMapBridgeOptions = {}): MapBridgeHand
     options.workspaceScope !== undefined
       ? (options.workspaceScope?.trim() || null)
       : resolveWorkspaceScopeFromUrl();
+  const urlBridgeToken =
+    options.bridgeToken !== undefined
+      ? (options.bridgeToken?.trim() || null)
+      : resolveBridgeTokenFromUrl(win?.location?.search ?? '');
   let contextWorkspaceKey: string | null = null;
   let lastHostOrigin: string | null = null;
   let lastContext: BridgeSyncContextPayload | null = null;
@@ -345,6 +398,15 @@ export function initMapBridge(options: InitMapBridgeOptions = {}): MapBridgeHand
     if (typeof event.origin !== 'string' || !isAllowedHostOrigin(event.origin, win.location?.protocol)) return;
     const data = event.data;
     if (!isObjectRecord(data) || data.protocol !== WENYOU_MAP_BRIDGE_PROTOCOL || typeof data.type !== 'string') return;
+
+    if (urlBridgeToken) {
+      const providedToken = typeof data.bridgeToken === 'string' ? data.bridgeToken : undefined;
+      if (TOKEN_PROTECTED_COMMANDS.has(data.type)) {
+        if (providedToken !== urlBridgeToken) return;
+      } else if (data.bridgeToken !== undefined && providedToken !== urlBridgeToken) {
+        return;
+      }
+    }
 
     const replyOrigin = event.origin;
     if (replyOrigin && replyOrigin !== 'null' && !replyOrigin.startsWith('file://')) {
@@ -626,6 +688,8 @@ export function initMapBridge(options: InitMapBridgeOptions = {}): MapBridgeHand
 
   const pushAutosaveProject = async (): Promise<void> => {
     if (!isEmbedded() || !appStore.mapData || appStore.isSwitchingMap) return;
+    const proto = (win?.location?.protocol ?? '').toLowerCase();
+    if ((proto === 'http:' || proto === 'https:') && !lastHostOrigin) return;
     if (autosaveInFlight) {
       autosavePending = true;
       return;

@@ -10,16 +10,23 @@ import { getExecutionApi } from "../environment-api";
 import { selectActiveCwd } from "../lib/active-cwd";
 import { getDailyDirsCached, rememberDailyDirectory } from "../lib/daily";
 import { markMixedWorkspaceState } from "../lib/mixed-workspace-state";
+import { useNavigationPersistenceStatus } from "./navigation-persistence-status";
+import { configureProjectVisibilityPersistence, useProjectVisibilityStore } from "./project-visibility";
 import { useProjectsStore } from "./projects";
 import { isWorkspaceRecording, useSessionWorkspaceStore } from "./session-workspace";
 import { useSessionsStore } from "./sessions";
 import { useUiPreferencesStore } from "./ui-preferences";
 
 let initialized = false;
-let pending: EnvironmentUiState | null = null;
-let flushing = false;
+let readSucceeded = false;
+let pending: { state: EnvironmentUiState; version: number } | null = null;
+let flushing: Promise<{ version: number; error: unknown } | null> | null = null;
 let lastProjection = "";
-function persist(): void {
+let version = 0;
+let acknowledgedVersion = 0;
+let lastSaved: EnvironmentUiState | null = null;
+
+function project(): EnvironmentUiState {
 	const projects = useProjectsStore.getState(),
 		prefs = useUiPreferencesStore.getState(),
 		workspace = useSessionWorkspaceStore.getState();
@@ -28,6 +35,7 @@ function persist(): void {
 	const state = parseEnvironmentUiState({
 		version: 1,
 		projects: projects.addedProjects,
+		hiddenProjects: useProjectVisibilityStore.getState().hiddenProjects,
 		dailyDirs: getDailyDirsCached(),
 		pinnedSessions: prefs.pinnedSessions,
 		pinnedProjects: prefs.pinnedProjects,
@@ -41,39 +49,94 @@ function persist(): void {
 		},
 		catalog: [...catalog.values()].filter((meta) => !meta.readOnly).slice(0, 10000),
 	});
-	if (!state) return;
-	const projection = JSON.stringify(state);
-	if (projection === lastProjection) return;
-	lastProjection = projection;
-	pending = state;
-	if (flushing) return;
-	flushing = true;
-	void (async () => {
-		try {
-			while (pending) {
-				const next = pending;
-				pending = null;
-				await getPi().saveEnvironmentUiState({ state: next });
-			}
-		} catch (error) {
-			console.warn("Environment navigation preferences could not be saved", error);
-			lastProjection = "";
-		} finally {
-			flushing = false;
-		}
-	})();
+	if (!state) throw new Error("Invalid navigation preferences");
+	return state;
 }
+
+export function getLastSavedEnvironmentUiState(): EnvironmentUiState | null {
+	return lastSaved;
+}
+
+export async function flushEnvironmentUiState(): Promise<EnvironmentUiState> {
+	if (!readSucceeded || !observing) throw new Error("Navigation preferences are not ready");
+	let state: EnvironmentUiState;
+	try {
+		state = project();
+	} catch (error) {
+		useNavigationPersistenceStatus.setState({ saveError: true });
+		throw error;
+	}
+	// A valid retry may already match the acknowledged snapshot and need no further write.
+	// Clear the previous attempt's error; a new validation or write failure reports itself.
+	if (useNavigationPersistenceStatus.getState().saveError)
+		useNavigationPersistenceStatus.setState({ saveError: false });
+	const projection = JSON.stringify(state);
+	if (projection !== lastProjection) {
+		lastProjection = projection;
+		pending = { state, version: ++version };
+	}
+	const target = version;
+	while (acknowledgedVersion < target || !lastSaved) {
+		if (!flushing) {
+			flushing = (async () => {
+				while (pending) {
+					const next = pending;
+					pending = null;
+					try {
+						await getPi().saveEnvironmentUiState({ state: next.state });
+					} catch (error) {
+						pending ??= next;
+						useNavigationPersistenceStatus.setState({ saveError: true });
+						return { version: next.version, error };
+					}
+					lastSaved = next.state;
+					acknowledgedVersion = next.version;
+					useNavigationPersistenceStatus.setState({ saveError: false });
+				}
+				return null;
+			})().then((failure) => {
+				flushing = null;
+				return failure;
+			});
+		}
+		const failure = await flushing;
+		// A newer pending projection is independent of an older failed write.
+		if (failure && acknowledgedVersion < target && failure.version >= target) throw failure.error;
+	}
+	return lastSaved;
+}
+
+function persist(): Promise<void> {
+	const result = flushEnvironmentUiState().then(() => {});
+	void result.catch((error) => console.warn("Environment navigation preferences could not be saved", error));
+	return result;
+}
+
 /** Before React mounts: hydrate once, then observe the existing authoritative stores. */
 export async function initEnvironmentUiState(): Promise<void> {
+	configureProjectVisibilityPersistence({
+		save: flushEnvironmentUiState,
+		confirmed: () => lastSaved?.hiddenProjects ?? [],
+	});
 	if (initialized) return;
 	initialized = true;
+	useNavigationPersistenceStatus.setState({ read: "loading" });
 	const epoch = useSessionWorkspaceStore.getState().epoch;
-	const saved = await getPi()
-		.loadEnvironmentUiState()
-		.catch(() => null);
+	let saved: EnvironmentUiState | null;
+	try {
+		saved = await getPi().loadEnvironmentUiState();
+	} catch {
+		initialized = false;
+		useNavigationPersistenceStatus.setState({ read: "error" });
+		return;
+	}
+	readSucceeded = true;
+	lastSaved = saved;
+	useNavigationPersistenceStatus.setState({ read: "ready" });
 	if (saved) {
 		markMixedWorkspaceState();
 		for (const cwd of saved.dailyDirs) rememberDailyDirectory(cwd);
+		useProjectVisibilityStore.setState({ hiddenProjects: saved.hiddenProjects ?? [] });
 		useProjectsStore.setState((state) => ({
 			addedProjects: saved.projects,
 			allSessions: [
@@ -108,6 +171,7 @@ export async function initEnvironmentUiState(): Promise<void> {
 		if (useSessionWorkspaceStore.getState().epoch === epoch) void verifyMixedWorkspace(saved);
 	}
 }
+
 async function verifyMixedWorkspace(saved: EnvironmentUiState): Promise<void> {
 	const epoch = useSessionWorkspaceStore.getState().epoch;
 	let pinnedAtStart = useUiPreferencesStore.getState().pinnedSessions;
@@ -166,13 +230,15 @@ async function verifyMixedWorkspace(saved: EnvironmentUiState): Promise<void> {
 		}
 	}
 }
+
 let observing = false;
 export function startEnvironmentUiPersistence(): void {
-	if (observing) return;
+	if (observing || !readSucceeded) return;
 	observing = true;
 	useProjectsStore.subscribe(persist);
+	useProjectVisibilityStore.subscribe(persist);
 	useUiPreferencesStore.subscribe(persist);
 	useSessionWorkspaceStore.subscribe(persist);
 	useSessionsStore.subscribe(persist);
-	persist();
+	void persist();
 }
