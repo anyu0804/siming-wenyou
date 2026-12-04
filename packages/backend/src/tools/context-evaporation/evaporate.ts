@@ -118,6 +118,8 @@ function classifyTool(toolName: string | undefined, protectedTools: string[]): E
 		case "wenyou_lookup_source":
 		case "wenyou_read_memory":
 		case "wenyou_inspect_map":
+		case "wenyou_world_state":
+		case "wenyou_lint_world":
 			return "external";
 		case "edit":
 		case "write":

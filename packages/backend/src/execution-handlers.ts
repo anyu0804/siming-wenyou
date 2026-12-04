@@ -175,5 +175,7 @@ export function createExecutionHandlers(
 		wenyouSaveMapSnapshot: ({ cwd, fileName, content }) =>
 			backend.wenyou.saveMapSnapshot(cwd, fileName, content),
 		wenyouReadCanonDoc: ({ cwd, relPath }) => backend.wenyou.readCanonDoc(cwd, relPath),
+		wenyouGetWorldState: ({ cwd }) => backend.wenyou.getWorldState(cwd),
+		wenyouLintWorld: ({ cwd, scope }) => backend.wenyou.lintWorld(cwd, { scope }),
 	};
 }

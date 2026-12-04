@@ -65,10 +65,16 @@ These are hard-won invariants — please follow them strictly:
 
 Cross-platform Siming (司命) releases are built by `.github/workflows/wenyou-release.yml` and published to [`anyu0804/wenyou-pro/releases`](https://github.com/anyu0804/wenyou-pro/releases):
 
-1. Bump `version` consistently across `package.json`, `packages/shared/package.json`, `packages/backend/package.json`, `packages/desktop/package.json`, `package-lock.json`, and `packages/desktop/electron-builder.wenyou.yml`, then commit.
-2. Run `npm run check:paths && npm run repo:guard && npm run typecheck && npm run test` locally.
-3. Push a release tag matching `wenyou-vX.Y.Z` (`git tag wenyou-vX.Y.Z && git push origin wenyou-vX.Y.Z`) or trigger `Siming Release Build` via `workflow_dispatch`.
-4. To inspect or idempotently configure cloud Actions permissions and the Anti-Lockout branch ruleset on GitHub, use `node scripts/wenyou-release/configure-github-repo.mjs --dry-run` and `--apply`.
+- **Recommended one-command release script**:
+  ```bash
+  npm run release:wenyou -- --bump patch --dry-run   # preview version updates & pipeline steps
+  npm run release:wenyou -- --bump patch             # sync versions -> gates -> local build+verify -> commit+push+tag -> shortcut sync
+  ```
+- **Manual steps (equivalent)**:
+  1. Bump `version` consistently across `package.json`, `packages/shared/package.json`, `packages/backend/package.json`, `packages/desktop/package.json`, `package-lock.json`, and `packages/desktop/electron-builder.wenyou.yml`, then commit.
+  2. Run `npm run check:paths && npm run repo:guard && npm run typecheck && npm run test` locally.
+  3. Push a release tag matching `wenyou-vX.Y.Z` (`git tag wenyou-vX.Y.Z && git push origin wenyou-vX.Y.Z`) or trigger `Siming Release Build` via `workflow_dispatch`.
+  4. To inspect or idempotently configure cloud Actions permissions and the Anti-Lockout branch ruleset on GitHub, use `node scripts/wenyou-release/configure-github-repo.mjs --dry-run` and `--apply`.
 
 ## Reporting bugs
 

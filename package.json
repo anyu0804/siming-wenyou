@@ -1,7 +1,7 @@
 {
 	"name": "percho",
 	"private": true,
-	"version": "0.3.0",
+	"version": "0.3.1",
 	"description": "司命 (Siming) standalone desktop workbench (based on Percho MIT)",
 	"license": "MIT",
 	"author": "安钰 (Based on Percho by Jaxton07)",
@@ -34,6 +34,7 @@
 		"package:wenyou:verify:mac": "node scripts/wenyou-release/verify-package.mjs --platform mac",
 		"check:paths": "node scripts/wenyou-release/scan-repo-paths.mjs",
 		"repo:guard": "node scripts/wenyou-release/configure-github-repo.mjs --verify",
+		"release:wenyou": "node scripts/wenyou-release/release-wenyou.mjs",
 		"shortcut:sync": "node scripts/wenyou-release/sync-shortcut.mjs",
 		"dist": "npm run package:release --",
 		"dist:beta": "npm run package:beta --",

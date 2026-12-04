@@ -242,7 +242,7 @@ export function buildWorldBootstrapPrompt(input: BuildWorldBootstrapPromptInput)
 			`以下已完整内联本次预提纯史料包（digestId: "${input.digest.digestId}"），无需再重复调用 wenyou_pull_qq 循环拉取。`,
 			"请你严格以群聊原文为准（绝不编造群里没有出现的国家、数字或设定），在 1～2 轮内干净收工：",
 			`1. 直接基于下方史料包调用 wenyou_publish_briefing({ digestId: "${input.digest.digestId}", ... }) 发布本世界首份局势书并推进各群游标（含【进度】【外交局势】【情报核查】与战略判断，每条关键论断附可点击 [sourceId]，严格区分 GM 裁定事实、单方宣传口径、内阁 [未定案草案] 与玩家 OOC）；`,
-			"2. 同时将史料中已明确的世界设定、各国实册与已定案大事整理写入 01-设定与国力实册/ 与 04-编年史与条约/（附 [sourceId] 溯源）；",
+			"2. 同时将史料中已明确的世界设定、各国实册与已定案大事整理写入 01-设定与国力实册/ 与 04-编年史与条约/（附 [sourceId] 溯源），并将当前纪年、历法、公开时钟与各国/领袖硬数值沉淀进 wenyou_world_state（world-state.json），落盘后顺手调 wenyou_lint_world 体检一致性；",
 			"3. 仅当某条被截断的长文确需核对细节时，再按 [sourceId] 定向调用 wenyou_lookup_source，切勿循环重拉全群。",
 			"",
 			`--- 本地预提纯史料包 (digestId: ${input.digest.digestId}) ---`,
@@ -262,7 +262,7 @@ export function buildWorldBootstrapPrompt(input: BuildWorldBootstrapPromptInput)
 		"请你基于真实群聊记录完成首轮抓取建档（严格以群聊原文为准，绝不编造群里没有出现的国家、数字或设定）：",
 		"1. 先调用 wenyou_pull_qq 确认各绑定群最新增量，并结合 wenyou_read_memory / wenyou_lookup_source 梳理出本世界的背景设定、当前纪年/回合、核心国家与阵营、关键人物与已定案事件；",
 		"2. 调用 wenyou_publish_briefing 发布本世界首份局势书（含【进度】【外交局势】【情报核查】与战略判断），每条关键论断均附可点击的 [sourceId]，严格区分 GM 裁定事实、单方宣传口径、小群未定案草案与玩家 OOC；",
-		"3. 对群聊中已明确的世界设定、各国实册与已定案大事，直接整理写入 01-设定与国力实册/ 与 04-编年史与条约/（附 [sourceId] 溯源）；若目前抓取到的消息量较少或缺少某项关键设定，直接列出缺口提醒我补充对应群聊或文档。",
+		"3. 对群聊中已明确的世界设定、各国实册与已定案大事，直接整理写入 01-设定与国力实册/ 与 04-编年史与条约/（附 [sourceId] 溯源），同时调用 wenyou_world_state 将当前纪年、公开时钟与各国/领袖硬数值沉淀至 world-state.json，落盘后调 wenyou_lint_world 检查一致性；若目前抓取到的消息量较少或缺少某项关键设定，直接列出缺口提醒我补充对应群聊或文档。",
 	].join("\n");
 }
 
@@ -387,9 +387,7 @@ export async function bootstrapCampaignWorld(
 
 	const isStillFocusedOnNewWorldDraft = (): boolean => {
 		const sessions = useSessionsStore.getState();
-		return (
-			sessions.activeSessionId === null && sameDirectoryPath(sessions.newSessionDraft?.cwd, cwd)
-		);
+		return sessions.activeSessionId === null && sameDirectoryPath(sessions.newSessionDraft?.cwd, cwd);
 	};
 
 	if (!isStillFocusedOnNewWorldDraft()) {

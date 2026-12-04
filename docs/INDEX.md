@@ -40,7 +40,7 @@
 | --- | --- |
 | 文游跨进程领域契约与 IPC 通道 | [packages/shared/src/wenyou.ts](../packages/shared/src/wenyou.ts)、[packages/shared/src/ipc-channels.ts](../packages/shared/src/ipc-channels.ts) |
 | Vault 初始化、三段式简报台账、设定与编年史索引及工作区路径护栏 | [packages/backend/src/wenyou/service.ts](../packages/backend/src/wenyou/service.ts)、[packages/backend/src/wenyou/vault-paths.ts](../packages/backend/src/wenyou/vault-paths.ts) |
-| `wenyou_*` 工具集与世界上下文注入 | [packages/backend/src/wenyou/extension.ts](../packages/backend/src/wenyou/extension.ts) |
+| `wenyou_*` 工具集、结构化世界状态结算与 0-Token 世界观体检 | [packages/backend/src/wenyou/extension.ts](../packages/backend/src/wenyou/extension.ts)、[packages/backend/src/wenyou/world-state.ts](../packages/backend/src/wenyou/world-state.ts)、[packages/backend/src/wenyou/world-lint.ts](../packages/backend/src/wenyou/world-lint.ts) |
 | 宋体自然段与原生编号 `.docx` 国策生成器 | [packages/backend/src/wenyou/docx-builder.ts](../packages/backend/src/wenyou/docx-builder.ts) |
 | FMG `.map` / 沙盘快照解析、兵力汇总与双期态势对比 | [packages/backend/src/wenyou/map-state.ts](../packages/backend/src/wenyou/map-state.ts) |
 | 离线群聊入库、L0 双游标证据库与本机 NTQQ 同步调度 | [packages/backend/src/wenyou/qq-ingest.ts](../packages/backend/src/wenyou/qq-ingest.ts)、[packages/backend/src/wenyou/ntqq-sync.ts](../packages/backend/src/wenyou/ntqq-sync.ts) |

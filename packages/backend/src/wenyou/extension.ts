@@ -1,9 +1,16 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { defineTool, type InlineExtension } from "@earendil-works/pi-coding-agent";
-import { INTEL_RELIABILITIES, type WenyouCanvasEvent, type WenyouWeightMode } from "@percho/shared";
+import {
+	INTEL_RELIABILITIES,
+	type WenyouCanvasEvent,
+	type WenyouWeightMode,
+	type WorldLintSummary,
+} from "@percho/shared";
 import { Type } from "typebox";
 import { DEFAULT_PULL_EXPOSURE_LIMIT, type WenyouService } from "./service";
+import { formatWorldLintReportText } from "./world-lint";
+import { formatMetricNumber, formatSignedDelta, formatWorldStateSummary } from "./world-state";
 
 export interface WenyouExtensionOptions {
 	service: WenyouService;
@@ -17,23 +24,34 @@ const initCampaignParams = Type.Object({
 });
 
 const pullQqParams = Type.Object({
-	groupId: Type.Optional(Type.String({ description: "可选：仅拉取指定群 ID；留空则扫描全部已绑定群与 00-群聊收集/" })),
+	groupId: Type.Optional(
+		Type.String({ description: "可选：仅拉取指定群 ID；留空则扫描全部已绑定群与 00-群聊收集/" }),
+	),
 	mode: Type.Optional(
 		Type.Union([Type.Literal("auto"), Type.Literal("raw"), Type.Literal("digest")], {
 			description:
 				"输出模式：auto（默认，未汇报 <=80 条返回原样列表，>80 条单次生成预提纯史料包与 digestId）；raw=原样截断列表；digest=强制输出预提纯史料包",
 		}),
 	),
-	since: Type.Optional(Type.String({ description: "可选起始日期/时间过滤（如 2026-11-20 或 2026-11-20 00:00:00）" })),
-	until: Type.Optional(Type.String({ description: "可选截止日期/时间过滤（如 2026-11-26 或 2026-11-26 23:59:59）" })),
+	since: Type.Optional(
+		Type.String({ description: "可选起始日期/时间过滤（如 2026-11-20 或 2026-11-20 00:00:00）" }),
+	),
+	until: Type.Optional(
+		Type.String({ description: "可选截止日期/时间过滤（如 2026-11-26 或 2026-11-26 23:59:59）" }),
+	),
 	maxMessages: Type.Optional(
-		Type.Number({ minimum: 1, maximum: 300, description: "raw 模式下返回给模型的未汇报消息上限（默认 80，最大 300）" }),
+		Type.Number({
+			minimum: 1,
+			maximum: 300,
+			description: "raw 模式下返回给模型的未汇报消息上限（默认 80，最大 300）",
+		}),
 	),
 	historyLimit: Type.Optional(
 		Type.Number({
 			minimum: 1,
 			maximum: 20_000,
-			description: "可选：本机 NTQQ 单群回溯拉取条数上限（1～20000；需要深挖更早传话原话时可指定如 2000～20000）",
+			description:
+				"可选：本机 NTQQ 单群回溯拉取条数上限（1～20000；需要深挖更早传话原话时可指定如 2000～20000）",
 		}),
 	),
 	backfill: Type.Optional(
@@ -49,17 +67,25 @@ const lookupSourceParams = Type.Object({
 		Type.Number({
 			minimum: 0,
 			maximum: 200,
-			description: "上下文前后各回溯条数（默认 30，单次最大 200 即前后共 401 条；可对首尾 sourceId 连续追源覆盖全库 20000 条/群）",
+			description:
+				"上下文前后各回溯条数（默认 30，单次最大 200 即前后共 401 条；可对首尾 sourceId 连续追源覆盖全库 20000 条/群）",
 		}),
 	),
-	keyword: Type.Optional(Type.String({ description: "按关键词检索全库 L0 群聊证据（覆盖全部已入库历史，最高 20000 条/群）" })),
+	keyword: Type.Optional(
+		Type.String({ description: "按关键词检索全库 L0 群聊证据（覆盖全部已入库历史，最高 20000 条/群）" }),
+	),
 	sender: Type.Optional(Type.String({ description: "按发言人筛选 L0 群聊证据" })),
 	groupId: Type.Optional(Type.String({ description: "按群 ID 限定检索范围" })),
-	since: Type.Optional(Type.String({ description: "可选起始时间过滤（如 2026-11-20 或 2026-11-20 12:00:00）" })),
-	until: Type.Optional(Type.String({ description: "可选截止时间过滤（如 2026-11-26 或 2026-11-26 23:59:59）" })),
+	since: Type.Optional(
+		Type.String({ description: "可选起始时间过滤（如 2026-11-20 或 2026-11-20 12:00:00）" }),
+	),
+	until: Type.Optional(
+		Type.String({ description: "可选截止时间过滤（如 2026-11-26 或 2026-11-26 23:59:59）" }),
+	),
 	order: Type.Optional(
 		Type.Union([Type.Literal("latest"), Type.Literal("earliest")], {
-			description: "检索排序：latest=最近命中（默认）；earliest=最早命中（追查传话最初原话与曲解链路时优先用 earliest）",
+			description:
+				"检索排序：latest=最近命中（默认）；earliest=最早命中（追查传话最初原话与曲解链路时优先用 earliest）",
 		}),
 	),
 	limit: Type.Optional(
@@ -80,8 +106,16 @@ const readMemoryParams = Type.Object({
 			description: "可选：按相对路径精准展开指定 01-设定与国力实册/ 或 04-编年史与条约/ 文档正文",
 		}),
 	),
-	includeSettings: Type.Optional(Type.Boolean({ description: "是否包含 01-设定与国力实册 内容（默认 true）" })),
-	maxBriefings: Type.Optional(Type.Number({ minimum: 1, maximum: 10, description: "读取最近几份局势书（index 模式默认 1，其余默认 2）" })),
+	includeSettings: Type.Optional(
+		Type.Boolean({ description: "是否包含 01-设定与国力实册 内容（默认 true）" }),
+	),
+	maxBriefings: Type.Optional(
+		Type.Number({
+			minimum: 1,
+			maximum: 10,
+			description: "读取最近几份局势书（index 模式默认 1，其余默认 2）",
+		}),
+	),
 });
 
 const publishBriefingParams = Type.Object({
@@ -115,7 +149,8 @@ const publishBriefingParams = Type.Object({
 	strategicJudgment: Type.String({ minLength: 1, description: "战略判断与下一步行动建议" }),
 	digestId: Type.Optional(
 		Type.String({
-			description: "可选：由 wenyou_pull_qq(mode=\"digest\") 或启动预提纯返回的 digestId，传入后按工作区快照安全推进各群汇报游标",
+			description:
+				'可选：由 wenyou_pull_qq(mode="digest") 或启动预提纯返回的 digestId，传入后按工作区快照安全推进各群汇报游标',
 		}),
 	),
 	advanceUpTo: Type.Optional(
@@ -131,7 +166,8 @@ const publishBriefingParams = Type.Object({
 	),
 	coveredSourceIds: Type.Optional(
 		Type.Array(Type.String(), {
-			description: "本次简报覆盖的消息 sourceId；留空则按 digestId / advanceUpTo 或最近已暴露窗口安全推进游标，绝不吞掉未见积压",
+			description:
+				"本次简报覆盖的消息 sourceId；留空则按 digestId / advanceUpTo 或最近已暴露窗口安全推进游标，绝不吞掉未见积压",
 		}),
 	),
 	ledgerUpdates: Type.Optional(
@@ -142,6 +178,7 @@ const publishBriefingParams = Type.Object({
 					Type.Literal("treaty"),
 					Type.Literal("military"),
 					Type.Literal("economy"),
+					Type.Literal("settlement"),
 					Type.Literal("unconfirmed_draft"),
 				]),
 				faction: Type.Optional(Type.String()),
@@ -197,6 +234,198 @@ const inspectMapParams = Type.Object({
 	),
 });
 
+const worldMetricSchema = Type.Object({
+	value: Type.Number(),
+	label: Type.Optional(Type.String()),
+	unit: Type.Optional(Type.String()),
+	min: Type.Optional(Type.Number()),
+	max: Type.Optional(Type.Number()),
+});
+
+const worldStateParams = Type.Object({
+	action: Type.Union([Type.Literal("read"), Type.Literal("upsert"), Type.Literal("settle")], {
+		description:
+			"read=读取 world-state.json 权威数值；upsert=初始化或合并更新纪年/历法/时钟/实体硬数值/禁用词约束/公式；settle=执行确定性四则与公式结算（零心算，可 dryRun 试算）并自动记入 rolling-ledger.json",
+	}),
+	entityId: Type.Optional(Type.String({ description: "仅 read 使用：按实体 ID 或名称过滤" })),
+	kind: Type.Optional(
+		Type.Union([
+			Type.Literal("faction"),
+			Type.Literal("character"),
+			Type.Literal("organization"),
+			Type.Literal("region"),
+			Type.Literal("other"),
+		]),
+	),
+	calendar: Type.Optional(
+		Type.Object({
+			currentTurn: Type.Optional(Type.Number({ minimum: 0 })),
+			currentEra: Type.Optional(Type.String()),
+			baseYear: Type.Optional(Type.Number()),
+			eraSystems: Type.Optional(
+				Type.Array(
+					Type.Object({
+						id: Type.String({ minLength: 1 }),
+						name: Type.String({ minLength: 1 }),
+						offsetToBase: Type.Number(),
+						aliases: Type.Optional(Type.Array(Type.String())),
+					}),
+				),
+			),
+		}),
+	),
+	clocks: Type.Optional(
+		Type.Array(
+			Type.Object({
+				id: Type.String({ minLength: 1 }),
+				title: Type.String({ minLength: 1 }),
+				current: Type.Number(),
+				max: Type.Number(),
+				visibility: Type.Optional(Type.Union([Type.Literal("public"), Type.Literal("secret")])),
+				note: Type.Optional(Type.String()),
+				sourceRefs: Type.Optional(Type.Array(Type.String())),
+			}),
+		),
+	),
+	removeClockIds: Type.Optional(Type.Array(Type.String())),
+	entities: Type.Optional(
+		Type.Array(
+			Type.Object({
+				id: Type.String({ minLength: 1 }),
+				kind: Type.Union([
+					Type.Literal("faction"),
+					Type.Literal("character"),
+					Type.Literal("organization"),
+					Type.Literal("region"),
+					Type.Literal("other"),
+				]),
+				name: Type.String({ minLength: 1 }),
+				aliases: Type.Optional(Type.Array(Type.String())),
+				status: Type.Optional(
+					Type.Union([
+						Type.Literal("active"),
+						Type.Literal("eliminated"),
+						Type.Literal("deceased"),
+						Type.Literal("archived"),
+					]),
+				),
+				birthYear: Type.Optional(Type.Number()),
+				metrics: Type.Record(Type.String(), worldMetricSchema),
+				tags: Type.Optional(Type.Array(Type.String())),
+				notes: Type.Optional(Type.String()),
+				sourceRefs: Type.Optional(Type.Array(Type.String())),
+			}),
+		),
+	),
+	removeEntityIds: Type.Optional(Type.Array(Type.String())),
+	replaceEntityMetrics: Type.Optional(Type.Boolean()),
+	constraints: Type.Optional(
+		Type.Object({
+			forbiddenTerms: Type.Optional(
+				Type.Array(
+					Type.Object({
+						term: Type.String({ minLength: 1 }),
+						reason: Type.String({ minLength: 1 }),
+						allowPattern: Type.Optional(Type.String()),
+						severity: Type.Optional(Type.Union([Type.Literal("error"), Type.Literal("warning")])),
+					}),
+				),
+			),
+			numericTolerancePct: Type.Optional(Type.Number({ minimum: 0 })),
+			ageTolerance: Type.Optional(Type.Number({ minimum: 0 })),
+		}),
+	),
+	replaceForbiddenTerms: Type.Optional(Type.Boolean()),
+	formulas: Type.Optional(
+		Type.Record(
+			Type.String(),
+			Type.Object({
+				label: Type.Optional(Type.String()),
+				expression: Type.String({ minLength: 1 }),
+				description: Type.Optional(Type.String()),
+			}),
+		),
+	),
+	removeFormulaKeys: Type.Optional(Type.Array(Type.String())),
+	operations: Type.Optional(
+		Type.Array(
+			Type.Object({
+				targetKind: Type.Optional(Type.Union([Type.Literal("entity"), Type.Literal("clock")])),
+				targetId: Type.String({ minLength: 1 }),
+				metric: Type.Optional(Type.String()),
+				op: Type.Union([
+					Type.Literal("add"),
+					Type.Literal("sub"),
+					Type.Literal("set"),
+					Type.Literal("mul"),
+					Type.Literal("formula"),
+				]),
+				amount: Type.Optional(Type.Number()),
+				expression: Type.Optional(Type.String()),
+				vars: Type.Optional(Type.Record(Type.String(), Type.Number())),
+				label: Type.Optional(Type.String()),
+				unit: Type.Optional(Type.String()),
+				min: Type.Optional(Type.Number()),
+				max: Type.Optional(Type.Number()),
+				reason: Type.Optional(Type.String()),
+			}),
+			{ description: "仅 settle 使用：由代码精确执行的数值/公式结算列表" },
+		),
+	),
+	dryRun: Type.Optional(Type.Boolean({ description: "仅 settle 使用：为 true 时仅试算不落盘" })),
+	turnLabel: Type.Optional(Type.String({ description: "仅 settle 使用：本轮结算纪年/回合标签" })),
+	advanceTurn: Type.Optional(Type.Number({ description: "仅 settle 使用：结算后推进的回合增量（如 1）" })),
+	newEra: Type.Optional(Type.String({ description: "仅 settle 使用：结算后更新的 currentEra" })),
+	newBaseYear: Type.Optional(Type.Number({ description: "仅 settle 使用：结算后更新的 baseYear" })),
+	summary: Type.Optional(Type.String({ description: "仅 settle 使用：写入 rolling-ledger.json 的结算说明" })),
+	faction: Type.Optional(Type.String({ description: "仅 settle 使用：台账归属阵营" })),
+	category: Type.Optional(
+		Type.Union([
+			Type.Literal("settlement"),
+			Type.Literal("economy"),
+			Type.Literal("military"),
+			Type.Literal("fact"),
+			Type.Literal("treaty"),
+			Type.Literal("unconfirmed_draft"),
+		]),
+	),
+	sourceRefs: Type.Optional(Type.Array(Type.String())),
+});
+
+const lintWorldParams = Type.Object({
+	scope: Type.Optional(
+		Type.Union(
+			[
+				Type.Literal("all"),
+				Type.Literal("settings"),
+				Type.Literal("chronicles"),
+				Type.Literal("briefings"),
+				Type.Literal("policies"),
+			],
+			{ description: "检查范围：all（默认，全量设定/编年史/简报/国策）或单一目录" },
+		),
+	),
+	extraForbiddenTerms: Type.Optional(
+		Type.Array(
+			Type.Object({
+				term: Type.String({ minLength: 1 }),
+				reason: Type.String({ minLength: 1 }),
+				allowPattern: Type.Optional(Type.String()),
+				severity: Type.Optional(Type.Union([Type.Literal("error"), Type.Literal("warning")])),
+			}),
+			{ description: "可选：本次体检临时追加的禁用概念词表" },
+		),
+	),
+	maxIssues: Type.Optional(
+		Type.Number({ minimum: 1, maximum: 200, description: "最多展开的问题条数（默认 40）" }),
+	),
+});
+
+function formatLintHintLine(summary?: WorldLintSummary): string {
+	if (!summary || summary.ok) return "";
+	return `\n[世界观体检提醒] 当前工作区检出 ${summary.errorCount} 个错误、${summary.warningCount} 个警告（共扫描 ${summary.scannedFiles} 份档案），建议调用 wenyou_lint_world 查看明细。`;
+}
+
 /**
  * 司命 (Siming) 核心内联扩展：
  * - 注册文游专职工具（采集/回查/记忆/局势书/国策.docx生成/双屏地图/地图快照核账/按需初始化）
@@ -219,7 +448,9 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 				try {
 					const branch = ctx.sessionManager.getBranch?.() ?? [];
 					for (let i = branch.length - 1; i >= 0; i -= 1) {
-						const entry = branch[i] as { type?: unknown; customType?: unknown; content?: unknown } | undefined;
+						const entry = branch[i] as
+							| { type?: unknown; customType?: unknown; content?: unknown }
+							| undefined;
 						if (
 							entry?.type === "custom_message" &&
 							entry.customType === "wenyou-workspace-status" &&
@@ -287,7 +518,8 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 					annotations: { readOnlyHint: false, idempotentHint: true },
 					description:
 						"增量拉取已绑定本机 QQ 群与 00-群聊收集/ 群聊记录并按指纹幂等入库 L0；未汇报 <=80 条直接返回原样消息，>80 条在 auto/digest 模式下单次生成预提纯史料包与 digestId，避免循环拉取。",
-					promptSnippet: "wenyou_pull_qq({groupId?, mode?, since?, until?, maxMessages?, historyLimit?, backfill?})",
+					promptSnippet:
+						"wenyou_pull_qq({groupId?, mode?, since?, until?, maxMessages?, historyLimit?, backfill?})",
 					parameters: pullQqParams,
 					execute: async (_id, params, _sig, _upd, ctx) => {
 						const workDir = ctx.cwd || cwd;
@@ -320,7 +552,9 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 								"各群游标：",
 								...(cursorLines.length
 									? cursorLines
-									: ["（暂无群聊记录，可在右侧「局势书与台账」绑定本机 QQ 群或将聊天记录放入 00-群聊收集/）"]),
+									: [
+											"（暂无群聊记录，可在右侧「局势书与台账」绑定本机 QQ 群或将聊天记录放入 00-群聊收集/）",
+										]),
 								"",
 							];
 							if (digest.digestId) {
@@ -433,7 +667,9 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 								navHints.push(`更早尚有 ${beforeRem} 条（可对首条 ${win.messages[0].sourceId} 继续前溯）`);
 							}
 							if (afterRem > 0 && win.messages[win.messages.length - 1]) {
-								navHints.push(`之后尚有 ${afterRem} 条（可对末条 ${win.messages[win.messages.length - 1]!.sourceId} 继续后查）`);
+								navHints.push(
+									`之后尚有 ${afterRem} 条（可对末条 ${win.messages[win.messages.length - 1]!.sourceId} 继续后查）`,
+								);
 							}
 							const header = `群「${win.groupName}」(${win.groupId}) 上下文（目标 ${win.targetSourceId}，前后 ±${win.windowSize ?? reqWindow}，展示 ${win.messages.length}/${totalInGroup} 条${navHints.length ? `；${navHints.join("，")}` : ""}）：`;
 							return {
@@ -501,7 +737,7 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 					label: "读取文游三层记忆",
 					annotations: { readOnlyHint: true, openWorldHint: false },
 					description:
-						"渐进式读取工作区的局势简报（L1）、跨群滚动台账与设定/编年史索引（轻量模式默认 detail=\"index\"，避免盲塞全文，可按需传 docPaths 或 detail=\"full\" 精读）。",
+						'渐进式读取工作区的局势简报（L1）、跨群滚动台账与设定/编年史索引（轻量模式默认 detail="index"，避免盲塞全文，可按需传 docPaths 或 detail="full" 精读）。',
 					promptSnippet: "wenyou_read_memory({detail?, docPaths?, includeSettings?, maxBriefings?})",
 					parameters: readMemoryParams,
 					execute: async (_id, params, _sig, _upd, ctx) => {
@@ -513,6 +749,13 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 						const sections: string[] = [
 							`世界：${overview.worldTitle}｜当前轮次：${overview.currentEra ?? "未定"}｜总证据：${overview.totalEvidenceCount}｜未汇报：${overview.unreportedCount}｜详略档位：${detail}`,
 						];
+
+						if (overview.worldState) {
+							sections.push(
+								"\n## 结构化世界真相源（world-state.json）",
+								formatWorldStateSummary(overview.worldState, { compact: detail === "index" }),
+							);
+						}
 
 						if (recentBriefings.length > 0) {
 							sections.push("\n## 最新局势简报（L1）");
@@ -540,7 +783,9 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 							for (const entry of shownLedger) {
 								const sourceRefs = Array.isArray(entry.sourceRefs) ? entry.sourceRefs : [];
 								const refs = sourceRefs.length ? ` [${sourceRefs.join(", ")}]` : "";
-								sections.push(`- ${entry.tag || "[fact]"}${entry.faction ? `(${entry.faction})` : ""} ${entry.summary || ""}${refs}`);
+								sections.push(
+									`- ${entry.tag || "[fact]"}${entry.faction ? `(${entry.faction})` : ""} ${entry.summary || ""}${refs}`,
+								);
 							}
 						}
 
@@ -584,7 +829,11 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 						} else {
 							const maxInline = detail === "brief" ? 4 : 12;
 							const maxDocChars = detail === "brief" ? 800 : 2500;
-							if (params.includeSettings !== false && settingDocsAll.length > 0 && requestedDocPaths.length === 0) {
+							if (
+								params.includeSettings !== false &&
+								settingDocsAll.length > 0 &&
+								requestedDocPaths.length === 0
+							) {
 								const inlineDocs = settingDocsAll.slice(0, maxInline);
 								sections.push(
 									`\n## 01-设定与国力实册基线（已展开 ${inlineDocs.length}/${settingDocsAll.length} 篇）`,
@@ -608,7 +857,9 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 								const unexpandedSettings = settingDocsAll.filter((d) => !expandedPathSet.has(d.relPath));
 								const unexpandedChronicles = chronicleDocsAll.filter((d) => !expandedPathSet.has(d.relPath));
 								if (unexpandedSettings.length > 0 || unexpandedChronicles.length > 0) {
-									sections.push(`\n## 全量设定与编年史档案索引（共 ${overview.canonDocs.length} 篇，按需用 read 精读）`);
+									sections.push(
+										`\n## 全量设定与编年史档案索引（共 ${overview.canonDocs.length} 篇，按需用 read 精读）`,
+									);
 									for (const doc of unexpandedSettings) {
 										const charsPart = doc.charCount !== undefined ? `｜${doc.charCount}字` : "";
 										const excerptPart = doc.excerpt ? `｜${doc.excerpt}` : "";
@@ -669,11 +920,12 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 							result.remainingUnreportedCount > 0
 								? `（尚余 ${result.remainingUnreportedCount} 条未汇报消息，可按需使用 wenyou_pull_qq({ mode: "digest" }) 或右侧搜索模式查阅）`
 								: "";
+						const lintHint = formatLintHintLine(result.lintSummary);
 						return {
 							content: [
 								{
 									type: "text",
-									text: `局势书已落盘：${result.briefing.markdownPath}（编号 ${result.briefing.id}），已推进 ${result.advancedGroups.length} 个群的汇报游标，追加台账 ${result.addedLedgerCount} 条${remainHint}，右侧「局势书」画布已自动打开。`,
+									text: `局势书已落盘：${result.briefing.markdownPath}（编号 ${result.briefing.id}），已推进 ${result.advancedGroups.length} 个群的汇报游标，追加台账 ${result.addedLedgerCount} 条${remainHint}，右侧「局势书」画布已自动打开。${lintHint}`,
 								},
 							],
 							details: {
@@ -681,6 +933,7 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 								briefingId: result.briefing.id,
 								markdownPath: result.briefing.markdownPath,
 								remainingUnreportedCount: result.remainingUnreportedCount,
+								...(result.lintSummary ? { lintSummary: result.lintSummary } : {}),
 							},
 						};
 					},
@@ -760,7 +1013,10 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 							if (!query) return undefined;
 							const q = query.trim().toLowerCase();
 							return maps.find(
-								(m) => m.relPath.toLowerCase() === q || m.relPath.toLowerCase().includes(q) || m.name.toLowerCase().includes(q),
+								(m) =>
+									m.relPath.toLowerCase() === q ||
+									m.relPath.toLowerCase().includes(q) ||
+									m.name.toLowerCase().includes(q),
 							);
 						};
 						const left = matchMap(params.leftMap) ?? maps[0];
@@ -871,7 +1127,12 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 							const relPath = resolveSnapshotPath(params.target) ?? snapshots[snapshots.length - 1]?.relPath;
 							if (!relPath) {
 								return {
-									content: [{ type: "text", text: "未找到可检视的地图快照，请先在 05-沙盘与图集/ 放入工程 .json 或 .map 文件。" }],
+									content: [
+										{
+											type: "text",
+											text: "未找到可检视的地图快照，请先在 05-沙盘与图集/ 放入工程 .json 或 .map 文件。",
+										},
+									],
 									details: { wenyouAction: "inspect_map", action: "inspect", found: false },
 								};
 							}
@@ -900,7 +1161,8 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 								sections.push("\n## 政权态势");
 								for (const s of res.states) {
 									const cap = s.capitalName ? `，首都 ${s.capitalName}` : "";
-									const nb = s.neighborStateNames.length > 0 ? s.neighborStateNames.join("、") : "无/未提供邻接表";
+									const nb =
+										s.neighborStateNames.length > 0 ? s.neighborStateNames.join("、") : "无/未提供邻接表";
 									sections.push(
 										`- ${s.name} (#${s.stateId})：地块 ${s.cellCount}｜城邦 ${s.burgCount}${cap}｜方位 ${s.sector ?? "未知"}｜兵力 ${s.totalPersonnel}（${s.unitCount}支）｜邻国：${nb}`,
 									);
@@ -961,7 +1223,12 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 							(snapshots.length >= 2 ? snapshots[snapshots.length - 1]!.relPath : undefined);
 						if (!fromPath || !toPath) {
 							return {
-								content: [{ type: "text", text: "跨回合差分至少需要 2 份结构化地图快照，或显式提供 target 与 compareTo 路径。" }],
+								content: [
+									{
+										type: "text",
+										text: "跨回合差分至少需要 2 份结构化地图快照，或显式提供 target 与 compareTo 路径。",
+									},
+								],
 								details: { wenyouAction: "inspect_map", action: "diff", found: false },
 							};
 						}
@@ -989,7 +1256,9 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 							lines.push("\n## 易手城邦");
 							for (const b of diff.transferredBurgs) {
 								const flags = `${b.isCapital ? "[首都]" : ""}${b.isPort ? "[海港]" : ""}`;
-								lines.push(`- ${b.burgName}${flags}：${b.fromStateName} → ${b.toStateName}（方位：${b.sector}）`);
+								lines.push(
+									`- ${b.burgName}${flags}：${b.fromStateName} → ${b.toStateName}（方位：${b.sector}）`,
+								);
 							}
 						}
 						if (diff.addedBurgs.length > 0) {
@@ -1007,6 +1276,190 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 								toRelPath: diff.toRelPath,
 								changedCellCount: diff.changedCellCount,
 								transferredBurgCount: diff.transferredBurgs.length,
+							},
+						};
+					},
+				}),
+			);
+
+			// 9. wenyou_world_state（单一真相源 world-state.json + 确定性数值/公式结算引擎）
+			pi.registerTool(
+				defineTool({
+					name: "wenyou_world_state",
+					label: "维护世界硬状态与确定性结算",
+					annotations: { readOnlyHint: false },
+					description:
+						"管理工作区根目录 world-state.json 单一真相源（纪年/多历法/公开与暗线时钟/国家与人物硬数值/禁用概念规则/公式），并执行零心算确定性四则与公式结算（自动边界裁剪并同步写入 rolling-ledger.json 数值明细）。",
+					promptSnippet:
+						"wenyou_world_state({action: 'read'|'upsert'|'settle', calendar?, clocks?, entities?, constraints?, formulas?, operations?, dryRun?, summary?})",
+					parameters: worldStateParams,
+					execute: async (_id, params, _sig, _upd, ctx) => {
+						const workDir = ctx.cwd || cwd;
+						if (params.action === "read") {
+							const state = await service.getWorldState(workDir);
+							if (!state) {
+								return {
+									content: [
+										{
+											type: "text",
+											text: '当前工作区尚未建立 world-state.json。可调用 wenyou_world_state({ action: "upsert", calendar, entities, clocks, constraints }) 初始化结构化核心状态，避免多份 Markdown 手抄数字漂移。',
+										},
+									],
+									details: { wenyouAction: "world_state", action: "read", exists: false },
+								};
+							}
+							return {
+								content: [
+									{
+										type: "text",
+										text: formatWorldStateSummary(state, {
+											entityId: params.entityId,
+											kind: params.kind,
+										}),
+									},
+								],
+								details: {
+									wenyouAction: "world_state",
+									action: "read",
+									exists: true,
+									entityCount: Object.keys(state.entities).length,
+									clockCount: state.clocks.length,
+									currentTurn: state.calendar.currentTurn,
+									currentEra: state.calendar.currentEra,
+								},
+							};
+						}
+
+						if (params.action === "upsert") {
+							const res = await service.upsertWorldState(
+								workDir,
+								{
+									calendar: params.calendar,
+									clocks: params.clocks,
+									removeClockIds: params.removeClockIds,
+									entities: params.entities,
+									removeEntityIds: params.removeEntityIds,
+									replaceEntityMetrics: params.replaceEntityMetrics,
+									constraints: params.constraints,
+									replaceForbiddenTerms: params.replaceForbiddenTerms,
+									formulas: params.formulas,
+									removeFormulaKeys: params.removeFormulaKeys,
+								},
+								activeSessionId,
+							);
+							const lintHint = formatLintHintLine(res.lintSummary);
+							return {
+								content: [
+									{
+										type: "text",
+										text: `已更新 world-state.json：\n${formatWorldStateSummary(res.state)}${lintHint}`,
+									},
+								],
+								details: {
+									wenyouAction: "world_state",
+									action: "upsert",
+									entityCount: Object.keys(res.state.entities).length,
+									clockCount: res.state.clocks.length,
+									currentTurn: res.state.calendar.currentTurn,
+									currentEra: res.state.calendar.currentEra,
+									...(res.lintSummary ? { lintSummary: res.lintSummary } : {}),
+								},
+							};
+						}
+
+						// action === "settle"
+						if (!params.operations || params.operations.length === 0) {
+							return {
+								content: [
+									{
+										type: "text",
+										text: "settle 操作必须提供非空的 operations 列表（每项指定 targetId、metric、op 及 amount/expression）。",
+									},
+								],
+								details: { wenyouAction: "world_state", action: "settle", ok: false },
+							};
+						}
+						const settled = await service.settleWorldState({
+							cwd: workDir,
+							operations: params.operations,
+							dryRun: params.dryRun,
+							turnLabel: params.turnLabel,
+							advanceTurn: params.advanceTurn,
+							newEra: params.newEra,
+							newBaseYear: params.newBaseYear,
+							summary: params.summary,
+							faction: params.faction,
+							category: params.category,
+							sourceRefs: params.sourceRefs,
+							sessionId: activeSessionId,
+						});
+						const lines: string[] = [
+							settled.dryRun
+								? `确定性结算试算完成（dryRun=true，未写盘），共 ${settled.changes.length} 项变动：`
+								: `确定性结算已落盘（world-state.json + rolling-ledger.json），共 ${settled.changes.length} 项变动：`,
+						];
+						for (const c of settled.changes) {
+							const label = c.label ? `${c.label}(${c.metric})` : c.metric;
+							const unit = c.unit ?? "";
+							const expr = c.expression ? ` [${c.expression}]` : "";
+							const clamped = c.clamped ? " [已触发上下界裁剪]" : "";
+							const reason = c.reason ? ` — ${c.reason}` : "";
+							lines.push(
+								`- ${c.targetName}·${label}：${formatMetricNumber(c.before)} → ${formatMetricNumber(c.after)}${unit}（${formatSignedDelta(c.delta)}）${expr}${clamped}${reason}`,
+							);
+						}
+						if (settled.ledgerEntry) {
+							lines.push(
+								`台账编号：${settled.ledgerEntry.id}（已写入 02-局势简报与台账/rolling-ledger.json）`,
+							);
+						}
+						const lintHint = formatLintHintLine(settled.lintSummary);
+						return {
+							content: [{ type: "text", text: `${lines.join("\n")}${lintHint}` }],
+							details: {
+								wenyouAction: "world_state",
+								action: "settle",
+								dryRun: settled.dryRun,
+								changeCount: settled.changes.length,
+								...(settled.ledgerEntry ? { ledgerId: settled.ledgerEntry.id } : {}),
+								...(settled.lintSummary ? { lintSummary: settled.lintSummary } : {}),
+							},
+						};
+					},
+				}),
+			);
+
+			// 10. wenyou_lint_world（0-Token 世界观一致性体检）
+			pi.registerTool(
+				defineTool({
+					name: "wenyou_lint_world",
+					label: "世界观一致性体检",
+					annotations: { readOnlyHint: true, openWorldHint: false },
+					description:
+						"0-Token 确定性世界观体检：检查禁用概念残留（含例外放行）、多历法纪年换算（中/阿数字）、world-state.json 与 manifest.json 及设定集 frontmatter 纪年同步、人物出生年与年龄、指标与时钟上下界、跨 Markdown 文件硬数值漂移及已消亡实体在任残留。",
+					promptSnippet: "wenyou_lint_world({scope?, extraForbiddenTerms?, maxIssues?})",
+					parameters: lintWorldParams,
+					execute: async (_id, params, _sig, _upd, ctx) => {
+						const workDir = ctx.cwd || cwd;
+						const report = await service.lintWorld(workDir, {
+							scope: params.scope,
+							extraForbiddenTerms: params.extraForbiddenTerms,
+						});
+						return {
+							content: [
+								{
+									type: "text",
+									text: formatWorldLintReportText(report, params.maxIssues ?? 40),
+								},
+							],
+							details: {
+								wenyouAction: "lint_world",
+								ok: report.ok,
+								errorCount: report.errorCount,
+								warningCount: report.warningCount,
+								infoCount: report.infoCount,
+								scannedFiles: report.scannedFiles,
+								hasWorldState: report.hasWorldState,
 							},
 						};
 					},

@@ -1,0 +1,103 @@
+{
+	"schemaVersion": 1,
+	"updatedAt": "2026-11-26T00:25:00.000Z",
+	"calendar": {
+		"currentTurn": 6,
+		"currentEra": "景平六年春",
+		"baseYear": 6,
+		"eraSystems": [
+			{
+				"id": "jingping",
+				"name": "景平",
+				"offsetToBase": 0
+			}
+		]
+	},
+	"clocks": [
+		{
+			"id": "clock-linhedu-crisis",
+			"title": "临河渡战事升级",
+			"current": 3,
+			"max": 6,
+			"visibility": "public",
+			"note": "南楚南岸水寨增兵触发济水停战界约紧张",
+			"sourceRefs": ["group-main-1001-aa1a44f2"]
+		},
+		{
+			"id": "clock-salt-horse-delivery",
+			"title": "河朔盐马互市交付窗口",
+			"current": 2,
+			"max": 4,
+			"visibility": "public",
+			"note": "景平六年夏初需兑付官盐三万引换战马一千二百匹",
+			"sourceRefs": ["group-main-1001-4302cca8"]
+		}
+	],
+	"entities": {
+		"north-zhou": {
+			"id": "north-zhou",
+			"kind": "faction",
+			"name": "北周",
+			"aliases": ["燕王府"],
+			"status": "active",
+			"metrics": {
+				"treasury": {
+					"value": 280000,
+					"label": "库存现银",
+					"unit": "两",
+					"min": 0
+				},
+				"grain": {
+					"value": 210000,
+					"label": "存粮",
+					"unit": "石",
+					"min": 0
+				},
+				"army": {
+					"value": 42000,
+					"label": "现役正军",
+					"unit": "人",
+					"min": 0
+				}
+			},
+			"notes": "辖河朔六州、四十二县，三镇驻防（朔北、河阳、京畿）"
+		},
+		"south-chu": {
+			"id": "south-chu",
+			"kind": "faction",
+			"name": "南楚",
+			"status": "active",
+			"metrics": {
+				"warships": {
+					"value": 90,
+					"label": "战船",
+					"unit": "艘",
+					"min": 0
+				}
+			},
+			"notes": "据济水以南，擅水师与商税"
+		},
+		"west-liang": {
+			"id": "west-liang",
+			"kind": "faction",
+			"name": "西凉",
+			"status": "active",
+			"metrics": {
+				"treaty_horses": {
+					"value": 1200,
+					"label": "战马",
+					"unit": "匹",
+					"min": 0
+				}
+			},
+			"notes": "据陇右高原，依《河朔盐马互市约》与北周互市"
+		}
+	},
+	"formulas": {
+		"annual_net_silver": {
+			"label": "户部现银收支结算",
+			"expression": "max(0, treasury + income - expense)",
+			"description": "按当期岁入与支出核算库存现银结余（下限归零）"
+		}
+	}
+}

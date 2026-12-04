@@ -5,6 +5,8 @@ import {
 	type WenyouCanvasEvent,
 	type WenyouCanvasTab,
 	type WenyouWorkspaceOverview,
+	type WorldLintReport,
+	type WorldLintScope,
 } from "@percho/shared";
 import { create } from "zustand";
 import { sameDirectoryPath, sanitizePixiSandboxUrl } from "../components/wenyou/wenyou-helpers";
@@ -125,6 +127,7 @@ let overviewRequestSeq = 0;
 let sourceRequestSeq = 0;
 let initCampaignRequestSeq = 0;
 let pullQqRequestSeq = 0;
+let worldLintRequestSeq = 0;
 
 interface WenyouCanvasState {
 	open: boolean;
@@ -153,6 +156,12 @@ interface WenyouCanvasState {
 	rightMapPath: string | null;
 	syncViewport: boolean;
 	pixiUrl: string;
+
+	// Tab 4: 设定与编年史 / 核心状态 / 世界观体检
+	worldLintReport: WorldLintReport | null;
+	worldLintScope: WorldLintScope;
+	lintingWorld: boolean;
+	worldLintError: string | null;
 
 	// 全局弹窗：新建空白文游世界
 	createWorldDialogOpen: boolean;
@@ -196,6 +205,9 @@ interface WenyouCanvasState {
 	setSyncViewport: (sync: boolean) => void;
 	setPixiUrl: (url: string) => void;
 
+	// Tab 4 Actions
+	runWorldLint: (scope?: WorldLintScope) => Promise<WorldLintReport | null>;
+
 	// Agent 推送事件总入口
 	handleCanvasEvent: (event: WenyouCanvasEvent) => void;
 }
@@ -224,6 +236,11 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 	rightMapPath: null,
 	syncViewport: true,
 	pixiUrl: readStoredPixiUrl(),
+
+	worldLintReport: null,
+	worldLintScope: "all",
+	lintingWorld: false,
+	worldLintError: null,
 
 	createWorldDialogOpen: false,
 
@@ -284,6 +301,7 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 		sourceRequestSeq += 1;
 		initCampaignRequestSeq += 1;
 		pullQqRequestSeq += 1;
+		worldLintRequestSeq += 1;
 		set({
 			cwd,
 			overview: null,
@@ -296,6 +314,10 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 			sourceDrawer: EMPTY_SOURCE_DRAWER,
 			lastPullSummary: null,
 			pullingQq: false,
+			worldLintReport: null,
+			worldLintScope: "all",
+			lintingWorld: false,
+			worldLintError: null,
 			searchModeOpen: false,
 			searchInitialQuery: "",
 		});
@@ -520,6 +542,26 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 		}
 	},
 
+	runWorldLint: async (scopeArg) => {
+		const targetCwd = get().cwd;
+		if (!targetCwd) return null;
+		const scope = scopeArg ?? get().worldLintScope;
+		const seq = ++worldLintRequestSeq;
+		set({ lintingWorld: true, worldLintScope: scope, worldLintError: null });
+		try {
+			const report = await getExecutionApi(targetCwd).wenyouLintWorld({ cwd: targetCwd, scope });
+			if (seq !== worldLintRequestSeq || !sameDirectoryPath(get().cwd, targetCwd)) return null;
+			set({ worldLintReport: report, lintingWorld: false, worldLintError: null });
+			return report;
+		} catch (error) {
+			if (seq !== worldLintRequestSeq || !sameDirectoryPath(get().cwd, targetCwd)) return null;
+			const message = error instanceof Error ? error.message : String(error);
+			set({ lintingWorld: false, worldLintError: message });
+			pushExtensionToast("error", `世界观体检失败：${message}`, "司命");
+			return null;
+		}
+	},
+
 	handleCanvasEvent: (event) => {
 		const state = get();
 		const activeSessionId = useSessionsStore.getState().activeSessionId;
@@ -564,10 +606,7 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 			case "briefing_published":
 				set((prev) => {
 					const existing = prev.overview?.briefings ?? [];
-					const merged = [
-						event.briefing,
-						...existing.filter((b) => b.id !== event.briefing.id),
-					];
+					const merged = [event.briefing, ...existing.filter((b) => b.id !== event.briefing.id)];
 					return {
 						open: true,
 						unreadCount: 0,
@@ -585,10 +624,7 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 			case "policy_written":
 				set((prev) => {
 					const existing = prev.overview?.policies ?? [];
-					const merged = [
-						event.policy,
-						...existing.filter((p) => p.id !== event.policy.id),
-					];
+					const merged = [event.policy, ...existing.filter((p) => p.id !== event.policy.id)];
 					return {
 						open: true,
 						unreadCount: 0,
@@ -610,11 +646,7 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 					activeTab: "briefing",
 					searchModeOpen: false,
 				});
-				void get().openSourceContext(
-					event.sourceId,
-					event.highlightQuote,
-					event.window,
-				);
+				void get().openSourceContext(event.sourceId, event.highlightQuote, event.window);
 				break;
 
 			case "open_maps": {

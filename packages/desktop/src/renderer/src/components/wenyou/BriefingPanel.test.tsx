@@ -1,7 +1,38 @@
-import { describe, expect, it } from "vitest";
-import { isLikelySourceId, parseSourceLinkSegments } from "./BriefingPanel";
+// @vitest-environment happy-dom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-describe("BriefingPanel [sourceId] 溯源胶囊识别", () => {
+const piMocks = vi.hoisted(() => ({
+	wenyouNtqqGetCampaignBindings: vi.fn(async () => []),
+}));
+
+vi.mock("../../api", () => ({
+	getPi: () => piMocks,
+}));
+
+import { useWenyouCanvasStore } from "../../stores/wenyou-canvas";
+import { BriefingPanel, isLikelySourceId, parseSourceLinkSegments } from "./BriefingPanel";
+
+let root: Root | null = null;
+let container: HTMLDivElement | null = null;
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+afterEach(() => {
+	if (root) {
+		act(() => root!.unmount());
+		root = null;
+	}
+	container?.remove();
+	container = null;
+	useWenyouCanvasStore.setState({
+		cwd: null,
+		overview: null,
+		briefingSubView: "briefing",
+	});
+});
+
+describe("BriefingPanel [sourceId] 溯源胶囊识别与台账数值明细", () => {
 	it("识别离线导入群号、group-main、英文 slug、中文群名、碰撞序号后缀与 NTQQ/旧前缀 sourceId", () => {
 		for (const id of [
 			"123456789-a1b2c3d4",
@@ -52,5 +83,80 @@ describe("BriefingPanel [sourceId] 溯源胶囊识别", () => {
 		const segs = parseSourceLinkSegments(text);
 		const sources = segs.filter((s) => s.kind === "source").map((s) => s.id);
 		expect(sources).toEqual(["河西主群-a1b2c3d4", "123456789-a1b2c3d4-2", "ntqq-9988-12"]);
+	});
+
+	it("L1 滚动台账视图正确渲染数值结算分类与结构化 numericChanges 变动明细", () => {
+		useWenyouCanvasStore.setState({
+			cwd: "/mock-campaign",
+			briefingSubView: "ledger",
+			overview: {
+				cwd: "/mock-campaign",
+				initialized: true,
+				worldTitle: "民国推演",
+				worldId: "roc",
+				currentEra: "民国25年秋",
+				cursors: [],
+				totalEvidenceCount: 0,
+				unreportedCount: 0,
+				briefings: [],
+				rollingLedger: [
+					{
+						id: "ledger-settle-1",
+						category: "settlement",
+						tag: "[settlement]",
+						faction: "国民政府",
+						summary: "民国25年秋季财政与健康结算",
+						updatedAt: "2026-12-05T00:00:00.000Z",
+						sourceRefs: ["main-a1b2c3d4"],
+						numericChanges: [
+							{
+								targetId: "nanjing-gov",
+								targetName: "国民政府",
+								targetKind: "entity",
+								metric: "treasury",
+								label: "财政",
+								unit: "万元",
+								op: "formula",
+								before: 1200,
+								delta: -70,
+								after: 1130,
+								reason: "秋税减军费",
+							},
+							{
+								targetId: "leader-zhang",
+								targetName: "张督军",
+								targetKind: "entity",
+								metric: "influence",
+								label: "影响力",
+								unit: "点",
+								op: "add",
+								before: 62,
+								delta: 38,
+								after: 100,
+								clamped: true,
+							},
+						],
+					},
+				],
+				policies: [],
+				maps: [],
+				canonDocs: [],
+			},
+		});
+
+		container = document.createElement("div");
+		document.body.appendChild(container);
+		root = createRoot(container);
+		act(() => {
+			root!.render(createElement(BriefingPanel));
+		});
+		const text = container.textContent ?? "";
+		expect(text).toContain("数值结算");
+		expect(text).toContain("国民政府 · 财政");
+		expect(text).toContain("1200 → 1130万元");
+		expect(text).toContain("(-70)");
+		expect(text).toContain("张督军 · 影响力");
+		expect(text).toContain("(+38)");
+		expect(text).toContain("[限幅]");
 	});
 });

@@ -53,6 +53,7 @@ const REQUIRED_NTQQ_VFS_FILES = [
 const REQUIRED_WENYOU_SKILLS_FILES = [
 	"wenyou-handwritten-policy/SKILL.md",
 	"wenyou-situation-memory/SKILL.md",
+	"wenyou-worldbuilding/SKILL.md",
 ];
 
 const REQUIRED_PI_PACKAGE_FILES = [

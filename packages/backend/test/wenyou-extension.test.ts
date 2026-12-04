@@ -32,8 +32,8 @@ function readDocxCoreXml(buf: Buffer): string {
 	throw new Error("docProps/core.xml missing");
 }
 
-describe("makeWenyouExtension 8 工具注册与画布事件闭环", () => {
-	it("注册全部 8 个核心文游工具、无静态门禁/无 kind 标签/无 headline 截断并联动发射画布事件", async () => {
+describe("makeWenyouExtension 10 工具注册与画布事件闭环", () => {
+	it("注册全部 10 个核心文游工具、无静态门禁/无 kind 标签/无 headline 截断并联动发射画布事件", async () => {
 		const root = await mkdtemp(join(tmpdir(), "wenyou-ext-"));
 		tempDirs.push(root);
 		const events: WenyouCanvasEvent[] = [];
@@ -58,11 +58,13 @@ describe("makeWenyouExtension 8 工具注册与画布事件闭环", () => {
 		expect([...tools.keys()].sort()).toEqual([
 			"wenyou_init_campaign",
 			"wenyou_inspect_map",
+			"wenyou_lint_world",
 			"wenyou_lookup_source",
 			"wenyou_open_maps",
 			"wenyou_publish_briefing",
 			"wenyou_pull_qq",
 			"wenyou_read_memory",
+			"wenyou_world_state",
 			"wenyou_write_policy_docx",
 		]);
 
@@ -78,7 +80,9 @@ describe("makeWenyouExtension 8 工具注册与画布事件闭环", () => {
 
 		const ctx = { cwd: root } as never;
 
-		await tools.get("wenyou_init_campaign")!.execute("c1", { worldTitle: "扩展测试世界" }, undefined, undefined, ctx);
+		await tools
+			.get("wenyou_init_campaign")!
+			.execute("c1", { worldTitle: "扩展测试世界" }, undefined, undefined, ctx);
 
 		// 准备测试地图用于 wenyou_open_maps
 		await writeFile(join(root, "05-沙盘与图集", "t1-map.svg"), "<svg/>", "utf8");
@@ -92,7 +96,8 @@ describe("makeWenyouExtension 8 工具注册与画布事件闭环", () => {
 				actor: "北周",
 				turnLabel: "景平六年春",
 				author: "北周史官",
-				content: "| 项目 | 数额 |\n| --- | --- |\n| 春粮 | 八万石 |\n\n今春清源城以稳固漕粮与烽燧为首务，河阳镇按驻地分兵值守，不作轻进。",
+				content:
+					"| 项目 | 数额 |\n| --- | --- |\n| 春粮 | 八万石 |\n\n今春清源城以稳固漕粮与烽燧为首务，河阳镇按驻地分兵值守，不作轻进。",
 			},
 			undefined,
 			undefined,
@@ -103,7 +108,9 @@ describe("makeWenyouExtension 8 工具注册与画布事件闭环", () => {
 		expect(policyText).not.toContain("国策门禁");
 		expect(events.some((e) => e.kind === "policy_written")).toBe(true);
 		const policyDocxPath = (policyRes.details as { docxPath: string }).docxPath;
-		expect(readDocxCoreXml(await readFile(join(root, policyDocxPath)))).toContain("<dc:creator>北周史官</dc:creator>");
+		expect(readDocxCoreXml(await readFile(join(root, policyDocxPath)))).toContain(
+			"<dc:creator>北周史官</dc:creator>",
+		);
 
 		// 打开双图比对推画布事件
 		await tools
@@ -141,8 +148,28 @@ describe("makeWenyouExtension 8 工具注册与画布事件闭环", () => {
 							],
 							burgs: [
 								{},
-								{ i: 1, name: "清源城", x: 500, y: 150, cell: 0, state: burgState, capital: 1, port: 0, population: 12 },
-								{ i: 2, name: "江陵港", x: 820, y: 820, cell: 3, state: 2, capital: 1, port: 1, population: 18 },
+								{
+									i: 1,
+									name: "清源城",
+									x: 500,
+									y: 150,
+									cell: 0,
+									state: burgState,
+									capital: 1,
+									port: 0,
+									population: 12,
+								},
+								{
+									i: 2,
+									name: "江陵港",
+									x: 820,
+									y: 820,
+									cell: 3,
+									state: 2,
+									capital: 1,
+									port: 1,
+									population: 18,
+								},
 							],
 							provinces: [],
 						},
@@ -158,15 +185,34 @@ describe("makeWenyouExtension 8 工具注册与画布事件闭环", () => {
 							deployments: [{ unitId: "u-1", placement: { anchor: [510, 160] } }],
 						},
 						fieldBattles: [],
-						tacticalItems: [{ id: "fl-1", type: "frontline", points: [[400, 500], [600, 500]] }],
+						tacticalItems: [
+							{
+								id: "fl-1",
+								type: "frontline",
+								points: [
+									[400, 500],
+									[600, 500],
+								],
+							},
+						],
 					},
 				],
 			});
 
-		await writeFile(join(root, "05-沙盘与图集", "景平五年秋-河朔.json"), makeSnapshot([1, 1, 1, 2], 1, 12000), "utf8");
-		await writeFile(join(root, "05-沙盘与图集", "景平六年春-河朔.json"), makeSnapshot([2, 1, 2, 2], 2, 9500), "utf8");
+		await writeFile(
+			join(root, "05-沙盘与图集", "景平五年秋-河朔.json"),
+			makeSnapshot([1, 1, 1, 2], 1, 12000),
+			"utf8",
+		);
+		await writeFile(
+			join(root, "05-沙盘与图集", "景平六年春-河朔.json"),
+			makeSnapshot([2, 1, 2, 2], 2, 9500),
+			"utf8",
+		);
 
-		const listRes = await tools.get("wenyou_inspect_map")!.execute("c5", { action: "list" }, undefined, undefined, ctx);
+		const listRes = await tools
+			.get("wenyou_inspect_map")!
+			.execute("c5", { action: "list" }, undefined, undefined, ctx);
 		expect((listRes.content[0] as { text: string }).text).toContain("共检出 2 份结构化地图快照");
 
 		const inspectRes = await tools
@@ -179,7 +225,13 @@ describe("makeWenyouExtension 8 工具注册与画布事件闭环", () => {
 
 		const diffRes = await tools
 			.get("wenyou_inspect_map")!
-			.execute("c7", { action: "diff", target: "景平五年秋", compareTo: "景平六年春" }, undefined, undefined, ctx);
+			.execute(
+				"c7",
+				{ action: "diff", target: "景平五年秋", compareTo: "景平六年春" },
+				undefined,
+				undefined,
+				ctx,
+			);
 		const diffText = (diffRes.content[0] as { text: string }).text;
 		expect(diffText).toContain("变动地块：2 格");
 		expect(diffText).toContain("清源城[首都]：北周 → 南楚");
@@ -224,7 +276,12 @@ describe("makeWenyouExtension 8 工具注册与画布事件闭环", () => {
 						provinces: [],
 					},
 					garrisons: [
-						{ id: "u-wu", unitName: { state: "known", value: "吴郡水师" }, side: { state: "known", value: "吴军" }, personnel: { count: { state: "known", value: 5000 } } },
+						{
+							id: "u-wu",
+							unitName: { state: "known", value: "吴郡水师" },
+							side: { state: "known", value: "吴军" },
+							personnel: { count: { state: "known", value: 5000 } },
+						},
 					],
 					battle: {
 						deployments: [{ unitId: "u-wu", placement: { state: "known", value: { anchor: [110, 100] } } }],
@@ -251,11 +308,7 @@ describe("makeWenyouExtension 8 工具注册与画布事件闭环", () => {
 			const hh = String(10 + Math.floor(idx / 60)).padStart(2, "0");
 			const mm = String(idx % 60).padStart(2, "0");
 			const body =
-				seq === 3
-					? "【裁定】税率原话为十税一"
-					: seq === 125
-						? "听说税率涨到十税五了"
-						: `常规议政第${seq}条`;
+				seq === 3 ? "【裁定】税率原话为十税一" : seq === 125 ? "听说税率涨到十税五了" : `常规议政第${seq}条`;
 			return `发言人${seq}(qq-demo-${seq}) 2026-11-26 ${hh}:${mm}:00\n${body}`;
 		}).join("\n\n");
 		await writeFile(join(root, "00-群聊收集", "主群_group-main-2001.txt"), chatLines, "utf8");
@@ -264,13 +317,9 @@ describe("makeWenyouExtension 8 工具注册与画布事件闭环", () => {
 		expect(pullText).not.toContain("[gm_ruling]");
 		expect(pullText).not.toContain("[chat]");
 
-		const earliestSearch = await tools.get("wenyou_lookup_source")!.execute(
-			"c10",
-			{ keyword: "税率", order: "earliest", limit: 1 },
-			undefined,
-			undefined,
-			ctx,
-		);
+		const earliestSearch = await tools
+			.get("wenyou_lookup_source")!
+			.execute("c10", { keyword: "税率", order: "earliest", limit: 1 }, undefined, undefined, ctx);
 		const earliestText = (earliestSearch.content[0] as { text: string }).text;
 		expect(earliestText).toContain("全库扫描 130 条，共命中 2 条（最早优先展示 1 条）");
 		expect(earliestText).toContain("税率原话为十税一");
@@ -278,13 +327,9 @@ describe("makeWenyouExtension 8 工具注册与画布事件闭环", () => {
 		const earliestIdMatch = earliestText.match(/\[(group-main-2001-[a-f0-9]+)\]/);
 		expect(earliestIdMatch?.[1]).toBeTruthy();
 
-		const wideCtx = await tools.get("wenyou_lookup_source")!.execute(
-			"c11",
-			{ sourceId: earliestIdMatch![1], window: 60 },
-			undefined,
-			undefined,
-			ctx,
-		);
+		const wideCtx = await tools
+			.get("wenyou_lookup_source")!
+			.execute("c11", { sourceId: earliestIdMatch![1], window: 60 }, undefined, undefined, ctx);
 		const wideText = (wideCtx.content[0] as { text: string }).text;
 		expect(wideText).toContain("前后 ±60");
 		expect(wideText).toContain("展示 63/130 条");
@@ -434,7 +479,9 @@ describe("makeWenyouExtension 8 工具注册与画布事件闭环", () => {
 		expect(docPathText).not.toContain("甲".repeat(200));
 
 		// 显式 detail="full" 时完整展开前 12 篇并带超长截断提示与未展开索引
-		const fullRes = await tools.get("wenyou_read_memory")!.execute("m0c", { detail: "full" }, undefined, undefined, ctx);
+		const fullRes = await tools
+			.get("wenyou_read_memory")!
+			.execute("m0c", { detail: "full" }, undefined, undefined, ctx);
 		const fullText = (fullRes.content[0] as { text: string }).text;
 		expect(fullText).toContain("已截断，原文共");
 		expect(fullText).toContain("全量设定与编年史档案索引");
@@ -471,7 +518,9 @@ describe("makeWenyouExtension 8 工具注册与画布事件闭环", () => {
 		const ctx = { cwd: root } as never;
 
 		// 1. 显式 mode="raw" 仅暴露前 80/110 条且不催促循环再调
-		const pull1 = await tools.get("wenyou_pull_qq")!.execute("p1", { mode: "raw" }, undefined, undefined, ctx);
+		const pull1 = await tools
+			.get("wenyou_pull_qq")!
+			.execute("p1", { mode: "raw" }, undefined, undefined, ctx);
 		const pull1Text = (pull1.content[0] as { text: string }).text;
 		expect(pull1Text).toContain("展示 80/110 条");
 		expect(pull1Text).toContain("尚有 30 条未展示消息");
@@ -566,7 +615,9 @@ describe("makeWenyouExtension 8 工具注册与画布事件闭环", () => {
 			JSON.stringify({ entries: [{ id: "bad-1", category: "fact", summary: "无 sourceRefs 台账" }] }),
 			"utf8",
 		);
-		const memRes = await tools.get("wenyou_read_memory")!.execute("m1", { maxBriefings: 5 }, undefined, undefined, ctx);
+		const memRes = await tools
+			.get("wenyou_read_memory")!
+			.execute("m1", { maxBriefings: 5 }, undefined, undefined, ctx);
 		const memText = (memRes.content[0] as { text: string }).text;
 		expect(memText).toContain("无时间残缺简报");
 		expect(memText).toContain("无 sourceRefs 台账");
@@ -612,13 +663,17 @@ describe("makeWenyouExtension 8 工具注册与画布事件闭环", () => {
 		const ctx = { cwd: root } as never;
 
 		events.length = 0;
-		const openRes = await tools.get("wenyou_open_maps")!.execute("o1", { mode: "single" }, undefined, undefined, ctx);
+		const openRes = await tools
+			.get("wenyou_open_maps")!
+			.execute("o1", { mode: "single" }, undefined, undefined, ctx);
 		expect((openRes.details as { mode: string }).mode).toBe("pixi-sandbox");
 		expect((openRes.content[0] as { text: string }).text).toContain("自动在右侧画布切入动态沙盘展示");
 		expect(events[events.length - 1]).toMatchObject({ kind: "open_maps", cwd: root, mode: "pixi-sandbox" });
 
 		events.length = 0;
-		await tools.get("wenyou_inspect_map")!.execute("i1", { action: "inspect", target: "t1.map" }, undefined, undefined, ctx);
+		await tools
+			.get("wenyou_inspect_map")!
+			.execute("i1", { action: "inspect", target: "t1.map" }, undefined, undefined, ctx);
 		expect(events).toContainEqual({ kind: "open_maps", cwd: root, mode: "pixi-sandbox" });
 
 		events.length = 0;

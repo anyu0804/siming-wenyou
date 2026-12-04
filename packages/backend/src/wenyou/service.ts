@@ -16,6 +16,7 @@ import {
 	type PolicyArtifact,
 	type RollingLedgerCategory,
 	type RollingLedgerEntry,
+	type RollingLedgerNumericChange,
 	type SituationBriefing,
 	type SourceContextWindow,
 	WENYOU_STANDARD_DIRS,
@@ -30,6 +31,11 @@ import {
 	type WenyouSearchScope,
 	type WenyouWorkspaceOverview,
 	type WenyouWritePolicyResult,
+	type WorldLintReport,
+	type WorldLintSummary,
+	type WorldSettleOperation,
+	type WorldSettleResult,
+	type WorldStateDocument,
 } from "@percho/shared";
 import { buildChatDigest } from "./chat-digest";
 import { buildPolicyDocx } from "./docx-builder";
@@ -53,8 +59,8 @@ import {
 	normalizeDateBound,
 	pullQqGroupsIncremental,
 	refreshCursorStats,
-	saveCursors,
 	type SearchEvidenceResult,
+	saveCursors,
 	searchEvidenceRecords,
 	searchEvidenceWithStats,
 } from "./qq-ingest";
@@ -66,6 +72,15 @@ import {
 	parseMarkdownWithFrontmatter,
 	resolveRealPathInsideWorkspace,
 } from "./vault-paths";
+import { type LintWorldOptions, lintWenyouWorld, summarizeLintReport } from "./world-lint";
+import {
+	computeWorldSettlement,
+	loadWorldState,
+	saveWorldState,
+	syncManifestCurrentEra,
+	type UpsertWorldStatePatch,
+	upsertWorldState as upsertWorldStateFile,
+} from "./world-state";
 
 const MAP_IMAGE_EXTS = new Set([
 	".svg",
@@ -214,11 +229,7 @@ export class WenyouService {
 	}
 
 	/** 记录最近一次拉取实际暴露给模型的未汇报消息 sourceId 窗口，防止 publishBriefing 隐式吞掉未见积压 */
-	recordExposedPullWindow(
-		cwd: string,
-		messages: readonly { sourceId: string }[],
-		sessionId?: string,
-	): void {
+	recordExposedPullWindow(cwd: string, messages: readonly { sourceId: string }[], sessionId?: string): void {
 		if (messages.length === 0) return;
 		const key = this.pullWindowKey(cwd, sessionId);
 		let set = this.exposedPullWindows.get(key);
@@ -333,7 +344,13 @@ export class WenyouService {
 		cwd: string,
 		groupId?: string,
 		sessionId?: string,
-		options?: { historyLimit?: number; backfill?: boolean; since?: string; until?: string; skipNtqq?: boolean },
+		options?: {
+			historyLimit?: number;
+			backfill?: boolean;
+			since?: string;
+			until?: string;
+			skipNtqq?: boolean;
+		},
 	): Promise<WenyouPullQqResult> {
 		return this.withWorkspaceLock(cwd, async () => {
 			let ntqqSyncedCount = 0;
@@ -427,9 +444,10 @@ export class WenyouService {
 		try {
 			const raw = JSON.parse(await readFile(file, "utf8")) as { digests?: unknown[] } | unknown[];
 			const list = Array.isArray(raw) ? raw : Array.isArray(raw?.digests) ? raw.digests : [];
-			return list.filter(
-				(item): item is StoredDigestRecord =>
-					Boolean(item && typeof item === "object" && typeof (item as StoredDigestRecord).digestId === "string"),
+			return list.filter((item): item is StoredDigestRecord =>
+				Boolean(
+					item && typeof item === "object" && typeof (item as StoredDigestRecord).digestId === "string",
+				),
 			);
 		} catch {
 			return [];
@@ -780,7 +798,12 @@ export class WenyouService {
 						? {
 								coveredRanges: parsed.coveredRanges
 									.filter((r): r is NonNullable<SituationBriefing["coveredRanges"]>[number] =>
-										Boolean(r && typeof r === "object" && typeof r.groupId === "string" && typeof r.toSourceId === "string"),
+										Boolean(
+											r &&
+												typeof r === "object" &&
+												typeof r.groupId === "string" &&
+												typeof r.toSourceId === "string",
+										),
 									)
 									.map((r) => ({
 										groupId: r.groupId,
@@ -792,22 +815,24 @@ export class WenyouService {
 						: {}),
 					markdownPath: typeof parsed.markdownPath === "string" ? parsed.markdownPath : "",
 					jsonPath:
-						typeof parsed.jsonPath === "string" ? parsed.jsonPath : `02-局势简报与台账/briefings/${entry.name}`,
+						typeof parsed.jsonPath === "string"
+							? parsed.jsonPath
+							: `02-局势简报与台账/briefings/${entry.name}`,
 				});
 			} catch {
 				// ignore malformed or unreadable briefing json
 			}
 		}
-		return briefings.sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || "") || b.id.localeCompare(a.id));
+		return briefings.sort(
+			(a, b) => (b.createdAt || "").localeCompare(a.createdAt || "") || b.id.localeCompare(a.id),
+		);
 	}
 
 	async loadRollingLedger(cwd: string): Promise<RollingLedgerEntry[]> {
 		const file = join(cwd, "02-局势简报与台账", "rolling-ledger.json");
 		if (!existsSync(file)) return [];
 		try {
-			const raw = JSON.parse(await readFile(file, "utf8")) as
-				| { entries?: unknown[] }
-				| unknown[];
+			const raw = JSON.parse(await readFile(file, "utf8")) as { entries?: unknown[] } | unknown[];
 			const list = Array.isArray(raw) ? raw : Array.isArray(raw?.entries) ? raw.entries : [];
 			const out: RollingLedgerEntry[] = [];
 			for (const rawEntry of list) {
@@ -830,6 +855,20 @@ export class WenyouService {
 					sourceRefs: Array.isArray(entry.sourceRefs)
 						? entry.sourceRefs.filter((r): r is string => typeof r === "string")
 						: [],
+					...(Array.isArray(entry.numericChanges) && entry.numericChanges.length > 0
+						? {
+								numericChanges: entry.numericChanges.filter((c): c is RollingLedgerNumericChange =>
+									Boolean(
+										c &&
+											typeof c === "object" &&
+											typeof c.targetId === "string" &&
+											typeof c.metric === "string" &&
+											Number.isFinite(Number(c.before)) &&
+											Number.isFinite(Number(c.after)),
+									),
+								),
+							}
+						: {}),
 				});
 			}
 			return out;
@@ -908,6 +947,7 @@ export class WenyouService {
 		advancedGroups: string[];
 		addedLedgerCount: number;
 		remainingUnreportedCount: number;
+		lintSummary?: WorldLintSummary;
 	}> {
 		return this.withWorkspaceLock(input.cwd, async () => {
 			const briefingsDir = join(input.cwd, "02-局势简报与台账", "briefings");
@@ -1100,8 +1140,127 @@ export class WenyouService {
 				...(input.sessionId ? { sessionId: input.sessionId } : {}),
 			});
 
-			return { briefing, advancedGroups, addedLedgerCount, remainingUnreportedCount };
+			let lintSummary: WorldLintSummary | undefined;
+			try {
+				lintSummary = summarizeLintReport(await lintWenyouWorld(input.cwd));
+			} catch {
+				// 体检提醒绝不阻断简报发布
+			}
+
+			return {
+				briefing,
+				advancedGroups,
+				addedLedgerCount,
+				remainingUnreportedCount,
+				...(lintSummary ? { lintSummary } : {}),
+			};
 		});
+	}
+
+	async getWorldState(cwd: string): Promise<WorldStateDocument | null> {
+		return loadWorldState(cwd);
+	}
+
+	async upsertWorldState(
+		cwd: string,
+		patch: UpsertWorldStatePatch,
+		sessionId?: string,
+	): Promise<{ state: WorldStateDocument; lintSummary?: WorldLintSummary }> {
+		return this.withWorkspaceLock(cwd, async () => {
+			const manifest = await this.readManifest(cwd);
+			const state = await upsertWorldStateFile(cwd, patch, manifest?.currentEra ?? "第一回合");
+			this.emitCanvas({
+				kind: "workspace_changed",
+				cwd,
+				reason: "world_state_updated",
+				...(sessionId ? { sessionId } : {}),
+			});
+			let lintSummary: WorldLintSummary | undefined;
+			try {
+				lintSummary = summarizeLintReport(await lintWenyouWorld(cwd));
+			} catch {
+				// 体检提醒绝不阻断状态保存
+			}
+			return { state, ...(lintSummary ? { lintSummary } : {}) };
+		});
+	}
+
+	async settleWorldState(input: {
+		cwd: string;
+		operations: readonly WorldSettleOperation[];
+		dryRun?: boolean;
+		turnLabel?: string;
+		advanceTurn?: number;
+		newEra?: string;
+		newBaseYear?: number;
+		summary?: string;
+		faction?: string;
+		category?: RollingLedgerCategory;
+		sourceRefs?: string[];
+		sessionId?: string;
+	}): Promise<WorldSettleResult> {
+		return this.withWorkspaceLock(input.cwd, async () => {
+			const existing = await loadWorldState(input.cwd);
+			if (!existing) {
+				throw new Error(
+					'当前工作区尚未建立 world-state.json，请先调用 wenyou_world_state({ action: "upsert" }) 初始化核心状态',
+				);
+			}
+			const now = new Date().toISOString();
+			const settled = computeWorldSettlement({
+				state: existing,
+				operations: input.operations,
+				turnLabel: input.turnLabel,
+				advanceTurn: input.advanceTurn,
+				newEra: input.newEra,
+				newBaseYear: input.newBaseYear,
+				summary: input.summary,
+				faction: input.faction,
+				category: input.category,
+				sourceRefs: input.sourceRefs,
+				now,
+			});
+
+			const dryRun = input.dryRun === true;
+			if (!dryRun) {
+				await saveWorldState(input.cwd, settled.nextState);
+				if (input.newEra?.trim()) {
+					await syncManifestCurrentEra(input.cwd, settled.nextState.calendar.currentEra, now);
+				}
+				const ledger = await this.loadRollingLedger(input.cwd);
+				ledger.push(settled.ledgerEntry);
+				await this.saveRollingLedger(input.cwd, ledger);
+				this.emitCanvas({
+					kind: "workspace_changed",
+					cwd: input.cwd,
+					reason: "world_state_settled",
+					...(input.sessionId ? { sessionId: input.sessionId } : {}),
+				});
+			}
+
+			let lintSummary: WorldLintSummary | undefined;
+			if (!dryRun) {
+				try {
+					lintSummary = summarizeLintReport(await lintWenyouWorld(input.cwd));
+				} catch {
+					// 体检提醒绝不阻断结算落盘
+				}
+			}
+
+			return {
+				dryRun,
+				updatedAt: now,
+				...(input.turnLabel?.trim() ? { turnLabel: input.turnLabel.trim() } : {}),
+				changes: settled.changes,
+				...(dryRun ? {} : { ledgerEntry: settled.ledgerEntry }),
+				state: settled.nextState,
+				...(lintSummary ? { lintSummary } : {}),
+			};
+		});
+	}
+
+	async lintWorld(cwd: string, options?: LintWorldOptions): Promise<WorldLintReport> {
+		return lintWenyouWorld(cwd, options);
 	}
 
 	private async nextPolicySerialNumber(dir: string): Promise<number> {
@@ -1155,17 +1314,13 @@ export class WenyouService {
 				const serialNo =
 					typeof data.serialNo === "string"
 						? data.serialNo
-						: serialMatch?.[1] ?? String(policies.length + 1).padStart(3, "0");
+						: (serialMatch?.[1] ?? String(policies.length + 1).padStart(3, "0"));
 				const headingMatch = body.match(/^#\s+(.+)$/m);
 				const title =
 					typeof data.title === "string"
 						? data.title
 						: headingMatch?.[1]?.trim() || stem.replace(/^\d{2,4}[-_]/, "");
-				const excerpt = body
-					.replace(/^#.*$/gm, "")
-					.replace(/\s+/g, " ")
-					.trim()
-					.slice(0, 140);
+				const excerpt = body.replace(/^#.*$/gm, "").replace(/\s+/g, " ").trim().slice(0, 140);
 				policies.push({
 					id: typeof data.id === "string" ? data.id : stem,
 					serialNo,
@@ -1183,7 +1338,9 @@ export class WenyouService {
 				// ignore unreadable or locked policy file
 			}
 		}
-		return policies.sort((a, b) => b.serialNo.localeCompare(a.serialNo) || b.createdAt.localeCompare(a.createdAt));
+		return policies.sort(
+			(a, b) => b.serialNo.localeCompare(a.serialNo) || b.createdAt.localeCompare(a.createdAt),
+		);
 	}
 
 	async writePolicyDocx(input: {
@@ -1455,11 +1612,7 @@ export class WenyouService {
 					const { data, body } = parseMarkdownWithFrontmatter(raw);
 					const heading = body.match(/^#\s+(.+)$/m)?.[1]?.trim();
 					const trimmedBody = body.trim();
-					const excerpt = trimmedBody
-						.replace(/^#.*$/gm, "")
-						.replace(/\s+/g, " ")
-						.trim()
-						.slice(0, 80);
+					const excerpt = trimmedBody.replace(/^#.*$/gm, "").replace(/\s+/g, " ").trim().slice(0, 80);
 					docs.push({
 						relPath: rel,
 						title: typeof data.title === "string" ? data.title : heading || basename(rel, ".md"),
@@ -1517,12 +1670,13 @@ export class WenyouService {
 		const cursorsMap = refreshCursorStats(allEvidence, rawCursors);
 		const cursors = Object.values(cursorsMap).sort((a, b) => a.groupId.localeCompare(b.groupId));
 		const unreportedCount = cursors.reduce((sum, c) => sum + c.unreportedCount, 0);
-		const [briefings, rollingLedger, policies, maps, canonDocs] = await Promise.all([
+		const [briefings, rollingLedger, policies, maps, canonDocs, worldState] = await Promise.all([
 			this.listBriefings(cwd),
 			this.loadRollingLedger(cwd),
 			this.listPolicies(cwd),
 			this.listMaps(cwd),
 			this.listCanonDocs(cwd),
+			loadWorldState(cwd),
 		]);
 
 		return {
@@ -1539,6 +1693,7 @@ export class WenyouService {
 			policies,
 			maps,
 			canonDocs,
+			...(worldState ? { worldState } : {}),
 		};
 	}
 }

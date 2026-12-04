@@ -6,10 +6,7 @@ import { SearchIcon } from "../icons";
 import { NtqqGroupBindDialog } from "./NtqqGroupBindDialog";
 import { formatShortTime, isRemoteCwd, unwrapCwdPath } from "./wenyou-helpers";
 
-const PROGRESS_STATUS_META: Record<
-	BriefingProgressItem["status"],
-	{ label: string; className: string }
-> = {
+const PROGRESS_STATUS_META: Record<BriefingProgressItem["status"], { label: string; className: string }> = {
 	settled: {
 		label: "已定案",
 		className: "border-emerald-500/30 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300",
@@ -28,10 +25,7 @@ const PROGRESS_STATUS_META: Record<
 	},
 };
 
-const RELIABILITY_META: Record<
-	IntelReliability,
-	{ label: string; className: string; dotClass: string }
-> = {
+const RELIABILITY_META: Record<IntelReliability, { label: string; className: string; dotClass: string }> = {
 	gm_fact: {
 		label: "GM 裁定事实",
 		className: "border-emerald-500/30 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300",
@@ -59,6 +53,7 @@ const LEDGER_CATEGORY_LABEL: Record<RollingLedgerCategory, string> = {
 	treaty: "条约",
 	military: "军事",
 	economy: "国力经济",
+	settlement: "数值结算",
 	unconfirmed_draft: "未定案草案",
 };
 
@@ -154,10 +149,7 @@ function TextWithSourceLinks({
 	knownSourceIds?: ReadonlySet<string>;
 	onOpen: (sourceId: string, highlightQuote?: string) => void;
 }) {
-	const segments = useMemo(
-		() => parseSourceLinkSegments(text, knownSourceIds),
-		[text, knownSourceIds],
-	);
+	const segments = useMemo(() => parseSourceLinkSegments(text, knownSourceIds), [text, knownSourceIds]);
 	return (
 		<>
 			{segments.map((seg) => {
@@ -218,8 +210,7 @@ export function BriefingPanel() {
 	}, [isLocalCampaign, rawCwd, bindDialogOpen]);
 
 	const briefings = overview?.briefings ?? [];
-	const currentBriefing =
-		briefings.find((b) => b.id === selectedBriefingId) ?? briefings[0] ?? null;
+	const currentBriefing = briefings.find((b) => b.id === selectedBriefingId) ?? briefings[0] ?? null;
 	const ledger = overview?.rollingLedger ?? [];
 	const cursors = overview?.cursors ?? [];
 
@@ -246,8 +237,7 @@ export function BriefingPanel() {
 	}, [currentBriefing]);
 
 	const filteredLedger = useMemo(() => {
-		const list =
-			ledgerFilter === "all" ? ledger : ledger.filter((entry) => entry.category === ledgerFilter);
+		const list = ledgerFilter === "all" ? ledger : ledger.filter((entry) => entry.category === ledgerFilter);
 		return [...list].reverse();
 	}, [ledger, ledgerFilter]);
 
@@ -258,7 +248,9 @@ export function BriefingPanel() {
 	};
 
 	const handleDraftPolicyFromBriefing = () => {
-		const refTitle = currentBriefing ? `《${currentBriefing.title}》（${currentBriefing.turnLabel}）` : "最新局势书";
+		const refTitle = currentBriefing
+			? `《${currentBriefing.title}》（${currentBriefing.turnLabel}）`
+			: "最新局势书";
 		fillWenyouPrompt(
 			`请依据${refTitle}的战略判断以及 01-设定与国力实册/ 的真实国力数据，为我起草本轮国策并通过 wenyou_write_policy_docx 生成规范 Word (.docx) 文书。建议聚焦核心大事，采用自然段编号叙事、务实落子。`,
 			"policy-desk",
@@ -274,9 +266,7 @@ export function BriefingPanel() {
 						type="button"
 						onClick={() => setSubView("briefing")}
 						className={`rounded-md px-2.5 py-1 text-ui-12 font-medium transition-colors ${
-							subView === "briefing"
-								? "bg-canvas text-ink shadow-soft"
-								: "text-ink-dim hover:text-ink"
+							subView === "briefing" ? "bg-canvas text-ink shadow-soft" : "text-ink-dim hover:text-ink"
 						}`}
 					>
 						局势书{briefings.length > 0 ? ` (${briefings.length})` : ""}
@@ -285,9 +275,7 @@ export function BriefingPanel() {
 						type="button"
 						onClick={() => setSubView("ledger")}
 						className={`rounded-md px-2.5 py-1 text-ui-12 font-medium transition-colors ${
-							subView === "ledger"
-								? "bg-canvas text-ink shadow-soft"
-								: "text-ink-dim hover:text-ink"
+							subView === "ledger" ? "bg-canvas text-ink shadow-soft" : "text-ink-dim hover:text-ink"
 						}`}
 					>
 						L1 滚动台账{ledger.length > 0 ? ` (${ledger.length})` : ""}
@@ -343,9 +331,7 @@ export function BriefingPanel() {
 							<span className="text-ink-2">{c.groupName}</span>
 							<span className="font-mono text-ink-faint">({c.totalIngested})</span>
 							{c.unreportedCount > 0 && (
-								<span className="font-mono font-semibold text-warn">
-									未报 {c.unreportedCount}
-								</span>
+								<span className="font-mono font-semibold text-warn">未报 {c.unreportedCount}</span>
 							)}
 						</span>
 					))}
@@ -409,7 +395,8 @@ export function BriefingPanel() {
 								) : (
 									<div className="space-y-3 border-l-2 border-border pl-3.5">
 										{currentBriefing.progressItems.map((item, idx) => {
-											const statusMeta = PROGRESS_STATUS_META[item.status] ?? PROGRESS_STATUS_META.in_progress;
+											const statusMeta =
+												PROGRESS_STATUS_META[item.status] ?? PROGRESS_STATUS_META.in_progress;
 											return (
 												<div key={`${item.title}-${idx}`} className="relative">
 													<div className="flex flex-wrap items-center gap-2">
@@ -474,9 +461,7 @@ export function BriefingPanel() {
 											return (
 												<div key={`${check.claim}-${idx}`} className="px-3.5 py-3">
 													<div className="flex flex-wrap items-start justify-between gap-2">
-														<span className="select-text text-ui-13 font-medium text-ink">
-															{check.claim}
-														</span>
+														<span className="select-text text-ui-13 font-medium text-ink">{check.claim}</span>
 														<span
 															className={`shrink-0 rounded-full border px-2 py-0.5 text-ui-10 font-medium ${meta.className}`}
 														>
@@ -528,7 +513,9 @@ export function BriefingPanel() {
 							<span className="rounded-full border border-accent/30 bg-accent/10 px-3 py-1 text-ui-12 font-medium text-accent">
 								已本地入库 {overview?.totalEvidenceCount ?? 0} 条群聊（0 Token）
 							</span>
-							<p className="text-ui-14 font-medium text-ink">尚未发布 AI 局势书，可直接 0 Token 检索原文与概况</p>
+							<p className="text-ui-14 font-medium text-ink">
+								尚未发布 AI 局势书，可直接 0 Token 检索原文与概况
+							</p>
 							<p className="max-w-sm text-ui-12 leading-relaxed text-ink-dim">
 								现在无需调用大模型就能搜人名、查裁定、跳长公报或看沙盘；需要跨群整理成局势书时再唤起司命。
 							</p>
@@ -554,7 +541,8 @@ export function BriefingPanel() {
 						<div className="flex flex-col items-center justify-center gap-3 py-14 text-center">
 							<p className="text-ui-14 font-medium text-ink">尚未发布结构化局势书</p>
 							<p className="max-w-sm text-ui-12 leading-relaxed text-ink-dim">
-								把 QQ 群聊导出文本（.txt / .json / .jsonl）放入 <code className="font-mono">00-群聊收集/</code>{" "}
+								把 QQ 群聊导出文本（.txt / .json / .jsonl）放入{" "}
+								<code className="font-mono">00-群聊收集/</code>{" "}
 								后，先点击「扫描群聊增量」，再让司命发布三段式局势书。
 							</p>
 							<div className="mt-1 flex items-center gap-2">
@@ -580,7 +568,9 @@ export function BriefingPanel() {
 					/* L1 跨群滚动台账视图 */
 					<div className="space-y-3">
 						<div className="flex flex-wrap items-center gap-1.5">
-							{(["all", "fact", "treaty", "military", "economy", "unconfirmed_draft"] as const).map((cat) => (
+							{(
+								["all", "settlement", "fact", "treaty", "military", "economy", "unconfirmed_draft"] as const
+							).map((cat) => (
 								<button
 									key={cat}
 									type="button"
@@ -603,8 +593,7 @@ export function BriefingPanel() {
 						) : (
 							<div className="divide-y divide-border rounded-xl border border-border bg-surface">
 								{filteredLedger.map((entry) => {
-									const isDraft =
-										entry.category === "unconfirmed_draft" || entry.tag.includes("未定案草案");
+									const isDraft = entry.category === "unconfirmed_draft" || entry.tag.includes("未定案草案");
 									return (
 										<div key={entry.id} className="px-3.5 py-3">
 											<div className="flex flex-wrap items-center justify-between gap-2">
@@ -616,7 +605,7 @@ export function BriefingPanel() {
 																: "border-border bg-hover text-ink-2"
 														}`}
 													>
-														{isDraft ? "[未定案草案]" : LEDGER_CATEGORY_LABEL[entry.category] ?? entry.tag}
+														{isDraft ? "[未定案草案]" : (LEDGER_CATEGORY_LABEL[entry.category] ?? entry.tag)}
 													</span>
 													{entry.faction && (
 														<span className="rounded-md bg-hover px-1.5 py-0.5 text-ui-11 text-ink-dim">
@@ -635,6 +624,42 @@ export function BriefingPanel() {
 													onOpen={(id, q) => void openSourceContext(id, q)}
 												/>
 											</p>
+											{entry.numericChanges && entry.numericChanges.length > 0 && (
+												<div className="mt-2 space-y-1 border-t border-border/70 pt-2">
+													{entry.numericChanges.map((change) => {
+														const deltaText = change.delta > 0 ? `+${change.delta}` : String(change.delta);
+														const deltaTone =
+															change.delta > 0
+																? "text-emerald-700 dark:text-emerald-300"
+																: change.delta < 0
+																	? "text-rose-700 dark:text-rose-300"
+																	: "text-ink-faint";
+														return (
+															<div
+																key={`${entry.id}-chg-${change.targetKind}-${change.targetId}-${change.metric}-${change.before}-${change.after}-${change.reason ?? ""}`}
+																className="flex flex-wrap items-baseline justify-between gap-2 text-ui-11"
+															>
+																<span className="text-ink-2">
+																	{change.targetName} · {change.label || change.metric}
+																	{change.reason ? (
+																		<span className="ml-1.5 text-ink-faint">({change.reason})</span>
+																	) : null}
+																</span>
+																<span className="font-mono text-ink">
+																	{change.before} → {change.after}
+																	{change.unit ?? ""}{" "}
+																	<span className={`font-semibold ${deltaTone}`}>({deltaText})</span>
+																	{change.clamped && (
+																		<span className="ml-1 text-ui-10 text-amber-600 dark:text-amber-400">
+																			[限幅]
+																		</span>
+																	)}
+																</span>
+															</div>
+														);
+													})}
+												</div>
+											)}
 											<SourceRefPills
 												refs={entry.sourceRefs}
 												highlightQuote={entry.summary}

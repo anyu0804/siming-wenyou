@@ -211,6 +211,10 @@ async function populateSharedExtraResources(resourcesDir, options = {}) {
 		"# memory skill\n",
 	);
 	await writeFileEnsuringDir(
+		join(resourcesDir, "wenyou-skills/wenyou-worldbuilding/SKILL.md"),
+		"# worldbuilding skill\n",
+	);
+	await writeFileEnsuringDir(
 		join(resourcesDir, "pi-package/dist/core/export-html/template.html"),
 		"<html></html>\n",
 	);

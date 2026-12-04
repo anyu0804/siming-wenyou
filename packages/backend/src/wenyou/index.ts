@@ -1,7 +1,7 @@
 export {
-	buildChatDigest,
 	type BuildChatDigestOptions,
 	type BuiltChatDigest,
+	buildChatDigest,
 	DEFAULT_HEAVY_DIGEST_MAX_CHARS,
 	DEFAULT_LIGHT_DIGEST_MAX_CHARS,
 	detectSenderRoles,
@@ -16,7 +16,7 @@ export {
 } from "./chat-digest";
 export { buildPolicyDocx, buildZipBuffer, computeCrc32, type PolicyDocxInput } from "./docx-builder";
 export { makeWenyouExtension, type WenyouExtensionOptions } from "./extension";
-export { getLocalWorldStats, type GlobalSearchOptions, searchWenyouWorld } from "./local-index";
+export { type GlobalSearchOptions, getLocalWorldStats, searchWenyouWorld } from "./local-index";
 export {
 	computeCardinalSector,
 	decodeCellLayerRle,
@@ -59,6 +59,7 @@ export {
 	saveEvidenceRecords,
 	searchEvidenceRecords,
 } from "./qq-ingest";
+export { type PublishBriefingInput, WenyouService } from "./service";
 export {
 	assertPathInsideWorkspace,
 	assertRealTargetInsideWorkspace,
@@ -69,4 +70,31 @@ export {
 	parseMarkdownWithFrontmatter,
 	resolveRealPathInsideWorkspace,
 } from "./vault-paths";
-export { type PublishBriefingInput, WenyouService } from "./service";
+export {
+	decomposeMetricUnit,
+	formatWorldLintReportText,
+	type LintWorldOptions,
+	lintWenyouWorld,
+	parseChineseOrArabicNumber,
+	summarizeLintReport,
+} from "./world-lint";
+export {
+	type ComputedWorldSettlement,
+	type ComputeWorldSettlementInput,
+	computeWorldSettlement,
+	evaluateFormulaExpression,
+	formatMetricNumber,
+	formatSignedDelta,
+	formatWorldStateSummary,
+	loadWorldState,
+	normalizeWorldStateDocument,
+	readWorldStateDiagnostic,
+	roundDecimal,
+	saveWorldState,
+	syncManifestCurrentEra,
+	type UpsertWorldStatePatch,
+	upsertWorldState,
+	WORLD_STATE_FILENAME,
+	type WorldStateReadDiagnostic,
+	worldStatePath,
+} from "./world-state";

@@ -40,6 +40,7 @@ export const REQUIRED_COMMON_PREREQUISITES = Object.freeze([
 	"packages/desktop/resources/ntqq-vfs/wenyou_ntqq_bridge.py",
 	"packages/desktop/resources/wenyou-skills/wenyou-handwritten-policy/SKILL.md",
 	"packages/desktop/resources/wenyou-skills/wenyou-situation-memory/SKILL.md",
+	"packages/desktop/resources/wenyou-skills/wenyou-worldbuilding/SKILL.md",
 ]);
 
 export const REQUIRED_PREREQUISITES = Object.freeze([
@@ -53,6 +54,7 @@ export const REQUIRED_PREREQUISITES = Object.freeze([
 	"packages/desktop/resources/ntqq-vfs/python/python.exe",
 	"packages/desktop/resources/wenyou-skills/wenyou-handwritten-policy/SKILL.md",
 	"packages/desktop/resources/wenyou-skills/wenyou-situation-memory/SKILL.md",
+	"packages/desktop/resources/wenyou-skills/wenyou-worldbuilding/SKILL.md",
 	"packages/desktop/resources/update-diagnostics/collect.ps1",
 ]);
 
@@ -65,6 +67,7 @@ export const REQUIRED_MAC_PREREQUISITES = Object.freeze([
 	"packages/desktop/resources/ntqq-vfs/wenyou_ntqq_bridge.py",
 	"packages/desktop/resources/wenyou-skills/wenyou-handwritten-policy/SKILL.md",
 	"packages/desktop/resources/wenyou-skills/wenyou-situation-memory/SKILL.md",
+	"packages/desktop/resources/wenyou-skills/wenyou-worldbuilding/SKILL.md",
 ]);
 
 export const REQUIRED_LINUX_PREREQUISITES = REQUIRED_MAC_PREREQUISITES;

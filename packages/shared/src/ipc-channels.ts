@@ -112,6 +112,9 @@ import type {
 	WenyouSearchScope,
 	WenyouWorkspaceOverview,
 	WenyouWritePolicyResult,
+	WorldLintReport,
+	WorldLintScope,
+	WorldStateDocument,
 } from "./wenyou";
 
 /**
@@ -1137,7 +1140,10 @@ export const WENYOU_CHANNELS = {
 		"wenyou:pullQq",
 		"environment",
 		"mutation",
-	)<{ cwd: string; groupId?: string; since?: string; until?: string; skipNtqq?: boolean }, WenyouPullQqResult>({
+	)<
+		{ cwd: string; groupId?: string; since?: string; until?: string; skipNtqq?: boolean },
+		WenyouPullQqResult
+	>({
 		cwd: input.id,
 		groupId: input.optional(input.id),
 		since: input.optional(input.text),
@@ -1290,10 +1296,7 @@ export const WENYOU_CHANNELS = {
 		"wenyou:diffMaps",
 		"environment",
 		"read",
-	)<
-		{ cwd: string; fromRelPath: string; toRelPath: string; theaterId?: string },
-		MapSnapshotDiffResult
-	>({
+	)<{ cwd: string; fromRelPath: string; toRelPath: string; theaterId?: string }, MapSnapshotDiffResult>({
 		cwd: input.id,
 		fromRelPath: input.id,
 		toRelPath: input.id,
@@ -1323,6 +1326,21 @@ export const WENYOU_CHANNELS = {
 	)<{ cwd: string; relPath: string }, { relPath: string; content: string }>({
 		cwd: input.id,
 		relPath: input.id,
+	}),
+	wenyouGetWorldState: ch(
+		"wenyou:getWorldState",
+		"environment",
+		"read",
+	)<{ cwd: string }, WorldStateDocument | null>({
+		cwd: input.id,
+	}),
+	wenyouLintWorld: ch(
+		"wenyou:lintWorld",
+		"environment",
+		"read",
+	)<{ cwd: string; scope?: WorldLintScope }, WorldLintReport>({
+		cwd: input.id,
+		scope: input.optional(input.oneOf("all", "settings", "chronicles", "briefings", "policies")),
 	}),
 } as const;
 

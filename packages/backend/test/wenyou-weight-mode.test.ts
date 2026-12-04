@@ -62,7 +62,9 @@ describe("ModelPrefsService.wenyouWeightMode", () => {
 		expect(lightPrefs.wenyouWeightMode).toBe("light");
 		expect(coldHeavy.getWenyouWeightMode()).toBe("light");
 
-		await expect(coldHeavy.setWenyouWeightMode("turbo" as never)).rejects.toThrow(/invalid wenyou weight mode/);
+		await expect(coldHeavy.setWenyouWeightMode("turbo" as never)).rejects.toThrow(
+			/invalid wenyou weight mode/,
+		);
 
 		// 磁盘脏值安全回退为 light，且不污染 getPrefs 输出
 		writeFileSync(filePath, JSON.stringify({ wenyouWeightMode: "invalid-value" }), "utf8");
@@ -133,7 +135,11 @@ describe("PiBackend 文游轻量省流 / 重量全开底座分流（createSessio
 		mkdirSync(agentDir, { recursive: true });
 		mkdirSync(wenyouCwd, { recursive: true });
 		mkdirSync(codeCwd, { recursive: true });
-		writeFileSync(join(wenyouCwd, "manifest.json"), JSON.stringify({ schemaVersion: 1, title: "沧澜" }), "utf8");
+		writeFileSync(
+			join(wenyouCwd, "manifest.json"),
+			JSON.stringify({ schemaVersion: 1, title: "沧澜" }),
+			"utf8",
+		);
 		vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
 		return { root, agentDir, wenyouCwd, codeCwd };
 	}
@@ -185,6 +191,8 @@ describe("PiBackend 文游轻量省流 / 重量全开底座分流（createSessio
 				"wenyou_write_policy_docx",
 				"wenyou_open_maps",
 				"wenyou_inspect_map",
+				"wenyou_world_state",
+				"wenyou_lint_world",
 			]),
 		);
 		for (const forbidden of [
@@ -221,7 +229,17 @@ describe("PiBackend 文游轻量省流 / 重量全开底座分流（createSessio
 		expect(openTools).toEqual(
 			expect.arrayContaining(["read", "edit", "write", "host_probe", "wenyou_pull_qq", "wenyou_read_memory"]),
 		);
-		for (const forbidden of ["bash", "powershell", "grep", "find", "ls", "webfetch", "show_image", "todo", "subagent"]) {
+		for (const forbidden of [
+			"bash",
+			"powershell",
+			"grep",
+			"find",
+			"ls",
+			"webfetch",
+			"show_image",
+			"todo",
+			"subagent",
+		]) {
 			expect(openTools).not.toContain(forbidden);
 		}
 		expect(openExts.some((p) => p.includes("channels"))).toBe(false);
@@ -240,7 +258,18 @@ describe("PiBackend 文游轻量省流 / 重量全开底座分流（createSessio
 		const codeTools = activeToolsOf(backend, codeMeta.sessionId);
 		const codeExts = loadedExtensionsOf(backend, codeMeta.sessionId);
 		expect(codeTools).toEqual(
-			expect.arrayContaining(["read", "edit", "write", "grep", "find", "ls", "webfetch", "show_image", "todo", "subagent"]),
+			expect.arrayContaining([
+				"read",
+				"edit",
+				"write",
+				"grep",
+				"find",
+				"ls",
+				"webfetch",
+				"show_image",
+				"todo",
+				"subagent",
+			]),
 		);
 		expect(codeTools.includes("bash") || codeTools.includes("powershell")).toBe(true);
 		expect(codeExts.some((p) => p.includes("channels"))).toBe(true);
@@ -399,7 +428,14 @@ describe("1M 窗口缓存保护（context-evaporation 与 compaction-guard）", 
 	it("DEFAULT_EVAP_CONFIG 保持 262K 预算，低水位不改消息，高水位将文游检索工具按 external 蒸发并留首行摘要", () => {
 		expect(DEFAULT_EVAP_CONFIG.budgetTokens).toBe(262_144);
 
-		const wenyouTools = ["wenyou_pull_qq", "wenyou_lookup_source", "wenyou_read_memory", "wenyou_inspect_map"] as const;
+		const wenyouTools = [
+			"wenyou_pull_qq",
+			"wenyou_lookup_source",
+			"wenyou_read_memory",
+			"wenyou_inspect_map",
+			"wenyou_world_state",
+			"wenyou_lint_world",
+		] as const;
 		const longBody = (header: string) =>
 			[header, ...Array.from({ length: 80 }, (_, i) => `证据行 ${i}：${"甲乙丙丁".repeat(12)}`)].join("\n");
 
@@ -458,7 +494,9 @@ describe("1M 窗口缓存保护（context-evaporation 与 compaction-guard）", 
 				diplomacySummary: "齐楚密使于淮南接触，尚未正式落印",
 				strategicJudgment: "宜先固守洛口粮道，暂缓东进",
 				digestId: "digest-2026-001",
-				progressItems: [{ title: "大段明细", detail: "x".repeat(5000), status: "settled", sourceRefs: ["s1"] }],
+				progressItems: [
+					{ title: "大段明细", detail: "x".repeat(5000), status: "settled", sourceRefs: ["s1"] },
+				],
 				intelChecks: [{ claim: "谣言", reliability: "propaganda", verdict: "虚报", sourceRefs: ["s2"] }],
 				coveredSourceIds: Array.from({ length: 200 }, (_, i) => `msg-${i}`),
 			},
@@ -508,6 +546,23 @@ describe("execution-handlers 文游新增与扩展 IPC 契约转发", () => {
 					calls.push({ name: "globalSearch", args });
 					return { ok: true };
 				},
+				getWorldState: async (...args: unknown[]) => {
+					calls.push({ name: "getWorldState", args });
+					return null;
+				},
+				lintWorld: async (...args: unknown[]) => {
+					calls.push({ name: "lintWorld", args });
+					return {
+						ok: true,
+						errorCount: 0,
+						warningCount: 0,
+						infoCount: 0,
+						scannedFiles: 0,
+						checkedAt: "",
+						hasWorldState: false,
+						issues: [],
+					};
+				},
 			},
 		};
 		const handlers = createExecutionHandlers(stubBackend as unknown as PiBackend) as unknown as Record<
@@ -547,6 +602,8 @@ describe("execution-handlers 文游新增与扩展 IPC 契约转发", () => {
 			excludeNoise: true,
 			limit: 60,
 		});
+		await handlers.wenyouGetWorldState({ cwd: "/campaign" });
+		await handlers.wenyouLintWorld({ cwd: "/campaign", scope: "settings" });
 
 		expect(calls).toEqual([
 			{ name: "setWenyouWeightMode", args: ["heavy"] },
@@ -577,6 +634,8 @@ describe("execution-handlers 文游新增与扩展 IPC 契约转发", () => {
 					},
 				],
 			},
+			{ name: "getWorldState", args: ["/campaign"] },
+			{ name: "lintWorld", args: ["/campaign", { scope: "settings" }] },
 		]);
 	});
 });
