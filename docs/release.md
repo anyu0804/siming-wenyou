@@ -1,6 +1,6 @@
 # 司命（Siming）发版与验包流程
 
-> 公开仓库：[`anyu0804/wenyou-pro`](https://github.com/anyu0804/wenyou-pro)｜维护者：**安钰**（基于 [`Jaxton07/percho`](https://github.com/Jaxton07/percho) MIT 开源底座定制）
+> 公开仓库：[`anyu0804/siming-wenyou`](https://github.com/anyu0804/siming-wenyou)｜维护者：**安钰**（基于 [`Jaxton07/percho`](https://github.com/Jaxton07/percho) MIT 开源底座定制）
 
 本页用于准备、触发、验包与核验 **司命（Siming）** 正式发版。全仓目录索引见 [DIRECTORY_INDEX.md](../DIRECTORY_INDEX.md)，安全与真机验收标准见 [ACCEPTANCE.md](../ACCEPTANCE.md)，底座打包细节与历史内测参考见 [构建与验包](build-release.md)。
 
@@ -48,14 +48,14 @@ git fetch origin main --tags
 git tag -a "${release_tag}" origin/main -m "Release Siming v${release_version}"
 git push origin "refs/tags/${release_tag}"
 
-gh run list --repo anyu0804/wenyou-pro --workflow wenyou-release.yml --limit 3
+gh run list --repo anyu0804/siming-wenyou --workflow wenyou-release.yml --limit 3
 ```
 
 ### 方式 B：手动触发 `workflow_dispatch`（按需仅测 macOS 或附带 Windows / 发布 Release）
 
 ```bash
 gh workflow run wenyou-release.yml \
-  --repo anyu0804/wenyou-pro \
+  --repo anyu0804/siming-wenyou \
   --ref main \
   -f mac_arch=all \
   -f include_windows=true \
@@ -104,13 +104,13 @@ node scripts/wenyou-release/verify-package.mjs --platform linux --arch x64
 
 ```bash
 release_tag="wenyou-v$(node -p "require('./packages/desktop/package.json').version")"
-gh release view "${release_tag}" --repo anyu0804/wenyou-pro --json tagName,isDraft,assets \
+gh release view "${release_tag}" --repo anyu0804/siming-wenyou --json tagName,isDraft,assets \
   --jq '{tagName, isDraft, assetCount: (.assets | length), assets: [.assets[] | {name, size}]}'
 ```
 
 | 异常情况 | 处理方式 |
 | --- | --- |
-| 某一步骤或验包失败 | 使用 `gh run view <run-id> --repo anyu0804/wenyou-pro --log-failed` 定位根因；若为网络抖动可 `gh run rerun <run-id> --failed`，若为代码缺陷请修复后升级新版本号发版。 |
+| 某一步骤或验包失败 | 使用 `gh run view <run-id> --repo anyu0804/siming-wenyou --log-failed` 定位根因；若为网络抖动可 `gh run rerun <run-id> --failed`，若为代码缺陷请修复后升级新版本号发版。 |
 | `stage-release-assets.mjs` 报错阻断发布 | 检查上游 `upload-artifact` 产物日志与 `release-staging/` 目录内容，严禁绕过非空门禁发布 0 附件空 Release。 |
-| 仅需补充或修正 Release 说明 | 使用 `gh release edit "${release_tag}" --repo anyu0804/wenyou-pro --notes-file <notes.md>`，无需重跑构建。 |
+| 仅需补充或修正 Release 说明 | 使用 `gh release edit "${release_tag}" --repo anyu0804/siming-wenyou --notes-file <notes.md>`，无需重跑构建。 |
 | 需同步 GitHub 仓库防锁死配置 | 先运行 `node scripts/wenyou-release/configure-github-repo.mjs --dry-run` 预览载荷，确认无误再执行 `--apply`。 |

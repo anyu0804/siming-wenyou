@@ -478,7 +478,7 @@ describe("formatReleaseNotes, formatMacReleaseNotes, formatLinuxReleaseNotes, an
 		assert.equal(body.includes("Wenyou Pro"), false, "notes must not self-reference Wenyou Pro");
 		assert.equal(body.includes("司命 · 文游 Pro"), false, "notes must not self-reference legacy brand");
 		assert.ok(body.includes("制作与整理：安钰"));
-		assert.ok(body.includes("https://github.com/anyu0804/wenyou-pro"));
+		assert.ok(body.includes("https://github.com/anyu0804/siming-wenyou"));
 		assert.ok(body.includes("https://github.com/Jaxton07/percho"));
 		assert.ok(body.includes("7 层"));
 		assert.ok(body.includes("256x256"));
@@ -530,7 +530,7 @@ describe("formatReleaseNotes, formatMacReleaseNotes, formatLinuxReleaseNotes, an
 		assert.equal(body.includes("Wenyou Pro"), false);
 		assert.equal(body.includes("司命 · 文游 Pro"), false);
 		assert.ok(body.includes("制作与整理：安钰"));
-		assert.ok(body.includes("https://github.com/anyu0804/wenyou-pro"));
+		assert.ok(body.includes("https://github.com/anyu0804/siming-wenyou"));
 		assert.ok(body.includes("https://github.com/Jaxton07/percho"));
 		assert.ok(body.includes("Siming-0.3.0-mac-arm64.dmg"));
 		assert.ok(body.includes("Siming-0.3.0-mac-arm64.zip"));
@@ -570,7 +570,7 @@ describe("formatReleaseNotes, formatMacReleaseNotes, formatLinuxReleaseNotes, an
 		assert.ok(linuxNotes.includes("司命（Siming v0.3.0 Linux）使用说明"));
 		assert.equal(linuxNotes.includes("Wenyou Pro"), false);
 		assert.equal(linuxNotes.includes("司命 · 文游 Pro"), false);
-		assert.ok(linuxNotes.includes("https://github.com/anyu0804/wenyou-pro"));
+		assert.ok(linuxNotes.includes("https://github.com/anyu0804/siming-wenyou"));
 		assert.ok(linuxNotes.includes("https://github.com/Jaxton07/percho"));
 		assert.ok(linuxNotes.includes("免装 Python / 免装 Git"));
 		assert.ok(linuxNotes.includes("均无需安装 Python，也无需安装 Git"));
@@ -983,8 +983,8 @@ describe("buildWenyouInstaller orchestration and repository alignment", () => {
 		assert.equal(lockfile.packages["packages/shared"].version, expectedVersion);
 		assert.equal(lockfile.packages["packages/backend"].version, expectedVersion);
 		assert.equal(lockfile.packages["packages/desktop"].version, expectedVersion);
-		assert.equal(rootPkg.repository?.url, "git+https://github.com/anyu0804/wenyou-pro.git");
-		assert.equal(rootPkg.bugs, "https://github.com/anyu0804/wenyou-pro/issues");
+		assert.equal(rootPkg.repository?.url, "git+https://github.com/anyu0804/siming-wenyou.git");
+		assert.equal(rootPkg.bugs, "https://github.com/anyu0804/siming-wenyou/issues");
 		assert.equal(rootPkg.author, "安钰 (Based on Percho by Jaxton07)");
 		assert.equal(desktopPkg.author, "安钰 (Based on Percho MIT)");
 		assert.deepEqual(rootPkg.workspaces, ["packages/shared", "packages/backend", "packages/desktop"]);

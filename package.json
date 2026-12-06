@@ -7,9 +7,9 @@
 	"author": "安钰 (Based on Percho by Jaxton07)",
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/anyu0804/wenyou-pro.git"
+		"url": "git+https://github.com/anyu0804/siming-wenyou.git"
 	},
-	"bugs": "https://github.com/anyu0804/wenyou-pro/issues",
+	"bugs": "https://github.com/anyu0804/siming-wenyou/issues",
 	"workspaces": [
 		"packages/shared",
 		"packages/backend",

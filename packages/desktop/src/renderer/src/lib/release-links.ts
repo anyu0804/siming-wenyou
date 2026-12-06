@@ -1,5 +1,5 @@
 /** Wenyou Pro 官方源码与发布页地址 */
-export const DEFAULT_REPO_URL = "https://github.com/anyu0804/wenyou-pro";
+export const DEFAULT_REPO_URL = "https://github.com/anyu0804/siming-wenyou";
 
 function normalizeRepoUrl(repoUrl?: string | null): string {
 	const trimmed = repoUrl?.trim();

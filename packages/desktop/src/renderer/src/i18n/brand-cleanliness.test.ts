@@ -23,8 +23,8 @@ const AUDITED_FILES = [
 const ALLOWED_PATTERNS: RegExp[] = [
 	/https:\/\/github\.com\/Jaxton07\/percho/g,
 	/Jaxton07\/percho/g,
-	/https:\/\/github\.com\/anyu0804\/wenyou-pro/g,
-	/anyu0804\/wenyou-pro/g,
+	/https:\/\/github\.com\/anyu0804\/siming-wenyou/g,
+	/anyu0804\/siming-wenyou/g,
 	/\.wenyou-pro\b/g,
 	/\bWENYOU_[A-Za-z0-9_]*/g,
 	/@percho\//g,
@@ -147,7 +147,7 @@ describe("brand cleanliness regression guard", () => {
 			'import type { AppInfo } from "@percho/shared";',
 			"// Percho and Wenyou Pro comment should be ignored",
 			'const attribution = "https://github.com/Jaxton07/percho";',
-			'const repo = "https://github.com/anyu0804/wenyou-pro";',
+			'const repo = "https://github.com/anyu0804/siming-wenyou";',
 			'const notice = "Built on Jaxton07/percho (MIT License)";',
 			'const dataDir = "~/.wenyou-pro/worlds";',
 			"const runtime = [window.PerchoUI, perchoUi, __percho_flag, PERCHO_DEBUG, WENYOU_ASSET_PROTOCOL];",
@@ -200,7 +200,7 @@ describe("brand cleanliness regression guard", () => {
 		expect(enContent).toContain("Jaxton07/percho (MIT License)");
 		expect(aboutContent).toContain("github.com/Jaxton07/percho (MIT License)");
 		expect(aboutContent).toContain('const upstreamUrl = "https://github.com/Jaxton07/percho";');
-		expect(appIpcContent).toContain('const REPO_URL = "https://github.com/anyu0804/wenyou-pro";');
+		expect(appIpcContent).toContain('const REPO_URL = "https://github.com/anyu0804/siming-wenyou";');
 	});
 
 	it("updates key brand titles, diagnostics, and AboutPanel inline scroll-brush SVG", () => {

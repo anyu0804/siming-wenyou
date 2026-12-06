@@ -28,7 +28,7 @@ import { ackQuitDialog, setQuitGuard } from "../window";
 import { registerInvokeHandlers } from "./invoke";
 
 /** 项目仓库地址（帮助跳转 + 关于页） */
-const REPO_URL = "https://github.com/anyu0804/wenyou-pro";
+const REPO_URL = "https://github.com/anyu0804/siming-wenyou";
 
 /** Native file actions must never interpret a remote UI reference as a local path. */
 function localDirectory(cwd: string | null): string | null {

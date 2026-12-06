@@ -34,7 +34,7 @@ const baseInfo: AppInfo = {
 	node: "22.0.0",
 	platform: "win32",
 	arch: "x64",
-	repoUrl: "https://github.com/anyu0804/wenyou-pro",
+	repoUrl: "https://github.com/anyu0804/siming-wenyou",
 };
 
 let host: HTMLDivElement;
@@ -62,11 +62,11 @@ describe("release-links & AboutPanel", () => {
 		expect(formatReleaseTag("0.2.4")).toBe("wenyou-v0.2.4");
 		expect(formatReleaseTag("v0.2.4")).toBe("wenyou-v0.2.4");
 		expect(formatReleaseTag("wenyou-v0.2.4")).toBe("wenyou-v0.2.4");
-		expect(buildReleaseTagUrl("https://github.com/anyu0804/wenyou-pro", "0.2.4")).toBe(
-			"https://github.com/anyu0804/wenyou-pro/releases/tag/wenyou-v0.2.4",
+		expect(buildReleaseTagUrl("https://github.com/anyu0804/siming-wenyou", "0.2.4")).toBe(
+			"https://github.com/anyu0804/siming-wenyou/releases/tag/wenyou-v0.2.4",
 		);
-		expect(buildReleasesUrl("https://github.com/anyu0804/wenyou-pro/")).toBe(
-			"https://github.com/anyu0804/wenyou-pro/releases",
+		expect(buildReleasesUrl("https://github.com/anyu0804/siming-wenyou/")).toBe(
+			"https://github.com/anyu0804/siming-wenyou/releases",
 		);
 	});
 
@@ -89,7 +89,7 @@ describe("release-links & AboutPanel", () => {
 		});
 		expect(piMocks.checkForUpdates).not.toHaveBeenCalled();
 		expect(piMocks.openExternal).toHaveBeenCalledWith({
-			url: "https://github.com/anyu0804/wenyou-pro/releases",
+			url: "https://github.com/anyu0804/siming-wenyou/releases",
 		});
 		expect(host.textContent).toContain("Releases");
 
@@ -100,7 +100,7 @@ describe("release-links & AboutPanel", () => {
 			sourceBtn?.click();
 		});
 		expect(piMocks.openExternal).toHaveBeenLastCalledWith({
-			url: "https://github.com/anyu0804/wenyou-pro",
+			url: "https://github.com/anyu0804/siming-wenyou",
 		});
 
 		const upstreamBtn = buttons.find((b) => b.textContent?.includes("Jaxton07/percho"));
@@ -130,7 +130,7 @@ describe("release-links & AboutPanel", () => {
 			await Promise.resolve();
 		});
 		expect(piMocks.openExternal).toHaveBeenCalledWith({
-			url: "https://github.com/anyu0804/wenyou-pro/releases/tag/wenyou-v0.2.5",
+			url: "https://github.com/anyu0804/siming-wenyou/releases/tag/wenyou-v0.2.5",
 		});
 	});
 });

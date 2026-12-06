@@ -16,7 +16,7 @@ import { parseArgs } from "node:util";
 const MODULE_PATH = fileURLToPath(import.meta.url);
 const DEFAULT_REPO_ROOT = resolve(dirname(MODULE_PATH), "../..");
 
-export const DEFAULT_REPO = "anyu0804/wenyou-pro";
+export const DEFAULT_REPO = "anyu0804/siming-wenyou";
 export const REQUIRED_CODEOWNER = "@anyu0804";
 export const FORBIDDEN_CODEOWNERS = ["@Jaxton07"];
 export const MAX_JOB_TIMEOUT_MINUTES = 60;

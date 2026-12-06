@@ -119,9 +119,9 @@ describe("configure-github-repo CLI argument parsing", () => {
 			rootDir: undefined,
 			help: false,
 		});
-		assert.deepEqual(parseConfigureArgs(["--apply", "--repo", "anyu0804/wenyou-pro"]), {
+		assert.deepEqual(parseConfigureArgs(["--apply", "--repo", "anyu0804/siming-wenyou"]), {
 			mode: "apply",
-			repo: "anyu0804/wenyou-pro",
+			repo: "anyu0804/siming-wenyou",
 			rootDir: undefined,
 			help: false,
 		});
@@ -494,7 +494,7 @@ describe("configure-github-repo Anti-Lockout Ruleset payload & --dry-run", () =>
 		// CLI --dry-run runs completely offline and prints valid JSON
 		const { stdout } = await execFileAsync(
 			process.execPath,
-			[CONFIGURE_SCRIPT_PATH, "--dry-run", "--repo", "anyu0804/wenyou-pro"],
+			[CONFIGURE_SCRIPT_PATH, "--dry-run", "--repo", "anyu0804/siming-wenyou"],
 			{ cwd: REPO_ROOT },
 		);
 		const cliPlan = JSON.parse(stdout);
@@ -548,23 +548,23 @@ describe("configure-github-repo --apply idempotent create & update branches with
 		const calls = [];
 		const mockRunGh = async (req) => {
 			calls.push(req);
-			if (req.method === "PUT" && req.endpoint === "repos/anyu0804/wenyou-pro/actions/permissions/workflow") {
+			if (req.method === "PUT" && req.endpoint === "repos/anyu0804/siming-wenyou/actions/permissions/workflow") {
 				return null;
 			}
-			if (req.method === "GET" && req.endpoint === "repos/anyu0804/wenyou-pro/rulesets") {
+			if (req.method === "GET" && req.endpoint === "repos/anyu0804/siming-wenyou/rulesets") {
 				return [
 					{ id: 10, name: "other-ruleset", source_type: "Repository" },
 					{ id: 20, name: ANTI_LOCKOUT_RULESET_NAME, source_type: "Organization" },
 				];
 			}
-			if (req.method === "POST" && req.endpoint === "repos/anyu0804/wenyou-pro/rulesets") {
+			if (req.method === "POST" && req.endpoint === "repos/anyu0804/siming-wenyou/rulesets") {
 				return { id: 777, name: req.body.name };
 			}
 			throw new Error(`Unexpected gh api call: ${req.method} ${req.endpoint}`);
 		};
 
 		const result = await applyGitHubRepoConfig({
-			repo: "anyu0804/wenyou-pro",
+			repo: "anyu0804/siming-wenyou",
 			runGh: mockRunGh,
 		});
 
@@ -572,13 +572,13 @@ describe("configure-github-repo --apply idempotent create & update branches with
 		assert.equal(result.mode, "apply");
 		assert.equal(result.ruleset.action, "created");
 		assert.equal(result.ruleset.method, "POST");
-		assert.equal(result.ruleset.endpoint, "repos/anyu0804/wenyou-pro/rulesets");
+		assert.equal(result.ruleset.endpoint, "repos/anyu0804/siming-wenyou/rulesets");
 		assert.equal(result.ruleset.id, 777);
 
 		assert.equal(calls.length, 3);
 		assert.deepEqual(calls[0], {
 			method: "PUT",
-			endpoint: "repos/anyu0804/wenyou-pro/actions/permissions/workflow",
+			endpoint: "repos/anyu0804/siming-wenyou/actions/permissions/workflow",
 			body: {
 				default_workflow_permissions: "read",
 				can_approve_pull_request_reviews: false,
@@ -586,10 +586,10 @@ describe("configure-github-repo --apply idempotent create & update branches with
 		});
 		assert.deepEqual(calls[1], {
 			method: "GET",
-			endpoint: "repos/anyu0804/wenyou-pro/rulesets",
+			endpoint: "repos/anyu0804/siming-wenyou/rulesets",
 		});
 		assert.equal(calls[2].method, "POST");
-		assert.equal(calls[2].endpoint, "repos/anyu0804/wenyou-pro/rulesets");
+		assert.equal(calls[2].endpoint, "repos/anyu0804/siming-wenyou/rulesets");
 		assert.deepEqual(calls[2].body, buildAntiLockoutRulesetPayload());
 	});
 
@@ -597,34 +597,34 @@ describe("configure-github-repo --apply idempotent create & update branches with
 		const calls = [];
 		const mockRunGh = async (req) => {
 			calls.push(req);
-			if (req.method === "PUT" && req.endpoint === "repos/anyu0804/wenyou-pro/actions/permissions/workflow") {
+			if (req.method === "PUT" && req.endpoint === "repos/anyu0804/siming-wenyou/actions/permissions/workflow") {
 				return null;
 			}
-			if (req.method === "GET" && req.endpoint === "repos/anyu0804/wenyou-pro/rulesets") {
+			if (req.method === "GET" && req.endpoint === "repos/anyu0804/siming-wenyou/rulesets") {
 				return [
 					{ id: 9001, name: ANTI_LOCKOUT_RULESET_NAME, source_type: "Repository" },
 				];
 			}
-			if (req.method === "PUT" && req.endpoint === "repos/anyu0804/wenyou-pro/rulesets/9001") {
+			if (req.method === "PUT" && req.endpoint === "repos/anyu0804/siming-wenyou/rulesets/9001") {
 				return { id: 9001, name: req.body.name };
 			}
 			throw new Error(`Unexpected gh api call: ${req.method} ${req.endpoint}`);
 		};
 
 		const result = await applyGitHubRepoConfig({
-			repo: "anyu0804/wenyou-pro",
+			repo: "anyu0804/siming-wenyou",
 			runGh: mockRunGh,
 		});
 
 		assert.equal(result.ok, true);
 		assert.equal(result.ruleset.action, "updated");
 		assert.equal(result.ruleset.method, "PUT");
-		assert.equal(result.ruleset.endpoint, "repos/anyu0804/wenyou-pro/rulesets/9001");
+		assert.equal(result.ruleset.endpoint, "repos/anyu0804/siming-wenyou/rulesets/9001");
 		assert.equal(result.ruleset.id, 9001);
 
 		assert.equal(calls.length, 3);
 		assert.equal(calls[2].method, "PUT");
-		assert.equal(calls[2].endpoint, "repos/anyu0804/wenyou-pro/rulesets/9001");
+		assert.equal(calls[2].endpoint, "repos/anyu0804/siming-wenyou/rulesets/9001");
 		assert.deepEqual(calls[2].body, buildAntiLockoutRulesetPayload());
 	});
 
@@ -632,7 +632,7 @@ describe("configure-github-repo --apply idempotent create & update branches with
 		assert.deepEqual(
 			buildGhApiArgs({
 				method: "GET",
-				endpoint: "repos/anyu0804/wenyou-pro/rulesets",
+				endpoint: "repos/anyu0804/siming-wenyou/rulesets",
 				hasBody: false,
 			}),
 			[
@@ -643,13 +643,13 @@ describe("configure-github-repo --apply idempotent create & update branches with
 				"Accept: application/vnd.github+json",
 				"-H",
 				"X-GitHub-Api-Version: 2022-11-28",
-				"repos/anyu0804/wenyou-pro/rulesets",
+				"repos/anyu0804/siming-wenyou/rulesets",
 			],
 		);
 		assert.deepEqual(
 			buildGhApiArgs({
 				method: "PUT",
-				endpoint: "repos/anyu0804/wenyou-pro/actions/permissions/workflow",
+				endpoint: "repos/anyu0804/siming-wenyou/actions/permissions/workflow",
 				hasBody: true,
 			}),
 			[
@@ -660,7 +660,7 @@ describe("configure-github-repo --apply idempotent create & update branches with
 				"Accept: application/vnd.github+json",
 				"-H",
 				"X-GitHub-Api-Version: 2022-11-28",
-				"repos/anyu0804/wenyou-pro/actions/permissions/workflow",
+				"repos/anyu0804/siming-wenyou/actions/permissions/workflow",
 				"--input",
 				"-",
 			],
@@ -679,7 +679,7 @@ describe("configure-github-repo --apply idempotent create & update branches with
 			await assert.rejects(
 				runner({
 					method: "PUT",
-					endpoint: "repos/anyu0804/wenyou-pro/rulesets",
+					endpoint: "repos/anyu0804/siming-wenyou/rulesets",
 					body: { padding: "x".repeat(256 * 1024) },
 				}),
 				/failed with exit code/,

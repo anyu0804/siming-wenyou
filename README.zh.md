@@ -1,16 +1,16 @@
 <p align="center">
   <img src="packages/desktop/build/icon.svg" alt="司命（Siming）书卷落笔风图标" width="120" height="120">
 </p>
-<h1 align="center">司命（Siming）</h1>
+<h1 align="center">司命·文游（Siming Wenyou）</h1>
 <p align="center">
   面向国策推演、历史架空与跑团主持 / 参谋的独立桌面 Agent 工作台。<br>
   将多群抓取建档、内置离线 Pixi 动态沙盘、宋体自然段原生国策书案与三层记忆融为一体。
 </p>
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/anyu0804/wenyou-pro?style=flat-square" alt="License"></a>
-  <a href="https://github.com/anyu0804/wenyou-pro/releases"><img src="https://img.shields.io/github/v/release/anyu0804/wenyou-pro?style=flat-square" alt="Release"></a>
-  <a href="https://github.com/anyu0804/wenyou-pro/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/wenyou-pro/ci.yml?label=CI&style=flat-square" alt="CI"></a>
-  <a href="https://github.com/anyu0804/wenyou-pro/actions/workflows/wenyou-release.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/wenyou-pro/wenyou-release.yml?label=Release%20Build&style=flat-square" alt="Release Build"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/anyu0804/siming-wenyou?style=flat-square" alt="License"></a>
+  <a href="https://github.com/anyu0804/siming-wenyou/releases"><img src="https://img.shields.io/github/v/release/anyu0804/siming-wenyou?style=flat-square" alt="Release"></a>
+  <a href="https://github.com/anyu0804/siming-wenyou/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/siming-wenyou/ci.yml?label=CI&style=flat-square" alt="CI"></a>
+  <a href="https://github.com/anyu0804/siming-wenyou/actions/workflows/wenyou-release.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/siming-wenyou/wenyou-release.yml?label=Release%20Build&style=flat-square" alt="Release Build"></a>
   <img src="https://img.shields.io/badge/version-v0.3.3-C83E37?style=flat-square" alt="Version v0.3.3">
   <img src="https://img.shields.io/badge/node-%3E%3D22.19-339933?logo=nodedotjs&style=flat-square" alt="Node >=22.19">
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue?style=flat-square" alt="Windows | macOS | Linux">
@@ -40,7 +40,7 @@
 
 ## 下载与安装
 
-GitHub [Releases](https://github.com/anyu0804/wenyou-pro/releases) 自动预编译并发布 **Windows (x64)** 与 **macOS (Apple Silicon / Intel)** 安装包及校验清单（维护者：**安钰**，每次发布均附带 `SHA256SUMS` 校验清单）；**Linux (x64 `.AppImage`)** 支持通过仓库内置打包配置按需从源码构建与验包。
+GitHub [Releases](https://github.com/anyu0804/siming-wenyou/releases) 自动预编译并发布 **Windows (x64)** 与 **macOS (Apple Silicon / Intel)** 安装包及校验清单（维护者：**安钰**，每次发布均附带 `SHA256SUMS` 校验清单）；**Linux (x64 `.AppImage`)** 支持通过仓库内置打包配置按需从源码构建与验包。
 
 | 平台 | 分发产物命名 | 发布方式 | 说明 |
 | --- | --- | --- | --- |
@@ -58,7 +58,7 @@ GitHub [Releases](https://github.com/anyu0804/wenyou-pro/releases) 自动预编�
 >   ```
 > - **Windows**：若出现 SmartScreen 提示，点击**「更多信息」→「仍要运行」**即可；绿色便携包请务必先完整解压再双击 `Siming.exe`，切勿在压缩软件内直接双击。
 > - **Linux（按需自建 AppImage）**：首次运行前执行 `chmod +x Siming-<version>-linux-x86_64.AppImage`。
-> - 独立分发包默认离线优先，Windows / macOS 升级可直接前往 [Releases](https://github.com/anyu0804/wenyou-pro/releases) 下载新版并核对 `SHA256SUMS`。
+> - 独立分发包默认离线优先，Windows / macOS 升级可直接前往 [Releases](https://github.com/anyu0804/siming-wenyou/releases) 下载新版并核对 `SHA256SUMS`。
 
 ### 小白防踩坑与运行环境须知（免装 Python / 免装 Git）
 

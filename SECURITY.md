@@ -4,7 +4,7 @@
 
 Please **do not** open a public issue for security vulnerabilities.
 
-Report them privately through GitHub's [private vulnerability reporting](https://github.com/anyu0804/wenyou-pro/security/advisories/new) on `anyu0804/wenyou-pro`.
+Report them privately through GitHub's [private vulnerability reporting](https://github.com/anyu0804/siming-wenyou/security/advisories/new) on `anyu0804/siming-wenyou`.
 
 You can expect an initial response within a few days. Once confirmed, we will prepare a fix and credit you in the release notes if you wish.
 

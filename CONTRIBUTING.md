@@ -1,12 +1,12 @@
 # Contributing to Siming (司命)
 
-Thanks for your interest in contributing to [`anyu0804/wenyou-pro`](https://github.com/anyu0804/wenyou-pro)! This document covers the development workflow, mandatory privacy/safety gates, and architectural conventions that keep the codebase maintainable.
+Thanks for your interest in contributing to [`anyu0804/siming-wenyou`](https://github.com/anyu0804/siming-wenyou)! This document covers the development workflow, mandatory privacy/safety gates, and architectural conventions that keep the codebase maintainable.
 
 For a complete file-by-file map and developer navigation, start with [DIRECTORY_INDEX.md](DIRECTORY_INDEX.md), [docs/INDEX.md](docs/INDEX.md), and [ACCEPTANCE.md](ACCEPTANCE.md).
 
 ## Getting started
 
-1. Fork [`https://github.com/anyu0804/wenyou-pro`](https://github.com/anyu0804/wenyou-pro) and clone your fork.
+1. Fork [`https://github.com/anyu0804/siming-wenyou`](https://github.com/anyu0804/siming-wenyou) and clone your fork.
 2. Install **Node.js >= 22.19**.
 3. Install dependencies and start the desktop workbench:
 
@@ -33,7 +33,7 @@ npm run test          # 发布门禁与全工作区单元测试
 
 When modifying `packages/pixi-sandbox/`, also run `npm --prefix packages/pixi-sandbox run test:ci` and `npm --prefix packages/pixi-sandbox run build:desktop`.
 
-4. Open a PR against `main` in [`anyu0804/wenyou-pro`](https://github.com/anyu0804/wenyou-pro/pulls). `Siming CI` (`.github/workflows/ci.yml`) runs the automated gate suite — path sanitization (`check:paths`), cloud anti-lockout verification (`repo:guard`), `pixi-sandbox` pure-Node unit tests (`test:ci`) and desktop build, workspace TypeScript `typecheck`, release & `wenyou-release` script tests (`test:release` + `scripts/wenyou-release/*.test.mjs`), and workspace unit tests (`npm run test --workspaces --if-present`) — and must be green before merge (`npm run lint` remains a local code-style check command).
+4. Open a PR against `main` in [`anyu0804/siming-wenyou`](https://github.com/anyu0804/siming-wenyou/pulls). `Siming CI` (`.github/workflows/ci.yml`) runs the automated gate suite — path sanitization (`check:paths`), cloud anti-lockout verification (`repo:guard`), `pixi-sandbox` pure-Node unit tests (`test:ci`) and desktop build, workspace TypeScript `typecheck`, release & `wenyou-release` script tests (`test:release` + `scripts/wenyou-release/*.test.mjs`), and workspace unit tests (`npm run test --workspaces --if-present`) — and must be green before merge (`npm run lint` remains a local code-style check command).
 5. PRs are merged with squash merge — please write a clear Conventional Commit PR title, since it becomes the squashed commit message.
 
 ## Commit messages
@@ -63,7 +63,7 @@ These are hard-won invariants — please follow them strictly:
 
 ## Releasing
 
-Cross-platform Siming (司命) releases are built by `.github/workflows/wenyou-release.yml` and published to [`anyu0804/wenyou-pro/releases`](https://github.com/anyu0804/wenyou-pro/releases):
+Cross-platform Siming (司命) releases are built by `.github/workflows/wenyou-release.yml` and published to [`anyu0804/siming-wenyou/releases`](https://github.com/anyu0804/siming-wenyou/releases):
 
 - **Recommended one-command release script**:
   ```bash
@@ -78,4 +78,4 @@ Cross-platform Siming (司命) releases are built by `.github/workflows/wenyou-r
 
 ## Reporting bugs
 
-Open an issue at [`https://github.com/anyu0804/wenyou-pro/issues/new/choose`](https://github.com/anyu0804/wenyou-pro/issues/new/choose) using the bug report template. Include your OS, app version, and reproduction steps. Never paste API keys, `auth.json`, `key_map.json`, or private campaign files into public issues.
+Open an issue at [`https://github.com/anyu0804/siming-wenyou/issues/new/choose`](https://github.com/anyu0804/siming-wenyou/issues/new/choose) using the bug report template. Include your OS, app version, and reproduction steps. Never paste API keys, `auth.json`, `key_map.json`, or private campaign files into public issues.

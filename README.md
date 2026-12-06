@@ -1,16 +1,16 @@
 <p align="center">
   <img src="packages/desktop/build/icon.svg" alt="Siming (司命) scroll and calligraphy brush icon" width="120" height="120">
 </p>
-<h1 align="center">Siming (司命)</h1>
+<h1 align="center">Siming Wenyou (司命·文游)</h1>
 <p align="center">
   Standalone desktop Agent workbench for grand-strategy text roleplay, alternate-history campaigns, and tabletop GMs / advisors.<br>
   Combines autonomous campaign archive maintenance, an offline Pixi tactical sandbox, natural-paragraph Songti <code>.docx</code> policy drafting, and three-tier group-chat memory.
 </p>
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/anyu0804/wenyou-pro?style=flat-square" alt="License"></a>
-  <a href="https://github.com/anyu0804/wenyou-pro/releases"><img src="https://img.shields.io/github/v/release/anyu0804/wenyou-pro?style=flat-square" alt="Release"></a>
-  <a href="https://github.com/anyu0804/wenyou-pro/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/wenyou-pro/ci.yml?label=CI&style=flat-square" alt="CI"></a>
-  <a href="https://github.com/anyu0804/wenyou-pro/actions/workflows/wenyou-release.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/wenyou-pro/wenyou-release.yml?label=Release%20Build&style=flat-square" alt="Release Build"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/anyu0804/siming-wenyou?style=flat-square" alt="License"></a>
+  <a href="https://github.com/anyu0804/siming-wenyou/releases"><img src="https://img.shields.io/github/v/release/anyu0804/siming-wenyou?style=flat-square" alt="Release"></a>
+  <a href="https://github.com/anyu0804/siming-wenyou/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/siming-wenyou/ci.yml?label=CI&style=flat-square" alt="CI"></a>
+  <a href="https://github.com/anyu0804/siming-wenyou/actions/workflows/wenyou-release.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/siming-wenyou/wenyou-release.yml?label=Release%20Build&style=flat-square" alt="Release Build"></a>
   <img src="https://img.shields.io/badge/version-v0.3.3-C83E37?style=flat-square" alt="Version v0.3.3">
   <img src="https://img.shields.io/badge/node-%3E%3D22.19-339933?logo=nodedotjs&style=flat-square" alt="Node >=22.19">
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue?style=flat-square" alt="Windows | macOS | Linux">
@@ -40,7 +40,7 @@ Long-running grand-strategy text roleplay and alternate-history campaigns typica
 
 ## Download & Installation
 
-Prebuilt **Windows (x64)** and **macOS (Apple Silicon / Intel)** packages and checksums are published automatically on [GitHub Releases](https://github.com/anyu0804/wenyou-pro/releases) (maintained by **安钰**, each release ships with `SHA256SUMS` verification manifests). **Linux (x64 `.AppImage`)** is supported via on-demand source packaging and verification using the repository's release toolchain.
+Prebuilt **Windows (x64)** and **macOS (Apple Silicon / Intel)** packages and checksums are published automatically on [GitHub Releases](https://github.com/anyu0804/siming-wenyou/releases) (maintained by **安钰**, each release ships with `SHA256SUMS` verification manifests). **Linux (x64 `.AppImage`)** is supported via on-demand source packaging and verification using the repository's release toolchain.
 
 | Platform | Artifact Naming | Distribution | Notes |
 | --- | --- | --- | --- |
@@ -58,7 +58,7 @@ Prebuilt **Windows (x64)** and **macOS (Apple Silicon / Intel)** packages and ch
 >   ```
 > - **Windows**: Click **More info → Run anyway** if Windows SmartScreen prompts on first launch. For the Portable `.zip`, always extract all files to a normal folder before running `Siming.exe`.
 > - **Linux (self-built AppImage)**: Run `chmod +x Siming-<version>-linux-x86_64.AppImage` before executing.
-> - Standalone builds stay offline-first by default; download Windows/macOS upgrades from [Releases](https://github.com/anyu0804/wenyou-pro/releases) and verify `SHA256SUMS`.
+> - Standalone builds stay offline-first by default; download Windows/macOS upgrades from [Releases](https://github.com/anyu0804/siming-wenyou/releases) and verify `SHA256SUMS`.
 
 ### Beginner Tips & Runtime Environment Notes (No Python or Git Required)
 

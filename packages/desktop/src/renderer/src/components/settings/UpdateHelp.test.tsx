@@ -23,7 +23,7 @@ import { UpdateHelp } from "./UpdateHelp";
 
 const props = {
 	windows: true,
-	repoUrl: "https://github.com/anyu0804/wenyou-pro",
+	repoUrl: "https://github.com/anyu0804/siming-wenyou",
 	diagnostics: null as UpdateDiagnosticsInfo | null,
 };
 beforeEach(() => {
@@ -86,11 +86,11 @@ describe("update recovery help", () => {
 	it("manual download points to Siming releases page, not upstream or a local executable", () => {
 		buttons(UpdateHelp(props))[1]?.onClick();
 		expect(mock.openExternal).toHaveBeenCalledWith({
-			url: "https://github.com/anyu0804/wenyou-pro/releases",
+			url: "https://github.com/anyu0804/siming-wenyou/releases",
 		});
 		buttons(UpdateHelp({ ...props, repoUrl: "" }))[1]?.onClick();
 		expect(mock.openExternal).toHaveBeenLastCalledWith({
-			url: "https://github.com/anyu0804/wenyou-pro/releases",
+			url: "https://github.com/anyu0804/siming-wenyou/releases",
 		});
 	});
 });
