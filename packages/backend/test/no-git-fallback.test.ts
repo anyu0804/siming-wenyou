@@ -191,8 +191,9 @@ describe("PowerShell fallback permission gate & subagent security boundary", () 
 		mkdirSync(projectDir, { recursive: true });
 
 		expect(matchTextFor("powershell", { command: "Get-Location" })).toBe("Get-Location");
+		// 破坏性命令的「总是允许」记忆键只认整条精确命令（不再放大成前缀通配）
 		expect(suggestPattern("powershell", { command: "Remove-Item -Recurse ./dist" })).toBe(
-			"powershell: Remove-Item -Recurse*",
+			"powershell: Remove-Item -Recurse ./dist",
 		);
 
 		const ruleAction = evaluateRules(DEFAULT_PERMISSION_CONFIG.rules, "powershell", "Get-Location");
@@ -223,7 +224,8 @@ describe("PowerShell fallback permission gate & subagent security boundary", () 
 			expect(res).toMatchObject({ block: true });
 		}
 		expect(confirms).toHaveLength(riskyCommands.length);
-		expect(confirms[0]?.title).toBe("powershell: Remove-Item -Recurse*");
+		// 命中归因到核心命令：弹窗标题是整条精确命令（不再放大成前缀通配）
+		expect(confirms[0]?.title).toBe("powershell: Remove-Item -Recurse -Force ./build");
 	});
 
 	it("子代理硬边界：powershell 放行只读 git.exe，硬拦截写 git.exe、自保护状态文件、agentDir 及继承 bash deny 规则", async () => {
