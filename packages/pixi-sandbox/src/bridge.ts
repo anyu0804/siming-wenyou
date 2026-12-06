@@ -1,5 +1,5 @@
 import { appStore } from './store';
-import { captureTheater, listTheaters, readTheater, resolveWorkspaceScopeFromUrl, type TheaterState } from './theater-cache';
+import { captureTheater, listTheaters, readIntentionallyEmpty, readTheater, resolveWorkspaceScopeFromUrl, type TheaterState } from './theater-cache';
 import { serializeProject } from './project-serializer';
 import {
   createImageTheaterFromBridge,
@@ -63,6 +63,7 @@ export type BridgeSandboxMessage =
         activeMapId: string | null;
         mapName: string | null;
         theaterCount: number;
+        intentionallyEmpty?: true;
         workspaceKey?: string;
       };
     }
@@ -165,6 +166,7 @@ export interface InitMapBridgeOptions {
   bridgeToken?: string | null;
   earlyMessages?: MessageEvent[];
   listTheaters?: () => Promise<{ mapId: string; name: string }[]>;
+  readIntentionallyEmpty?: () => Promise<boolean>;
   readTheater?: (mapId: string) => Promise<TheaterState | undefined>;
   importProject?: (
     projectJson: string,
@@ -314,6 +316,7 @@ export function initMapBridge(options: InitMapBridgeOptions = {}): MapBridgeHand
   const doc = options.doc !== undefined ? options.doc : (typeof document !== 'undefined' ? document : null);
   const version = options.version ?? WENYOU_SANDBOX_VERSION;
   const queryTheaters = options.listTheaters ?? listTheaters;
+  const queryIntentionallyEmpty = options.readIntentionallyEmpty ?? readIntentionallyEmpty;
   const queryReadTheater = options.readTheater ?? readTheater;
   const doImportProject = options.importProject ?? importProjectFromBridge;
   const doExportProject = options.exportProject ?? exportProjectForBridge;
@@ -335,6 +338,8 @@ export function initMapBridge(options: InitMapBridgeOptions = {}): MapBridgeHand
   let autosaveInFlight = false;
   let autosavePending = false;
   let suppressNextMapClearedReady = false;
+  let mapRevision = 0;
+  let destroyed = false;
 
   const getEffectiveWorkspaceKey = (): string | null => contextWorkspaceKey || urlWorkspaceScope;
   const workspaceMeta = (): { workspaceKey?: string } => {
@@ -374,7 +379,12 @@ export function initMapBridge(options: InitMapBridgeOptions = {}): MapBridgeHand
   };
 
   const emitReady = async (type: 'ready' | 'pong', requestId?: string, explicitOrigin?: string | null): Promise<void> => {
-    const theaterCount = await countTheaters();
+    const revision = mapRevision;
+    const [theaterCount, intentionallyEmpty] = await Promise.all([
+      countTheaters(),
+      !appStore.mapId ? queryIntentionallyEmpty().catch(() => false) : false,
+    ]);
+    if (destroyed || revision !== mapRevision) return;
     postToParent(
       {
         protocol: WENYOU_MAP_BRIDGE_PROTOCOL,
@@ -385,6 +395,7 @@ export function initMapBridge(options: InitMapBridgeOptions = {}): MapBridgeHand
           activeMapId: appStore.mapId || null,
           mapName: appStore.mapData?.source.name ?? null,
           theaterCount,
+          ...(intentionallyEmpty ? { intentionallyEmpty: true as const } : {}),
           ...workspaceMeta(),
         },
       },
@@ -621,9 +632,12 @@ export function initMapBridge(options: InitMapBridgeOptions = {}): MapBridgeHand
   };
 
   const onMapLoaded = (): void => {
+    mapRevision++;
     void emitReady('ready');
   };
   const onMapCleared = (): void => {
+    mapRevision++;
+    autosavePending = false;
     if (suppressNextMapClearedReady) return;
     void emitReady('ready');
   };
@@ -695,6 +709,7 @@ export function initMapBridge(options: InitMapBridgeOptions = {}): MapBridgeHand
       return;
     }
     autosaveInFlight = true;
+    const revision = mapRevision;
     try {
       const current = captureTheater();
       const theaters: TheaterState[] = [current];
@@ -704,6 +719,7 @@ export function initMapBridge(options: InitMapBridgeOptions = {}): MapBridgeHand
         const saved = await queryReadTheater(entry.mapId);
         if (saved) theaters.push(saved);
       }
+      if (destroyed || revision !== mapRevision) return;
       const projectJson = serializeProject(theaters, current.mapData.source.mapId);
       postToParent({
         protocol: WENYOU_MAP_BRIDGE_PROTOCOL,
@@ -751,6 +767,7 @@ export function initMapBridge(options: InitMapBridgeOptions = {}): MapBridgeHand
   return {
     getLastContext: () => (lastContext ? { ...lastContext } : null),
     destroy: () => {
+      destroyed = true;
       win?.removeEventListener('message', onMessage);
       appStore.off('map:loaded', onMapLoaded);
       appStore.off('map:cleared', onMapCleared);

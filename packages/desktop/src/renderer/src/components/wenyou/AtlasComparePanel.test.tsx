@@ -3,6 +3,9 @@ import {
 	BUILTIN_PIXI_SANDBOX_URL,
 	type MapSnapshotSummary,
 	WENYOU_MAP_BRIDGE_PROTOCOL,
+	WENYOU_ACTIVE_SANDBOX_FILE,
+	WENYOU_ACTIVE_SANDBOX_PATH,
+	WENYOU_EMPTY_SANDBOX_CONTENT,
 	WENYOU_SANDBOX_PROTOCOL,
 } from "@percho/shared";
 import { act } from "react";
@@ -297,7 +300,7 @@ describe("AtlasComparePanel 跨世界异步载入快照防串档", () => {
 		});
 	});
 
-	it("支持在动态沙盘删除快照与清空沙盘（发送 reset_sandbox 并静默清理 active-sandbox.json）", async () => {
+	it("支持在动态沙盘删除快照；清空须等待匹配的确认，且不移除历史快照", async () => {
 		execApiMocks.wenyouListMapSnapshots.mockResolvedValue([
 			makeSnapshot("05-沙盘与图集/active-sandbox.json", "active-sandbox"),
 			{ ...makeSnapshot("05-沙盘与图集/gaul.map", "gaul"), format: "fmg-map" },
@@ -344,10 +347,21 @@ describe("AtlasComparePanel 跨世界异步载入快照防串档", () => {
 			}),
 			`${WENYOU_SANDBOX_PROTOCOL}://app`,
 		);
-		expect(piMocks.wenyouTrashMapAssetDialog).toHaveBeenCalledWith({
+		expect(piMocks.wenyouTrashMapAssetDialog).toHaveBeenCalledTimes(1);
+		expect(execApiMocks.wenyouSaveMapSnapshot).not.toHaveBeenCalled();
+		const resetMessage = postMessage.mock.calls.find(([msg]) => msg.type === "reset_sandbox")?.[0];
+		expect(resetMessage?.requestId).toEqual(expect.any(String));
+		await act(async () => dispatchSandboxState(mockWin, {
+			activeMapId: null, intentionallyEmpty: true, requestId: "outdated-request",
+		}));
+		expect(execApiMocks.wenyouSaveMapSnapshot).not.toHaveBeenCalled();
+		await act(async () => dispatchSandboxState(mockWin, {
+			activeMapId: null, intentionallyEmpty: true, requestId: resetMessage.requestId,
+		}));
+		expect(execApiMocks.wenyouSaveMapSnapshot).toHaveBeenCalledWith({
 			cwd: "D:\\worlds\\world-a",
-			relPath: "05-沙盘与图集/active-sandbox.json",
-			silent: true,
+			fileName: WENYOU_ACTIVE_SANDBOX_FILE,
+			content: WENYOU_EMPTY_SANDBOX_CONTENT,
 		});
 	});
 
@@ -637,4 +651,92 @@ describe("AtlasComparePanel 跨世界异步载入快照防串档", () => {
 		expect(useWenyouCanvasStore.getState().pixiUrl).toBe(BUILTIN_PIXI_SANDBOX_URL);
 		expect(toastMocks.pushExtensionToast).not.toHaveBeenCalled();
 	});
+});
+
+function dispatchSandboxState(
+	win: Window,
+	{ activeMapId, intentionallyEmpty, requestId }: {
+		activeMapId: string | null;
+		intentionallyEmpty?: true;
+		requestId?: string;
+	},
+) {
+	window.dispatchEvent(new MessageEvent("message", {
+		origin: `${WENYOU_SANDBOX_PROTOCOL}://app`,
+		source: win,
+		data: {
+			protocol: WENYOU_MAP_BRIDGE_PROTOCOL,
+			type: "ready",
+			requestId,
+			payload: {
+				version: "1.0.0",
+				activeMapId,
+				intentionallyEmpty,
+				theaterCount: activeMapId ? 1 : 0,
+				workspaceKey: "D:\\worlds\\world-a",
+			},
+		},
+	}));
+}
+
+function dispatchSandboxAutosave(win: Window, projectJson: string) {
+	window.dispatchEvent(new MessageEvent("message", {
+		origin: `${WENYOU_SANDBOX_PROTOCOL}://app`,
+		source: win,
+		data: {
+			protocol: WENYOU_MAP_BRIDGE_PROTOCOL,
+			type: "autosave_project",
+			payload: { projectJson, workspaceKey: "D:\\worlds\\world-a" },
+		},
+	}));
+}
+
+it("does not treat a later legacy empty ready as startup", async () => {
+	await act(async () => root.render(<AtlasComparePanel />));
+	const { mockWin, postMessage } = attachMockIframeWindow(host.querySelector("iframe")!);
+	await act(async () => dispatchSandboxState(mockWin, { activeMapId: "map-1" }));
+	await act(async () => dispatchSandboxState(mockWin, { activeMapId: null }));
+	expect(execApiMocks.wenyouReadMapSnapshotRaw).not.toHaveBeenCalled();
+	expect(postMessage.mock.calls.some(([msg]) => msg.type === "load_project")).toBe(false);
+});
+
+it("intentional clear supersedes queued old saves and does not load the previous active or historical snapshots", async () => {
+	const stale = deferred<{ relPath: string }>();
+	execApiMocks.wenyouSaveMapSnapshot.mockReturnValueOnce(stale.promise);
+	execApiMocks.wenyouListMapSnapshots.mockResolvedValue([
+		makeSnapshot(WENYOU_ACTIVE_SANDBOX_PATH, "active-sandbox"),
+		makeSnapshot("05-沙盘与图集/history.json", "history"),
+	]);
+	await act(async () => root.render(<AtlasComparePanel />));
+	const { mockWin, postMessage } = attachMockIframeWindow(host.querySelector("iframe")!);
+	await act(async () => {
+		dispatchSandboxState(mockWin, { activeMapId: "map-1" });
+		dispatchSandboxAutosave(mockWin, "in-flight");
+		dispatchSandboxAutosave(mockWin, "queued-before-clear");
+		dispatchSandboxState(mockWin, { activeMapId: null, intentionallyEmpty: true });
+		dispatchSandboxAutosave(mockWin, "arrived-after-clear");
+	});
+	expect(execApiMocks.wenyouSaveMapSnapshot).toHaveBeenCalledTimes(1);
+	await act(async () => stale.resolve({ relPath: WENYOU_ACTIVE_SANDBOX_PATH }));
+	expect(execApiMocks.wenyouSaveMapSnapshot).toHaveBeenCalledTimes(2);
+	expect(execApiMocks.wenyouSaveMapSnapshot).toHaveBeenLastCalledWith({
+		cwd: "D:\\worlds\\world-a",
+		fileName: WENYOU_ACTIVE_SANDBOX_FILE,
+		content: WENYOU_EMPTY_SANDBOX_CONTENT,
+	});
+	expect(execApiMocks.wenyouReadMapSnapshotRaw).not.toHaveBeenCalled();
+	expect(postMessage.mock.calls.some(([msg]) => msg.type === "load_project")).toBe(false);
+});
+
+it("cold startup honors the persisted blank instead of resurrecting a historical snapshot", async () => {
+	execApiMocks.wenyouListMapSnapshots.mockResolvedValue([
+		{ ...makeSnapshot(WENYOU_ACTIVE_SANDBOX_PATH, "active-sandbox"), intentionallyEmpty: true },
+		makeSnapshot("05-沙盘与图集/history.json", "history"),
+	]);
+	await act(async () => root.render(<AtlasComparePanel />));
+	const { mockWin, postMessage } = attachMockIframeWindow(host.querySelector("iframe")!);
+	await act(async () => dispatchSandboxState(mockWin, { activeMapId: null }));
+	expect(execApiMocks.wenyouReadMapSnapshotRaw).not.toHaveBeenCalled();
+	expect(execApiMocks.wenyouSaveMapSnapshot).not.toHaveBeenCalled();
+	expect(postMessage.mock.calls.some(([msg]) => msg.type === "load_project")).toBe(false);
 });

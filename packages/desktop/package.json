@@ -1,6 +1,6 @@
 {
 	"name": "@percho/desktop",
-	"version": "0.3.2",
+	"version": "0.3.3",
 	"private": true,
 	"description": "司命 (Siming) Desktop Workbench",
 	"author": "安钰 (Based on Percho MIT)",

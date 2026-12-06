@@ -2,7 +2,12 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { WenyouCanvasEvent } from "@percho/shared";
+import {
+	WENYOU_ACTIVE_SANDBOX_FILE,
+	WENYOU_ACTIVE_SANDBOX_PATH,
+	WENYOU_EMPTY_SANDBOX_CONTENT,
+	type WenyouCanvasEvent,
+} from "@percho/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	buildOddRHexNeighbors,
@@ -895,4 +900,28 @@ describe("map-state 纯算法与多格式解析/跨回合差分/安全边界", (
 		expect(insp.burgs.length).toBeGreaterThan(0);
 		expect(insp.keyDistancesKm && insp.keyDistancesKm.length > 0).toBe(true);
 	});
+});
+
+it("persists an intentional blank only as the active autosave and preserves historical snapshots", async () => {
+	const root = await mkdtemp(join(tmpdir(), "wenyou-map-blank-"));
+	tempDirs.push(root);
+	const history = makeProjectV4Json({
+		statesByCell: [1, 1],
+		burgs: [{ i: 1, name: "History", x: 500, y: 200, cell: 0, state: 1, capital: 1, port: 0, population: 10 }],
+		garrisons: [],
+	});
+	await saveMapSnapshot(root, "history.json", history);
+	await saveMapSnapshot(root, WENYOU_ACTIVE_SANDBOX_FILE, history);
+	await expect(saveMapSnapshot(root, "wrong.json", WENYOU_EMPTY_SANDBOX_CONTENT)).rejects.toThrow("合法");
+	await expect(saveMapSnapshot(root, WENYOU_ACTIVE_SANDBOX_FILE, WENYOU_EMPTY_SANDBOX_CONTENT))
+		.resolves.toMatchObject({ relPath: WENYOU_ACTIVE_SANDBOX_PATH, intentionallyEmpty: true, theaters: [] });
+	expect(await listMapSnapshots(root)).toEqual(expect.arrayContaining([
+		expect.objectContaining({ relPath: WENYOU_ACTIVE_SANDBOX_PATH, intentionallyEmpty: true }),
+		expect.objectContaining({ name: "history", theaters: [expect.anything()] }),
+	]));
+	await expect(readMapSnapshotRaw(root, "05-沙盘与图集/history.json")).resolves.toMatchObject({ content: history });
+	await expect(readMapSnapshotRaw(root, WENYOU_ACTIVE_SANDBOX_PATH)).rejects.toThrow("有效的地图快照");
+	await saveMapSnapshot(root, WENYOU_ACTIVE_SANDBOX_FILE, history);
+	expect((await listMapSnapshots(root)).find((s) => s.relPath === WENYOU_ACTIVE_SANDBOX_PATH)?.intentionallyEmpty)
+		.toBeUndefined();
 });

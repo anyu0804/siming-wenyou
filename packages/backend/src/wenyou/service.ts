@@ -76,11 +76,27 @@ import { type LintWorldOptions, lintWenyouWorld, summarizeLintReport } from "./w
 import {
 	computeWorldSettlement,
 	loadWorldState,
-	saveWorldState,
-	syncManifestCurrentEra,
+	loadWorldStateForWrite,
+	prepareManifestEraWrite,
+	serializeWorldState,
 	type UpsertWorldStatePatch,
 	upsertWorldState as upsertWorldStateFile,
 } from "./world-state";
+import {
+	commitWorldFiles,
+	isMissingWorldFile,
+	recoverPendingWorldFiles,
+	withWorldFileLock,
+	type WorldFileWrite,
+} from "./world-state-transaction";
+
+function serializeRollingLedger(entries: readonly RollingLedgerEntry[]): string {
+	const normalized = entries.map((entry) => ({
+		...entry,
+		tag: entry.category === "unconfirmed_draft" ? "[未定案草案]" : entry.tag || `[${entry.category}]`,
+	}));
+	return `${JSON.stringify({ version: 1, entries: normalized }, null, 2)}\n`;
+}
 
 const MAP_IMAGE_EXTS = new Set([
 	".svg",
@@ -828,15 +844,23 @@ export class WenyouService {
 		);
 	}
 
-	async loadRollingLedger(cwd: string): Promise<RollingLedgerEntry[]> {
+	async loadRollingLedger(cwd: string, options?: { strict?: boolean }): Promise<RollingLedgerEntry[]> {
 		const file = join(cwd, "02-局势简报与台账", "rolling-ledger.json");
-		if (!existsSync(file)) return [];
 		try {
-			const raw = JSON.parse(await readFile(file, "utf8")) as { entries?: unknown[] } | unknown[];
-			const list = Array.isArray(raw) ? raw : Array.isArray(raw?.entries) ? raw.entries : [];
+			if (options?.strict) await assertRealTargetInsideWorkspace(cwd, file);
+			const text = await readFile(file, "utf8");
+			const raw = JSON.parse(text.replace(/^\uFEFF/, "")) as { entries?: unknown[] } | unknown[];
+			const list = Array.isArray(raw) ? raw : Array.isArray(raw?.entries) ? raw.entries : null;
+			if (!list) {
+				if (options?.strict) throw new Error("台账条目列表格式无效");
+				return [];
+			}
 			const out: RollingLedgerEntry[] = [];
 			for (const rawEntry of list) {
-				if (!rawEntry || typeof rawEntry !== "object") continue;
+				if (!rawEntry || typeof rawEntry !== "object" || Array.isArray(rawEntry)) {
+					if (options?.strict) throw new Error("台账含有格式无效的条目");
+					continue;
+				}
 				const entry = rawEntry as Partial<RollingLedgerEntry>;
 				const category = typeof entry.category === "string" && entry.category ? entry.category : "fact";
 				const tag =
@@ -872,18 +896,17 @@ export class WenyouService {
 				});
 			}
 			return out;
-		} catch {
+		} catch (error) {
+			if (options?.strict && !isMissingWorldFile(error)) {
+				throw new Error("rolling-ledger.json 无法读取或解析，已保留原文件", { cause: error });
+			}
 			return [];
 		}
 	}
 
 	async saveRollingLedger(cwd: string, entries: RollingLedgerEntry[]): Promise<void> {
 		const file = join(cwd, "02-局势简报与台账", "rolling-ledger.json");
-		const normalized = entries.map((entry) => ({
-			...entry,
-			tag: entry.category === "unconfirmed_draft" ? "[未定案草案]" : entry.tag || `[${entry.category}]`,
-		}));
-		await atomicWriteUtf8(file, `${JSON.stringify({ version: 1, entries: normalized }, null, 2)}\n`);
+		await atomicWriteUtf8(file, serializeRollingLedger(entries));
 	}
 
 	private renderBriefingMarkdown(b: SituationBriefing): string {
@@ -975,31 +998,17 @@ export class WenyouService {
 			const explicitCoveredIds = Boolean(input.coveredSourceIds && input.coveredSourceIds.length > 0);
 			const explicitCovered = explicitCoveredIds || hasDigestAdvance || hasAdvanceUpTo;
 
-			// 收集显式引用；未显式给 coveredSourceIds / digestId / advanceUpTo 时，隐式推进严格受限于最近已暴露的拉取窗口或 80 条上限，绝不吞掉未见积压
+			// 引用与已实际返回的原文是两种覆盖证据；不要用全量待报列表推断模型见过哪些消息。
 			const referenced = new Set<string>(input.coveredSourceIds ?? []);
 			for (const item of input.progressItems) for (const r of item.sourceRefs) referenced.add(r);
 			for (const chk of input.intelChecks) for (const r of chk.sourceRefs) referenced.add(r);
-			const unreported = computeUnreportedMessages(allEvidence, cursors);
-			const implicitCoveredIds = new Set<string>();
-			if (!explicitCovered) {
-				if (exposedWindow && exposedWindow.size > 0) {
-					for (const sourceId of exposedWindow) implicitCoveredIds.add(sourceId);
-				} else if (unreported.length <= DEFAULT_PULL_EXPOSURE_LIMIT) {
-					for (const msg of unreported) implicitCoveredIds.add(msg.sourceId);
-				} else if (referenced.size === 0) {
-					for (const msg of unreported.slice(0, DEFAULT_PULL_EXPOSURE_LIMIT)) {
-						implicitCoveredIds.add(msg.sourceId);
-					}
-				}
-			}
-			if (referenced.size === 0) {
+			const implicitCoveredIds = !explicitCovered && exposedWindow ? new Set(exposedWindow) : undefined;
+			if (referenced.size === 0 && implicitCoveredIds) {
 				for (const sourceId of implicitCoveredIds) referenced.add(sourceId);
 			}
 
-			// 推进各群已汇报游标：严格单调前进（绝不因引用旧证据倒退）；
-			// 若传入 digestId 且未显式传 coveredSourceIds/advanceUpTo：
-			// 1) 该群安全推进上限严格受 digestSnap 连续已覆盖前缀封顶，严禁 progressItems/intelChecks 的 sourceRefs 跨过并发补抓间隙；
-			// 2) 若带 since 局部摘要前仍有未汇报旧消息空洞（fromIdx > prevIdx + 1），不得越过空洞推进单调游标。
+			// 除了主动指定的 advanceUpTo，游标只推进已覆盖的连续前缀。
+			// digest 快照仍是该群的安全上限，避免引用越过补抓形成的空洞。
 			const advancedGroups: string[] = [];
 			const coveredRanges: NonNullable<SituationBriefing["coveredRanges"]> = [];
 			const byGroup = new Map<string, string[]>();
@@ -1037,25 +1046,12 @@ export class WenyouService {
 						}
 					}
 				} else {
-					let highestRefIdx = -1;
-					for (let i = 0; i < ids.length; i += 1) {
-						if (referenced.has(ids[i]!)) highestRefIdx = i;
-					}
-					targetIdx = highestRefIdx;
-
-					if (explicitUpTo) {
-						const upToIdx = ids.indexOf(explicitUpTo);
-						if (upToIdx > prevIdx) {
-							targetIdx = Math.max(targetIdx, upToIdx);
-						}
-					}
-
-					if (!explicitCovered && implicitCoveredIds.size > 0) {
-						let highestImplicitIdx = -1;
-						for (let i = 0; i < ids.length; i += 1) {
-							if (implicitCoveredIds.has(ids[i]!)) highestImplicitIdx = i;
-						}
-						targetIdx = Math.max(targetIdx, highestImplicitIdx);
+					// advanceUpTo 是主动确认该范围已处理，唯一允许跨过未单独覆盖的条目。
+					targetIdx = Math.max(prevIdx, explicitUpTo ? ids.indexOf(explicitUpTo) : -1);
+					for (let i = targetIdx + 1; i < ids.length; i += 1) {
+						const sourceId = ids[i]!;
+						if (!referenced.has(sourceId) && !implicitCoveredIds?.has(sourceId)) break;
+						targetIdx = i;
 					}
 				}
 
@@ -1072,19 +1068,10 @@ export class WenyouService {
 					cursor.lastReportedAt = now;
 					cursor.unreportedCount = Math.max(0, ids.length - 1 - nextIdx);
 					advancedGroups.push(gid);
-					if (explicitCovered && exposedWindow) {
-						for (let i = 0; i <= nextIdx; i += 1) {
-							exposedWindow.delete(ids[i]!);
-						}
-					}
 				} else if (prevIdx >= 0) {
 					cursor.unreportedCount = Math.max(0, ids.length - 1 - prevIdx);
 				}
 			}
-			if (!explicitCovered) {
-				this.exposedPullWindows.delete(windowKey);
-			}
-
 			const slug = slugSafe(input.title);
 			const jsonRel = `02-局势简报与台账/briefings/${id}-${slug}.json`;
 			const mdRel = `02-局势简报与台账/briefings/${id}-${slug}.md`;
@@ -1105,33 +1092,52 @@ export class WenyouService {
 				jsonPath: jsonRel,
 			};
 
-			await atomicWriteUtf8(join(input.cwd, jsonRel), `${JSON.stringify(briefing, null, 2)}\n`);
-			await atomicWriteUtf8(join(input.cwd, mdRel), this.renderBriefingMarkdown(briefing));
-			await saveCursors(input.cwd, cursors);
-			const remainingUnreportedCount = Object.values(cursors).reduce((sum, c) => sum + c.unreportedCount, 0);
-
-			// 追加 L1 滚动台账，强制标记 [未定案草案]
 			let addedLedgerCount = 0;
-			if (input.ledgerUpdates && input.ledgerUpdates.length > 0) {
-				const ledger = await this.loadRollingLedger(input.cwd);
-				for (const upd of input.ledgerUpdates) {
-					const tag = upd.category === "unconfirmed_draft" ? "[未定案草案]" : `[${upd.category}]`;
-					ledger.push({
-						id: `ledger-${randomUUID().slice(0, 8)}`,
-						category: upd.category,
-						tag,
-						...(upd.faction ? { faction: upd.faction } : {}),
-						summary:
-							upd.category === "unconfirmed_draft" && !upd.summary.includes("[未定案草案]")
-								? `[未定案草案] ${upd.summary.trim()}`
-								: upd.summary.trim(),
-						updatedAt: now,
-						sourceRefs: upd.sourceRefs ?? [],
-					});
-					addedLedgerCount += 1;
+			await withWorldFileLock(input.cwd, async () => {
+				// Validate before publishing or advancing the cursor. A corrupt
+				// ledger must never be treated as empty by a briefing append.
+				const ledger = input.ledgerUpdates?.length
+					? await this.loadRollingLedger(input.cwd, { strict: true })
+					: undefined;
+
+				await atomicWriteUtf8(join(input.cwd, jsonRel), `${JSON.stringify(briefing, null, 2)}\n`);
+				await atomicWriteUtf8(join(input.cwd, mdRel), this.renderBriefingMarkdown(briefing));
+
+				// 追加 L1 滚动台账，强制标记 [未定案草案]
+				if (ledger && input.ledgerUpdates) {
+					for (const upd of input.ledgerUpdates) {
+						const tag = upd.category === "unconfirmed_draft" ? "[未定案草案]" : `[${upd.category}]`;
+						ledger.push({
+							id: `ledger-${randomUUID().slice(0, 8)}`,
+							category: upd.category,
+							tag,
+							...(upd.faction ? { faction: upd.faction } : {}),
+							summary:
+								upd.category === "unconfirmed_draft" && !upd.summary.includes("[未定案草案]")
+									? `[未定案草案] ${upd.summary.trim()}`
+									: upd.summary.trim(),
+							updatedAt: now,
+							sourceRefs: upd.sourceRefs ?? [],
+						});
+						addedLedgerCount += 1;
+					}
+					await commitWorldFiles(input.cwd, [{ key: "ledger", content: serializeRollingLedger(ledger) }]);
 				}
-				await this.saveRollingLedger(input.cwd, ledger);
+				await saveCursors(input.cwd, cursors);
+			});
+			if (exposedWindow) {
+				if (implicitCoveredIds) {
+					for (const sourceId of implicitCoveredIds) exposedWindow.delete(sourceId);
+				} else {
+					for (const range of coveredRanges) {
+						const ids = byGroup.get(range.groupId) ?? [];
+						const end = ids.indexOf(range.toSourceId);
+						for (let i = 0; i <= end; i += 1) exposedWindow.delete(ids[i]!);
+					}
+				}
+				if (exposedWindow.size === 0) this.exposedPullWindows.delete(windowKey);
 			}
+			const remainingUnreportedCount = Object.values(cursors).reduce((sum, c) => sum + c.unreportedCount, 0);
 
 			this.emitCanvas({
 				kind: "briefing_published",
@@ -1158,6 +1164,7 @@ export class WenyouService {
 	}
 
 	async getWorldState(cwd: string): Promise<WorldStateDocument | null> {
+		await recoverPendingWorldFiles(cwd);
 		return loadWorldState(cwd);
 	}
 
@@ -1200,36 +1207,50 @@ export class WenyouService {
 		sessionId?: string;
 	}): Promise<WorldSettleResult> {
 		return this.withWorkspaceLock(input.cwd, async () => {
-			const existing = await loadWorldState(input.cwd);
-			if (!existing) {
-				throw new Error(
-					'当前工作区尚未建立 world-state.json，请先调用 wenyou_world_state({ action: "upsert" }) 初始化核心状态',
-				);
-			}
-			const now = new Date().toISOString();
-			const settled = computeWorldSettlement({
-				state: existing,
-				operations: input.operations,
-				turnLabel: input.turnLabel,
-				advanceTurn: input.advanceTurn,
-				newEra: input.newEra,
-				newBaseYear: input.newBaseYear,
-				summary: input.summary,
-				faction: input.faction,
-				category: input.category,
-				sourceRefs: input.sourceRefs,
-				now,
-			});
-
-			const dryRun = input.dryRun === true;
-			if (!dryRun) {
-				await saveWorldState(input.cwd, settled.nextState);
-				if (input.newEra?.trim()) {
-					await syncManifestCurrentEra(input.cwd, settled.nextState.calendar.currentEra, now);
+			await recoverPendingWorldFiles(input.cwd);
+			const { settled, now, dryRun } = await withWorldFileLock(input.cwd, async () => {
+				const existing = await loadWorldStateForWrite(input.cwd);
+				if (!existing) {
+					throw new Error(
+						'当前工作区尚未建立 world-state.json，请先调用 wenyou_world_state({ action: "upsert" }) 初始化核心状态',
+					);
 				}
-				const ledger = await this.loadRollingLedger(input.cwd);
-				ledger.push(settled.ledgerEntry);
-				await this.saveRollingLedger(input.cwd, ledger);
+				const now = new Date().toISOString();
+				const settled = computeWorldSettlement({
+					state: existing,
+					operations: input.operations,
+					turnLabel: input.turnLabel,
+					advanceTurn: input.advanceTurn,
+					newEra: input.newEra,
+					newBaseYear: input.newBaseYear,
+					summary: input.summary,
+					faction: input.faction,
+					category: input.category,
+					sourceRefs: input.sourceRefs,
+					now,
+				});
+
+				const dryRun = input.dryRun === true;
+				if (!dryRun) {
+					const ledger = await this.loadRollingLedger(input.cwd, { strict: true });
+					ledger.push(settled.ledgerEntry);
+					const writes: WorldFileWrite[] = [
+						{ key: "state", content: serializeWorldState(settled.nextState) },
+					];
+					if (input.newEra?.trim()) {
+						const manifest = await prepareManifestEraWrite(
+							input.cwd,
+							settled.nextState.calendar.currentEra,
+							now,
+						);
+						if (manifest) writes.push(manifest);
+					}
+					writes.push({ key: "ledger", content: serializeRollingLedger(ledger) });
+					await commitWorldFiles(input.cwd, writes);
+				}
+				return { settled, now, dryRun };
+			});
+			if (!dryRun) {
 				this.emitCanvas({
 					kind: "workspace_changed",
 					cwd: input.cwd,
@@ -1260,6 +1281,7 @@ export class WenyouService {
 	}
 
 	async lintWorld(cwd: string, options?: LintWorldOptions): Promise<WorldLintReport> {
+		await recoverPendingWorldFiles(cwd);
 		return lintWenyouWorld(cwd, options);
 	}
 
@@ -1663,6 +1685,7 @@ export class WenyouService {
 	}
 
 	async getOverview(cwd: string): Promise<WenyouWorkspaceOverview> {
+		await recoverPendingWorldFiles(cwd);
 		const initialized = await this.isCampaignWorkspace(cwd);
 		const manifest = await this.readManifest(cwd);
 		const allEvidence = await loadEvidenceRecords(cwd);

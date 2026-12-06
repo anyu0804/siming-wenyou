@@ -207,6 +207,13 @@ describe("stage-release-assets: Bug #1 nested directory collection & anti-empty 
 			resolve(REPO_ROOT, ".github/workflows/wenyou-release.yml"),
 			"utf8",
 		);
+		const ciText = await readFile(resolve(REPO_ROOT, ".github/workflows/ci.yml"), "utf8");
+		assert.match(ciText, /^  workflow_call:/m);
+		assert.match(workflowText, /^    uses: \.\/\.github\/workflows\/ci\.yml/m);
+		assert.equal([...workflowText.matchAll(/^    needs: verify-project$/gm)].length, 2);
+		assert.match(workflowText, /--draft=false/);
+		assert.match(workflowText, /sizes\.get\(name\) !== statSync/);
+		assert.doesNotMatch(workflowText, /--clobber/);
 		assert.match(workflowText, /stage-release-assets\.mjs/);
 		assert.match(workflowText, /--require-windows/);
 		assert.match(workflowText, /UPLOAD_FILES=\(release-upload\/\*\)/);

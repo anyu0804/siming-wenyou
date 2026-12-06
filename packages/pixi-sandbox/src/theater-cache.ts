@@ -48,6 +48,7 @@ export function resolveTheaterDbName(workspaceScope?: string | null): string {
 const storage = createStore(resolveTheaterDbName(resolveWorkspaceScopeFromUrl()), 'theaters');
 const catalogKey = '__catalog__';
 const activeKey = '__active__';
+const intentionallyEmptyKey = '__intentionally_empty__';
 const baseKey = (mapId: string) => `__base__${mapId}`;
 const replaceBases = new Set<string>(); // 用户忽略损坏缓存后，重新导入同图时重建基底与可编辑状态。
 
@@ -83,6 +84,9 @@ function editableState(state: TheaterState): CachedTheater {
 }
 
 export function readActiveTheater(): Promise<string | undefined> { return get(activeKey, storage); }
+export async function readIntentionallyEmpty(): Promise<boolean> {
+  return (await get(intentionallyEmptyKey, storage)) === true;
+}
 export function replaceBaseOnNextSave(mapId: string): void { replaceBases.add(mapId); }
 export function isBaseReplacementPending(mapId: string): boolean { return replaceBases.has(mapId); }
 export async function exportRawCache(): Promise<string> {
@@ -178,7 +182,10 @@ export async function deleteTheater(mapId: string): Promise<string | undefined> 
       store.delete(baseKey(mapId));
       store.put(remaining, catalogKey);
       if (nextActiveId !== undefined) store.put(nextActiveId, activeKey);
-      else store.delete(activeKey);
+      else {
+        store.delete(activeKey);
+        store.put(true, intentionallyEmptyKey);
+      }
     } catch (error) {
       store.transaction.abort();
       throw error;
@@ -194,6 +201,7 @@ export async function clearAllTheaters(): Promise<void> {
   await storage('readwrite', store => {
     try {
       store.clear();
+      store.put(true, intentionallyEmptyKey);
     } catch (error) {
       store.transaction.abort();
       throw error;
@@ -217,6 +225,7 @@ async function writeTheaters(states: TheaterState[], activeMapId: string, writeB
   await storage('readwrite', store => {
     try {
       for (const [key, value] of values) store.put(value, key);
+      store.delete(intentionallyEmptyKey);
     } catch (error) {
       // idb-keyval 6.3.0 的 setMany 在 put 同步抛错时不 abort，先前排队的写入仍可能提交。
       // 此处拥有整份工程的提交边界；任何同步失败都中止事务并保留原始异常。

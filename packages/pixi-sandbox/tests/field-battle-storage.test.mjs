@@ -338,3 +338,21 @@ test('回归：不支持的缓存版本 v6 在读取边界被拒绝且包含“�
   await seedCache(6);
   await assert.rejects(() => cache.readTheater(mapId), /缓存结构无效/);
 });
+
+test('explicitly empty workspace persists independently of virgin storage and clears on import', async () => {
+  resetProfile();
+  assert.equal(await cache.readIntentionallyEmpty(), false);
+  const state = { version: 4, mapData: map, garrisons: [], battle: {
+    schemaVersion: 1, sources: [], battlefields: [], deployments: [],
+  }, fieldBattles: [], tacticalItems: [] };
+  await cache.saveTheater(state);
+  assert.equal(await cache.readIntentionallyEmpty(), false);
+  assert.equal(await cache.deleteTheater(mapId), undefined);
+  assert.equal(await cache.readActiveTheater(), undefined);
+  assert.equal(await cache.readIntentionallyEmpty(), true);
+  await cache.saveTheater(state);
+  assert.equal(await cache.readIntentionallyEmpty(), false);
+  await cache.clearAllTheaters();
+  assert.equal(await cache.readActiveTheater(), undefined);
+  assert.equal(await cache.readIntentionallyEmpty(), true);
+});

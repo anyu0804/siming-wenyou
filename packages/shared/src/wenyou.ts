@@ -25,6 +25,9 @@ export function buildWenyouAssetUrl(cwd: string, relPath: string, versionTag?: n
 }
 
 export const WENYOU_MAP_BRIDGE_PROTOCOL = "wenyou-map-bridge/v1";
+export const WENYOU_ACTIVE_SANDBOX_FILE = "active-sandbox.json";
+export const WENYOU_ACTIVE_SANDBOX_PATH = `05-沙盘与图集/${WENYOU_ACTIVE_SANDBOX_FILE}`;
+export const WENYOU_EMPTY_SANDBOX_CONTENT = '{"format":"wenyou-sandbox-empty","version":1}';
 export const WENYOU_SANDBOX_PROTOCOL = "wenyou-sandbox";
 export const BUILTIN_PIXI_SANDBOX_URL = `${WENYOU_SANDBOX_PROTOCOL}://app/index.html`;
 export const DEFAULT_PIXI_SANDBOX_URL = BUILTIN_PIXI_SANDBOX_URL;
@@ -406,6 +409,7 @@ export interface MapSnapshotSummary {
 	name: string;
 	relPath: string;
 	format: MapSnapshotFormat;
+	intentionallyEmpty?: true;
 	version?: number;
 	yearLabel?: string;
 	theaters: MapTheaterBrief[];
@@ -597,6 +601,7 @@ export type WenyouBridgeSandboxMessage =
 				activeMapId: string | null;
 				mapName: string | null;
 				theaterCount: number;
+				intentionallyEmpty?: true;
 				workspaceKey?: string;
 			};
 	  }

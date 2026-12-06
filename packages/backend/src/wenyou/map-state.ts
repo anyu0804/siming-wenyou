@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { lstat, mkdir, readdir, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
+import { WENYOU_ACTIVE_SANDBOX_PATH, WENYOU_EMPTY_SANDBOX_CONTENT } from "@percho/shared";
 import type {
 	CardinalSector,
 	MapBurgSummary,
@@ -1068,6 +1069,20 @@ function buildSnapshotSummary(
 	};
 }
 
+// A reserved active-file marker, not a loadable map or a user-exportable snapshot.
+function buildEmptySandboxSummary(relPath: string, sizeBytes: number, modifiedAt: number): MapSnapshotSummary {
+	return {
+		id: relPath,
+		name: basename(relPath, ".json"),
+		relPath,
+		format: "wenyou-project",
+		intentionallyEmpty: true,
+		theaters: [],
+		sizeBytes,
+		modifiedAt,
+	};
+}
+
 function selectTheater(snapshot: NormalizedMapSnapshot, theaterId?: string): NormalizedTheater {
 	if (theaterId && theaterId.trim().length > 0) {
 		const q = theaterId.trim().toLowerCase();
@@ -1225,6 +1240,10 @@ export async function listMapSnapshots(cwd: string): Promise<MapSnapshotSummary[
 				const abs = assertPathInsideWorkspace(cwd, normalized);
 				const [info, content] = await Promise.all([stat(abs), readFile(abs, "utf8")]);
 				if (!info.isFile()) continue;
+				if (normalized === WENYOU_ACTIVE_SANDBOX_PATH && content.trim() === WENYOU_EMPTY_SANDBOX_CONTENT) {
+					results.push(buildEmptySandboxSummary(normalized, info.size, info.mtimeMs));
+					continue;
+				}
 				const parsed = parseMapSnapshotContent(content, ext, basename(normalized, ext));
 				if (!parsed) continue;
 				results.push(buildSnapshotSummary(normalized, parsed, info.size, info.mtimeMs));
@@ -1351,10 +1370,6 @@ export async function saveMapSnapshot(
 	) {
 		throw new Error(`非法快照文件名（禁止路径穿越或包含目录分隔符）：${fileName}`);
 	}
-	const parsed = parseMapSnapshotContent(content, ".json", basename(rawName, ".json"));
-	if (!parsed || parsed.format !== "wenyou-project") {
-		throw new Error("保存失败：content 必须是合法的 wenyou-project JSON");
-	}
 	const stemRaw = rawName.toLowerCase().endsWith(".json") ? rawName.slice(0, -5) : rawName;
 	const safeStem = stemRaw
 		.replace(/[:*?"<>|]+/g, "-")
@@ -1366,6 +1381,11 @@ export async function saveMapSnapshot(
 		throw new Error(`非法快照文件名：${fileName}`);
 	}
 	const relPath = normalizeVaultPath(`05-沙盘与图集/${safeStem}.json`);
+	const intentionallyEmpty = relPath === WENYOU_ACTIVE_SANDBOX_PATH && content.trim() === WENYOU_EMPTY_SANDBOX_CONTENT;
+	const parsed = intentionallyEmpty ? null : parseMapSnapshotContent(content, ".json", basename(rawName, ".json"));
+	if (!intentionallyEmpty && parsed?.format !== "wenyou-project") {
+		throw new Error("保存失败：content 必须是合法的 wenyou-project JSON");
+	}
 	if (isPrivateVaultPath(relPath)) {
 		throw new Error("快照写入路径不得落入受限目录");
 	}
@@ -1402,7 +1422,9 @@ export async function saveMapSnapshot(
 			throw err;
 		}
 		const info = await stat(absPath);
-		return buildSnapshotSummary(relPath, parsed, info.size, info.mtimeMs);
+		return parsed
+			? buildSnapshotSummary(relPath, parsed, info.size, info.mtimeMs)
+			: buildEmptySandboxSummary(relPath, info.size, info.mtimeMs);
 	});
 }
 

@@ -932,3 +932,41 @@ test('http(s) 沙盘未收到合法宿主握手前禁止向 * 广播 autosave_pr
 
   bridge.destroy();
 });
+
+test('intentional clear sends durable empty state and discards an old in-flight autosave', async () => {
+  resetAppStore();
+  const { win, sent } = createMockWindow(true);
+  const map = parseWorkingMap(fixtureSource);
+  appStore.mapData = map;
+  appStore.mapId = map.source.mapId;
+  let releaseRead;
+  let pendingRead = false;
+  let empty = false;
+  const bridge = initMapBridge({
+    win, doc: null,
+    workspaceScope: 'ws-a',
+    listTheaters: async () => pendingRead ? await new Promise((resolve) => { releaseRead = resolve; }) : [],
+    readIntentionallyEmpty: async () => empty,
+  });
+  try {
+    await flushMicrotasks();
+    sent.length = 0;
+    pendingRead = true;
+    appStore.emit('project:autosaved');
+    assert.equal(typeof releaseRead, 'function');
+    pendingRead = false;
+    empty = true;
+    appStore.mapData = null;
+    appStore.mapId = '';
+    appStore.emit('map:cleared');
+    releaseRead([]);
+    await flushMicrotasks();
+    assert.equal(sent.some(({ message }) => message.type === 'autosave_project'), false);
+    const ready = sent.find(({ message }) => message.type === 'ready');
+    assert.equal(ready?.message.payload.activeMapId, null);
+    assert.equal(ready?.message.payload.intentionallyEmpty, true);
+  } finally {
+    bridge.destroy();
+    resetAppStore();
+  }
+});

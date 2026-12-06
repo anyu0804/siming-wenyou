@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { mkdir, readFile, lstat } from "node:fs/promises";
+import { join } from "node:path";
 import type {
 	RollingLedgerCategory,
 	RollingLedgerEntry,
@@ -19,6 +18,13 @@ import type {
 	WorldSettleOperation,
 	WorldStateDocument,
 } from "@percho/shared";
+
+import {
+	commitWorldFiles,
+	isMissingWorldFile,
+	withWorldFileLock,
+	type WorldFileWrite,
+} from "./world-state-transaction";
 
 export const WORLD_STATE_FILENAME = "world-state.json";
 
@@ -58,18 +64,6 @@ export function formatSignedDelta(delta: number): string {
 	const rounded = roundDecimal(delta);
 	if (rounded > 0) return `+${rounded}`;
 	return String(rounded);
-}
-
-async function atomicWriteUtf8(filePath: string, content: string): Promise<void> {
-	await mkdir(dirname(filePath), { recursive: true });
-	const tmp = `${filePath}.tmp-${randomUUID().slice(0, 8)}`;
-	try {
-		await writeFile(tmp, content, "utf8");
-		await rename(tmp, filePath);
-	} catch (err) {
-		await rm(tmp, { force: true }).catch(() => undefined);
-		throw err;
-	}
 }
 
 function normalizeEraSystems(raw: unknown): WorldEraSystem[] | undefined {
@@ -350,17 +344,16 @@ export interface WorldStateReadDiagnostic {
 
 export async function readWorldStateDiagnostic(cwd: string): Promise<WorldStateReadDiagnostic> {
 	const file = worldStatePath(cwd);
-	if (!existsSync(file)) {
-		return { exists: false, state: null };
-	}
 	try {
+		if (!(await lstat(file)).isFile()) throw new Error("world-state.json 不是普通文件");
 		const rawText = await readFile(file, "utf8");
-		const parsed = JSON.parse(rawText) as unknown;
+		const parsed = JSON.parse(rawText.replace(/^\uFEFF/, "")) as unknown;
 		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
 			return { exists: true, state: null, parseError: "world-state.json 根节点必须是 JSON 对象" };
 		}
 		return { exists: true, state: normalizeWorldStateDocument(parsed) };
 	} catch (error) {
+		if (isMissingWorldFile(error)) return { exists: false, state: null };
 		return {
 			exists: true,
 			state: null,
@@ -370,17 +363,32 @@ export async function readWorldStateDiagnostic(cwd: string): Promise<WorldStateR
 }
 
 export async function loadWorldState(cwd: string): Promise<WorldStateDocument | null> {
-	const diag = await readWorldStateDiagnostic(cwd);
-	return diag.state;
+	return (await readWorldStateDiagnostic(cwd)).state;
 }
 
-export async function saveWorldState(cwd: string, state: WorldStateDocument): Promise<void> {
+export async function loadWorldStateForWrite(cwd: string): Promise<WorldStateDocument | null> {
+	const diagnostic = await readWorldStateDiagnostic(cwd);
+	if (diagnostic.exists && !diagnostic.state) {
+		throw new Error(`world-state.json 无法读取或解析，已保留原文件：${diagnostic.parseError ?? "格式无效"}`);
+	}
+	return diagnostic.state;
+}
+
+export function serializeWorldState(state: WorldStateDocument): string {
 	const normalized = normalizeWorldStateDocument({
 		...state,
 		schemaVersion: 1,
 		updatedAt: state.updatedAt || new Date().toISOString(),
 	});
-	await atomicWriteUtf8(worldStatePath(cwd), `${JSON.stringify(normalized, null, 2)}\n`);
+	return `${JSON.stringify(normalized, null, 2)}\n`;
+}
+
+export async function saveWorldState(cwd: string, state: WorldStateDocument): Promise<void> {
+	await mkdir(cwd, { recursive: true });
+	await withWorldFileLock(cwd, async () => {
+		await loadWorldStateForWrite(cwd);
+		await commitWorldFiles(cwd, [{ key: "state", content: serializeWorldState(state) }]);
+	});
 }
 
 export interface UpsertWorldStatePatch {
@@ -403,7 +411,16 @@ export async function upsertWorldState(
 	patch: UpsertWorldStatePatch,
 	fallbackEra = "第一回合",
 ): Promise<WorldStateDocument> {
-	const existing = await loadWorldState(cwd);
+	await mkdir(cwd, { recursive: true });
+	return withWorldFileLock(cwd, () => upsertWorldStateLocked(cwd, patch, fallbackEra));
+}
+
+async function upsertWorldStateLocked(
+	cwd: string,
+	patch: UpsertWorldStatePatch,
+	fallbackEra: string,
+): Promise<WorldStateDocument> {
+	const existing = await loadWorldStateForWrite(cwd);
 	const now = new Date().toISOString();
 	const base: WorldStateDocument = existing
 		? structuredClone(existing)
@@ -533,13 +550,41 @@ export async function upsertWorldState(
 	}
 
 	base.updatedAt = now;
-	await saveWorldState(cwd, base);
-
+	const writes: WorldFileWrite[] = [{ key: "state", content: serializeWorldState(base) }];
 	if (patch.syncManifestEra !== false && patch.calendar?.currentEra?.trim()) {
-		await syncManifestCurrentEra(cwd, base.calendar.currentEra, now);
+		const manifest = await prepareManifestEraWrite(cwd, base.calendar.currentEra, now);
+		if (manifest) writes.push(manifest);
 	}
-
+	await commitWorldFiles(cwd, writes);
 	return base;
+}
+
+export async function prepareManifestEraWrite(
+	cwd: string,
+	currentEra: string,
+	updatedAt: string,
+): Promise<WorldFileWrite | null> {
+	const manifestFile = join(cwd, "manifest.json");
+	let text: string;
+	try {
+		if (!(await lstat(manifestFile)).isFile()) throw new Error("manifest.json 不是普通文件");
+		text = await readFile(manifestFile, "utf8");
+	} catch (error) {
+		if (isMissingWorldFile(error)) return null;
+		throw error;
+	}
+	const raw = JSON.parse(text.replace(/^\uFEFF/, "")) as Record<string, unknown> | null;
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("manifest.json 格式无效");
+	if (raw.currentEra === currentEra) return null;
+	raw.currentEra = currentEra;
+	raw.updatedAt = updatedAt;
+	if (Array.isArray(raw.branches) && raw.branches.length > 0) {
+		const first = raw.branches[0];
+		if (first && typeof first === "object" && !Array.isArray(first)) {
+			(first as Record<string, unknown>).currentEra = currentEra;
+		}
+	}
+	return { key: "manifest", content: `${JSON.stringify(raw, null, 2)}\n` };
 }
 
 export async function syncManifestCurrentEra(
@@ -547,24 +592,17 @@ export async function syncManifestCurrentEra(
 	currentEra: string,
 	updatedAt: string,
 ): Promise<void> {
-	const manifestFile = join(cwd, "manifest.json");
-	if (!existsSync(manifestFile)) return;
-	try {
-		const raw = JSON.parse(await readFile(manifestFile, "utf8")) as Record<string, unknown>;
-		if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
-		if (raw.currentEra === currentEra) return;
-		raw.currentEra = currentEra;
-		raw.updatedAt = updatedAt;
-		if (Array.isArray(raw.branches) && raw.branches.length > 0) {
-			const first = raw.branches[0];
-			if (first && typeof first === "object" && !Array.isArray(first)) {
-				(first as Record<string, unknown>).currentEra = currentEra;
-			}
-		}
-		await atomicWriteUtf8(manifestFile, `${JSON.stringify(raw, null, 2)}\n`);
-	} catch {
-		// manifest.json 无法解析时不阻断 world-state.json 落盘
-	}
+	if (
+		!(await lstat(cwd).catch((error) => {
+			if (isMissingWorldFile(error)) return null;
+			throw error;
+		}))
+	)
+		return;
+	await withWorldFileLock(cwd, async () => {
+		const write = await prepareManifestEraWrite(cwd, currentEra, updatedAt);
+		if (write) await commitWorldFiles(cwd, [write]);
+	});
 }
 
 // ---------- 零 eval 安全数学表达式求值器 ----------

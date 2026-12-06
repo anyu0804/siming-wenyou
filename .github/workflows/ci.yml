@@ -6,6 +6,13 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release_tag:
+        description: "When building a tag, require it to match the app version"
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -28,6 +35,18 @@ jobs:
         with:
           node-version: 22
           cache: npm
+
+      - name: Verify release tag matches application version
+        if: ${{ inputs.release_tag }}
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./packages/desktop/package.json').version")"
+          if [[ "$RELEASE_TAG" != "wenyou-v${VERSION}" ]]; then
+            echo "::error::The release tag does not match the desktop package version."
+            exit 1
+          fi
 
       - name: Setup Python 3.12
         uses: actions/setup-python@v5

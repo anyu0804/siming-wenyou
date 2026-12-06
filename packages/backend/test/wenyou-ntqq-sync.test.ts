@@ -19,6 +19,7 @@ import {
 	expandWindowsEnvVars,
 	extractQqUinFromDbDir,
 	loadKeyMapEntries,
+	NTQQ_PYTHON_PROBE,
 	parseSinceTimestampSeconds,
 	parseWindowsRegQueryOutput,
 	parseWindowsTasklistCsv,
@@ -43,10 +44,11 @@ function resolvePythonBin(): string {
 		candidates.push("python", "python3");
 	} else {
 		candidates.push("python3", "python");
+		if (process.platform === "linux" && existsSync("/usr/bin/python3")) candidates.push("/usr/bin/python3");
 	}
 
 	for (const bin of candidates) {
-		const probe = spawnSync(bin, ["-B", "-c", "import sqlite3; print(sqlite3.sqlite_version)"], {
+		const probe = spawnSync(bin, ["-I", "-B", "-c", NTQQ_PYTHON_PROBE, ASSETS_DIR], {
 			encoding: "utf8",
 			env: { ...process.env, PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" },
 		});
@@ -724,7 +726,7 @@ finally:
 			expect(status.missingReasons.some((r) => r.includes("可点「一键提取本机密钥」"))).toBe(false);
 			expect(status.pythonPath).toBeNull();
 			expect(status.missingReasons).toContain(
-				"未找到可用的 Python 3 运行时（可安装 Python 3，或直接使用 00-群聊收集/ 离线导入）",
+				"未找到可用的 Python 3 运行时（SQLite VFS 不兼容或运行时缺失，可尝试更换 Python 3，或使用 00-群聊收集/ 离线导入）",
 			);
 			expect(status.missingReasons.some((r) => r.includes("随包内置运行时缺失"))).toBe(false);
 			await expect(service.extractKey("10001")).rejects.toThrow(/仅支持 Windows/);
@@ -747,6 +749,55 @@ finally:
 			);
 		}
 	});
+
+	it.skipIf(process.platform === "win32")(
+		"拒绝可导入 sqlite3 但无法使用 VFS 的 Python，并继续尝试其他候选",
+		async () => {
+			const work = makeTempDir("wenyou-ntqq-vfs-probe-");
+			const incompatible = join(work, "incompatible-python");
+			writeFileSync(
+				incompatible,
+				[
+					"#!/bin/sh",
+					'case "$*" in',
+					"  *NtqqReadonlyVfs*) exit 1;;",
+					"esac",
+					'echo "$0"',
+					"echo 3.12.0",
+					"",
+				].join("\n"),
+				{ mode: 0o700 },
+			);
+			expect(spawnSync(incompatible, ["-c", "import sqlite3"]).status).toBe(0);
+
+			const rejected = new NtqqSyncService({
+				dataDir: join(work, "reject"),
+				assetsDir: ASSETS_DIR,
+				platform: "darwin",
+				homeDir: work,
+				env: { PATH: "", WENYOU_PYTHON: incompatible },
+				darwinPythonPaths: [],
+			});
+			const { status } = await rejected.getStatus();
+			expect(status.pythonPath).toBeNull();
+			expect(status.ready).toBe(false);
+			expect(status.missingReasons.some((reason) => reason.includes("离线导入"))).toBe(true);
+
+			const executable = spawnSync(PYTHON_BIN, ["-c", "import sys; print(sys.executable)"], {
+				encoding: "utf8",
+			}).stdout.trim();
+			expect(executable).toBeTruthy();
+			const fallback = new NtqqSyncService({
+				dataDir: join(work, "fallback"),
+				assetsDir: ASSETS_DIR,
+				platform: "darwin",
+				homeDir: work,
+				env: { ...process.env, WENYOU_PYTHON: incompatible },
+				darwinPythonPaths: [executable],
+			});
+			expect((await fallback.getStatus()).status.pythonPath).toBe(executable);
+		},
+	);
 
 	it("darwin 平台优先探测真实完整 Python 路径避开 Xcode stub，且 listGroups 缺密钥提示按平台区分", async () => {
 		const work = makeTempDir("wenyou-ntqq-mac-py-");
@@ -783,7 +834,11 @@ finally:
 			env: {},
 			darwinPythonPaths: [hbPy, fwPy],
 		});
-		expect(linuxCandidates.map((c) => c.bin)).toEqual(["python3", "python"]);
+		expect(linuxCandidates.map((c) => c.bin)).toEqual([
+			"python3",
+			"python",
+			...(existsSync("/usr/bin/python3") ? ["/usr/bin/python3"] : []),
+		]);
 
 		// 2. 端到端实测：PATH 为空时仍能通过 darwinPythonPaths 命中真实 Python 可执行文件
 		const pyExeRes = spawnSync(PYTHON_BIN, ["-B", "-c", "import sys; print(sys.executable)"], {
@@ -978,7 +1033,7 @@ finally:
 			assetsDir: ASSETS_DIR,
 			platform: "win32",
 			homeDir: fakeHome,
-			env: { ...process.env, PUBLIC: publicDir },
+			env: { ...process.env, WENYOU_PYTHON: PYTHON_BIN, PUBLIC: publicDir },
 		});
 
 		// 切到账号 A：ready=true 且 keyMatchedForCurrentDb=true，detectedAccounts 含两个账号且 B 排在前
@@ -1157,6 +1212,7 @@ if (pid === "1111") {
 			homeDir: fakeHome,
 			env: {
 				...process.env,
+				WENYOU_PYTHON: PYTHON_BIN,
 				PUBLIC: publicDir,
 				MOCK_CALLS_LOG: callsLogPath,
 				MOCK_STDIN_FLAG: stdinClosedFlagPath,
@@ -1377,7 +1433,12 @@ setInterval(() => {}, 60_000);
 			assetsDir: ASSETS_DIR,
 			platform: "win32",
 			homeDir: fakeHome,
-			env: { ...process.env, PUBLIC: publicDir, WENYOU_KEY_MAP: envKeyMapPath },
+			env: {
+				...process.env,
+				WENYOU_PYTHON: PYTHON_BIN,
+				PUBLIC: publicDir,
+				WENYOU_KEY_MAP: envKeyMapPath,
+			},
 			listQqPids: async () => [5555],
 			keyDumpCommand: { bin: process.execPath, prefixArgs: [stagedDumperPath] },
 			keyExtractAttemptTimeoutMs: 5_000,
@@ -1531,7 +1592,7 @@ setInterval(() => {}, 60_000);
 			assetsDir: ASSETS_DIR,
 			platform: "win32",
 			homeDir: fakeHome,
-			env: { ...process.env, PUBLIC: publicDir },
+			env: { ...process.env, WENYOU_PYTHON: PYTHON_BIN, PUBLIC: publicDir },
 		});
 		await service.initCampaign(campaignA, { worldTitle: "战役A", currentEra: "T1" });
 		await service.initCampaign(campaignB, { worldTitle: "战役B", currentEra: "T1" });

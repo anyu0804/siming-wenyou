@@ -105,6 +105,7 @@ describe("WenyouService 端到端领域闭环", () => {
 			"南楚前锋战船二十二艘与步卒水手一万一千人已进驻临河渡南岸新筑木栅水寨，但大型楼船受春汛水浅所限仍滞留广陵；经河阳镇斥候侦察检定与司历官正式裁定交叉核实，敌方主群宣称十万大军压境纯属心理威慑宣传。北周当下最忌自乱阵脚抽调白狼关朔北镇兵马冒险强渡，应以清源城为总枢收拢周边三县常平仓春粮八万石、沿济水北岸增筑烽燧三座，并按约交付河东官盐三万引以稳固西凉盟约。";
 		expect(longHeadline.length).toBeGreaterThan(160);
 
+		service.recordExposedPullWindow(root, pull1.unreportedMessages);
 		const pub = await service.publishBriefing({
 			cwd: root,
 			title: "景平六年春首次局势简报",
@@ -217,6 +218,7 @@ describe("WenyouService 端到端领域闭环", () => {
 		});
 		await ingestExternalMessages(root, recentItems);
 
+		service.recordExposedPullWindow(root, recentItems);
 		await service.publishBriefing({
 			cwd: root,
 			title: "中期简报",
@@ -313,6 +315,7 @@ describe("WenyouService 端到端领域闭环", () => {
 			{ sourceId: "m-3", groupId: "g1", groupName: "主群", sender: "丙", timestamp: "2026-11-26 10:02:00", text: "第三条" },
 		]);
 
+		service.recordExposedPullWindow(root, (await service.pullQq(root)).unreportedMessages);
 		const p1 = await service.publishBriefing({
 			cwd: root,
 			title: "首报",
@@ -460,6 +463,7 @@ describe("WenyouService 端到端领域闭环", () => {
 			title: "首报",
 			turnLabel: "T1",
 			headline: "首报覆盖无日期记录",
+			coveredSourceIds: ["g1-empty", "g1-timeonly"],
 			progressItems: [],
 			diplomacySummary: "平稳",
 			intelChecks: [],
@@ -698,19 +702,20 @@ describe("WenyouService 端到端领域闭环", () => {
 		// inferGroupMeta 去除首尾短横线
 		expect(inferGroupMeta("[主群] 战报.txt").groupId).toBe("主群-战报");
 
-		// 空拉取 recordExposedPullWindow(cwd, []) 不应写入空 Set 阻塞后续正常发布推进游标
+		// 空拉取没有暴露任何消息，发布简报不能自动消费历史积压
 		service.recordExposedPullWindow(root, []);
 		const pubAfterEmptyPull = await service.publishBriefing({
 			cwd: root,
-			title: "空窗口回退验证",
+			title: "空窗口不推进验证",
 			turnLabel: "T1",
-			headline: "验证空窗口不卡死游标",
+			headline: "验证空窗口不误推进游标",
 			progressItems: [],
 			diplomacySummary: "平稳",
 			intelChecks: [],
 			strategicJudgment: "正常推进",
 		});
-		expect(pubAfterEmptyPull.remainingUnreportedCount).toBe(0);
+		expect(pubAfterEmptyPull.advancedGroups).toEqual([]);
+		expect(pubAfterEmptyPull.remainingUnreportedCount).toBeGreaterThan(0);
 
 		// 拉取 PC QQ 日期在前 .txt：3 条完整消息，总攻时间： 08:30:00 未被误劈
 		const pcPull = await pullQqGroupsIncremental(root, "group-pc-1001");
@@ -777,6 +782,7 @@ describe("WenyouService 端到端领域闭环", () => {
 			title: "基线简报",
 			turnLabel: "T1",
 			headline: "已报至 d2",
+			advanceUpTo: [{ groupId: "g1", upToSourceId: "m-d2" }],
 			progressItems: [],
 			diplomacySummary: "稳",
 			intelChecks: [],

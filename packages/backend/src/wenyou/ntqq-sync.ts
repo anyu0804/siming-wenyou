@@ -1256,9 +1256,28 @@ export function buildPythonCandidates(
 	} else {
 		candidates.push({ bin: "python3", prefixArgs: [], bundled: false });
 		candidates.push({ bin: "python", prefixArgs: [], bundled: false });
+		// A virtualenv or standalone Python can shadow both names with an incompatible SQLite build.
+		if (platform === "linux" && env.PATH !== "" && existsSync("/usr/bin/python3")) {
+			candidates.push({ bin: "/usr/bin/python3", prefixArgs: [], bundled: false });
+		}
 	}
 	return candidates;
 }
+
+/** Check a named VFS through Python's SQLite connection, not merely the import or registration. */
+export const NTQQ_PYTHON_PROBE = [
+	"import sys, sqlite3",
+	"from contextlib import closing",
+	"if len(sys.argv) > 1:",
+	"    sys.path.insert(0, sys.argv[1])",
+	"    from ntqq_vfs import NtqqReadonlyVfs",
+	"    with closing(NtqqReadonlyVfs({})) as vfs:",
+	"        with closing(sqlite3.connect('file::memory:?vfs=' + vfs.vfs_name_str, uri=True)) as db:",
+	"            db.execute('SELECT 1').fetchone()",
+	"hasattr(sys.stdout, 'reconfigure') and sys.stdout.reconfigure(encoding='utf-8')",
+	"print(sys.executable)",
+	"print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')",
+].join("\n");
 
 async function detectPythonExecutable(
 	preferred?: string | null,
@@ -1268,6 +1287,7 @@ async function detectPythonExecutable(
 	const platform = options?.platform ?? process.platform;
 	const env = options?.env ?? process.env;
 	const candidates = buildPythonCandidates(preferred, assetsDir, options);
+	const vfsAssets = assetsDir && existsSync(join(assetsDir, "ntqq_vfs.py")) ? [assetsDir] : [];
 
 	const tried = new Set<string>();
 	for (const candidate of candidates) {
@@ -1277,12 +1297,7 @@ async function detectPythonExecutable(
 		try {
 			const res = await runCommandWithTimeout(
 				candidate.bin,
-				[
-					...candidate.prefixArgs,
-					"-B",
-					"-c",
-					"import sys, sqlite3; hasattr(sys.stdout, 'reconfigure') and sys.stdout.reconfigure(encoding='utf-8'); print(sys.executable); print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')",
-				],
+				[...candidate.prefixArgs, "-I", "-B", "-c", NTQQ_PYTHON_PROBE, ...vfsAssets],
 				{ timeoutMs: 5000, env },
 			);
 			if (res.exitCode === 0) {
@@ -1484,14 +1499,14 @@ export class NtqqSyncService {
 		config: NtqqLocalConfig,
 		assetsDir: string | null,
 	): Promise<{ path: string; version: string; bundled: boolean } | null> {
-		if (!config.pythonPath && this.cachedPython !== undefined) return this.cachedPython;
+		if (!config.pythonPath && assetsDir && this.cachedPython !== undefined) return this.cachedPython;
 		const found = await detectPythonExecutable(config.pythonPath, assetsDir, {
 			platform: this.currentPlatform,
 			homeDir: this.homeDirOverride,
 			env: this.envOverride,
 			darwinPythonPaths: this.darwinPythonPathsOverride,
 		});
-		if (!config.pythonPath) this.cachedPython = found;
+		if (!config.pythonPath && assetsDir) this.cachedPython = found;
 		return found;
 	}
 
@@ -1580,7 +1595,7 @@ export class NtqqSyncService {
 			env: this.envOverride,
 			keyMapEntries,
 		});
-		const pythonInfo = await this.resolvePython(config, assetsDir);
+		const pythonInfo = await this.resolvePython(config, assetsReady ? assetsDir : null);
 
 		const missingReasons: string[] = [];
 		if (legacyQqDetected && legacyDbPath) {
@@ -1625,8 +1640,8 @@ export class NtqqSyncService {
 		if (!pythonInfo) {
 			missingReasons.push(
 				platformSupported
-					? "未找到可用的 Python 3 运行时（随包内置运行时缺失且本机未安装 Python 3）"
-					: "未找到可用的 Python 3 运行时（可安装 Python 3，或直接使用 00-群聊收集/ 离线导入）",
+					? "未找到可用的 Python 3 运行时（SQLite VFS 不兼容或运行时缺失，请检查内置 Python 或重新安装）"
+					: "未找到可用的 Python 3 运行时（SQLite VFS 不兼容或运行时缺失，可尝试更换 Python 3，或使用 00-群聊收集/ 离线导入）",
 			);
 		}
 		if (!assetsReady) {

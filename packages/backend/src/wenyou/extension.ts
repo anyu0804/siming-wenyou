@@ -1007,7 +1007,7 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 						const workDir = ctx.cwd || cwd;
 						const [maps, snapshots] = await Promise.all([
 							service.listMaps(workDir),
-							service.listMapSnapshots(workDir),
+							service.listMapSnapshots(workDir).then((list) => list.filter((s) => !s.intentionallyEmpty)),
 						]);
 						const matchMap = (query?: string) => {
 							if (!query) return undefined;
@@ -1078,7 +1078,7 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 					parameters: inspectMapParams,
 					execute: async (_id, params, _sig, _upd, ctx) => {
 						const workDir = ctx.cwd || cwd;
-						const snapshots = await service.listMapSnapshots(workDir);
+						const snapshots = (await service.listMapSnapshots(workDir)).filter((s) => !s.intentionallyEmpty);
 						const resolveSnapshotPath = (query?: string): string | undefined => {
 							if (!query || !query.trim()) return undefined;
 							const q = query.trim().toLowerCase();

@@ -7,7 +7,10 @@ import {
 	type MapSnapshotSummary,
 	PIXI_SANDBOX_PRESET_URLS,
 	type SandboxProbeResult,
+	WENYOU_ACTIVE_SANDBOX_FILE,
+	WENYOU_ACTIVE_SANDBOX_PATH,
 	WENYOU_ASSET_PROTOCOL,
+	WENYOU_EMPTY_SANDBOX_CONTENT,
 	WENYOU_MAP_BRIDGE_PROTOCOL,
 	WENYOU_SANDBOX_PROTOCOL,
 	type WenyouBridgeHostMessage,
@@ -60,7 +63,34 @@ function isWenyouAssetUrl(url: string | null): url is string {
 }
 
 function isSandboxLoadableSnapshot(item: MapSnapshotSummary): boolean {
-	return item.format === "wenyou-project" || item.format === "fmg-map";
+	return !item.intentionallyEmpty && (item.format === "wenyou-project" || item.format === "fmg-map");
+}
+
+// A pending clear must outlive the iframe/panel that sent it, yet must not
+// overtake a later edit from a newly mounted panel for the same workspace.
+type RunSandboxAutosave = () => Promise<void>;
+const workspaceAutosaves = new Map<string, { queued?: RunSandboxAutosave }>();
+
+function queueSandboxAutosave(cwd: string, run: RunSandboxAutosave): void {
+	const existing = workspaceAutosaves.get(cwd);
+	if (existing) {
+		existing.queued = run;
+		return;
+	}
+	const slot: { queued?: RunSandboxAutosave } = {};
+	workspaceAutosaves.set(cwd, slot);
+	void (async () => {
+		let next: RunSandboxAutosave | undefined = run;
+		try {
+			while (next) {
+				await next();
+				next = slot.queued;
+				slot.queued = undefined;
+			}
+		} finally {
+			workspaceAutosaves.delete(cwd);
+		}
+	})();
 }
 
 function isStructuredMapPath(relPath: string): boolean {
@@ -716,7 +746,7 @@ export function AtlasComparePanel() {
 	const autoRestoreSeqRef = useRef(0);
 	const loadSnapshotSeqRef = useRef(0);
 	const pendingExportRef = useRef(false);
-	const pendingResetRef = useRef(false);
+	const pendingResetRef = useRef<string | null>(null);
 	const pendingSnapshotLoadRef = useRef<{ targetCwd: string | null; relPath: string } | null>(null);
 	const autoSwitchedSandboxWorldsRef = useRef<Set<string>>(new Set());
 	const pendingImageTheaterRef = useRef<{
@@ -728,8 +758,7 @@ export function AtlasComparePanel() {
 	} | null>(null);
 	const autoRestoredKeyRef = useRef<string | null>(null);
 	const silentAutoLoadRef = useRef(false);
-	const autosaveInFlightRef = useRef(false);
-	const queuedAutosaveRef = useRef<{ targetCwd: string; projectJson: string } | null>(null);
+	const intentionallyEmptyKeyRef = useRef<string | null>(null);
 	const bridgeTimerRef = useRef<number | null>(null);
 	const iframeRef = useRef<HTMLIFrameElement | null>(null);
 	const sandboxSessionKeyRef = useRef("");
@@ -754,7 +783,7 @@ export function AtlasComparePanel() {
 			bridgeTimerRef.current = window.setTimeout(() => {
 				bridgeTimerRef.current = null;
 				pendingExportRef.current = false;
-				pendingResetRef.current = false;
+				pendingResetRef.current = null;
 				setBridgeBusy(false);
 				setBridgeStatus(timeoutMessage);
 			}, 8000);
@@ -764,7 +793,7 @@ export function AtlasComparePanel() {
 
 	useEffect(() => clearBridgeTimer, [clearBridgeTimer]);
 
-	// 切换世界时立即清空全部跨世界桥接状态、在途队列与快照列表，防串档写盘或错乱展示
+	// 切换世界时清空桥接状态和快照列表；已确认的清空标记只写回原工作区。
 	useEffect(() => {
 		clearBridgeTimer();
 		worldGenRef.current += 1;
@@ -773,8 +802,8 @@ export function AtlasComparePanel() {
 		loadSnapshotSeqRef.current += 1;
 		pendingImageTheaterRef.current = null;
 		pendingSnapshotLoadRef.current = null;
-		pendingResetRef.current = false;
-		queuedAutosaveRef.current = null;
+		pendingResetRef.current = null;
+		intentionallyEmptyKeyRef.current = null;
 		pendingExportRef.current = false;
 		silentAutoLoadRef.current = false;
 		autoRestoredKeyRef.current = null;
@@ -802,7 +831,9 @@ export function AtlasComparePanel() {
 			return;
 		}
 		try {
-			const list = await getExecutionApi(targetCwd).wenyouListMapSnapshots({ cwd: targetCwd });
+			const list = (await getExecutionApi(targetCwd).wenyouListMapSnapshots({ cwd: targetCwd })).filter(
+				(s) => !s.intentionallyEmpty,
+			);
 			if (seq !== snapshotsSeqRef.current || cwdRef.current !== targetCwd) return;
 			setSnapshots(list);
 			setDiffFromPath((prev) =>
@@ -1219,37 +1250,31 @@ export function AtlasComparePanel() {
 	);
 
 	const flushAutosave = useCallback(
-		async (targetCwd: string, projectJson: string) => {
-			if (autosaveInFlightRef.current) {
-				queuedAutosaveRef.current = { targetCwd, projectJson };
-				return;
-			}
+		(targetCwd: string, projectJson: string) => {
+			const intentionallyEmpty = projectJson === WENYOU_EMPTY_SANDBOX_CONTENT;
 			const requestWorldGen = worldGenRef.current;
-			if (!mountedRef.current || cwdRef.current !== targetCwd) return;
-			autosaveInFlightRef.current = true;
-			try {
-				const saved = await getExecutionApi(targetCwd).wenyouSaveMapSnapshot({
-					cwd: targetCwd,
-					fileName: "active-sandbox.json",
-					content: projectJson,
-				});
-				if (mountedRef.current && cwdRef.current === targetCwd && worldGenRef.current === requestWorldGen) {
-					setBridgeStatus(`已自动同步至 ${saved.relPath}`);
-					void reloadSnapshots();
+			const isSameWorld = () =>
+				mountedRef.current && cwdRef.current === targetCwd && worldGenRef.current === requestWorldGen;
+			queueSandboxAutosave(targetCwd, async () => {
+				// Each accepted payload carries its already-validated destination.
+				// Navigation affects only status updates, never the destination or queue order.
+				try {
+					const saved = await getExecutionApi(targetCwd).wenyouSaveMapSnapshot({
+						cwd: targetCwd,
+						fileName: WENYOU_ACTIVE_SANDBOX_FILE,
+						content: projectJson,
+					});
+					if (isSameWorld()) {
+						setBridgeStatus(intentionallyEmpty ? "已清空并同步当前沙盘" : `已自动同步至 ${saved.relPath}`);
+						void reloadSnapshots();
+					}
+				} catch (err) {
+					if (isSameWorld()) {
+						const msg = err instanceof Error ? err.message : String(err);
+						setBridgeStatus(`自动同步失败：${msg}`);
+					}
 				}
-			} catch (err) {
-				if (mountedRef.current && cwdRef.current === targetCwd && worldGenRef.current === requestWorldGen) {
-					const msg = err instanceof Error ? err.message : String(err);
-					setBridgeStatus(`自动同步失败：${msg}`);
-				}
-			} finally {
-				autosaveInFlightRef.current = false;
-				const nextQueued = queuedAutosaveRef.current;
-				queuedAutosaveRef.current = null;
-				if (mountedRef.current && nextQueued && cwdRef.current === nextQueued.targetCwd) {
-					void flushAutosave(nextQueued.targetCwd, nextQueued.projectJson);
-				}
-			}
+			});
 		},
 		[reloadSnapshots],
 	);
@@ -1271,10 +1296,12 @@ export function AtlasComparePanel() {
 			try {
 				const list = await getExecutionApi(targetCwd).wenyouListMapSnapshots({ cwd: targetCwd });
 				if (isStale()) return;
+				// Deliberately empty is persisted separately from "no autosave yet".
+				if (list.some((s) => s.relPath === WENYOU_ACTIVE_SANDBOX_PATH && s.intentionallyEmpty)) return;
 				const activeFile = list.find(
 					(s) =>
 						s.format === "wenyou-project" &&
-						(s.relPath === "05-沙盘与图集/active-sandbox.json" || s.name === "active-sandbox"),
+						(s.relPath === WENYOU_ACTIVE_SANDBOX_PATH || s.name === "active-sandbox"),
 				);
 				const latestLoadable = [...list]
 					.filter(isSandboxLoadableSnapshot)
@@ -1379,39 +1406,22 @@ export function AtlasComparePanel() {
 		autoRestoredKeyRef.current = restoreKey;
 		pendingSnapshotLoadRef.current = null;
 		pendingImageTheaterRef.current = null;
-		pendingResetRef.current = true;
+		const requestId = `reset-${Date.now()}`;
+		pendingResetRef.current = requestId;
 		setBridgeBusy(true);
 		const ok = sendHostMessage({
 			protocol: WENYOU_MAP_BRIDGE_PROTOCOL,
 			type: "reset_sandbox",
-			requestId: `reset-${Date.now()}`,
+			requestId,
 		});
 		if (!ok) {
-			pendingResetRef.current = false;
+			pendingResetRef.current = null;
 			setBridgeBusy(false);
 			pushExtensionToast("warning", "沙盘尚未连接", "司命");
 			return;
 		}
 		setBridgeStatus("正在清空沙盘…");
 		armBridgeTimeout("清空沙盘超时，请稍后重试");
-		if (
-			localWorkspace &&
-			rawCwd &&
-			snapshots.some((s) => s.relPath === "05-沙盘与图集/active-sandbox.json")
-		) {
-			void getPi()
-				.wenyouTrashMapAssetDialog({
-					cwd: rawCwd,
-					relPath: "05-沙盘与图集/active-sandbox.json",
-					silent: true,
-				})
-				.then((res) => {
-					if (res?.trashed && mountedRef.current) {
-						void reloadSnapshots();
-					}
-				})
-				.catch(() => undefined);
-		}
 	};
 
 	useEffect(() => {
@@ -1443,18 +1453,39 @@ export function AtlasComparePanel() {
 				case "pong": {
 					setBridgeReady(true);
 					postBridgeContext(true);
+					const empty = data.payload.activeMapId === null;
+					let intentionalClear = empty && data.payload.intentionallyEmpty === true;
 					if (pendingResetRef.current && data.type === "ready") {
+						if (data.requestId !== pendingResetRef.current) break;
 						clearBridgeTimer();
-						pendingResetRef.current = false;
+						pendingResetRef.current = null;
 						setBridgeBusy(false);
-						setSelectionHint(null);
+						// Legacy external sandboxes respond with the matching id and an empty map.
+						intentionalClear ||= empty && !isBuiltinSandbox;
+						if (!intentionalClear) {
+							setBridgeStatus("清空沙盘失败：沙盘未确认已清空");
+							break;
+						}
+					}
+					if (data.type === "ready" && intentionalClear) {
+						// Cancel a restore already reading a file and supersede older queued saves.
+						autoRestoreSeqRef.current += 1;
 						autoRestoredKeyRef.current = restoreKey;
+						setSelectionHint(null);
 						setBridgeStatus("已清空当前沙盘");
-						pushExtensionToast("info", "已清空当前沙盘", "司命");
-						break;
+						if (cwd && matchesWorkspaceKey(data.payload.workspaceKey) && intentionallyEmptyKeyRef.current !== restoreKey) {
+							intentionallyEmptyKeyRef.current = restoreKey;
+							void flushAutosave(cwd, WENYOU_EMPTY_SANDBOX_CONTENT);
+						}
+					}
+					if (data.type === "ready" && !empty) {
+						// Non-empty startup is also a completed startup: a later empty update must not reload old data.
+						autoRestoredKeyRef.current = restoreKey;
+						autoRestoreSeqRef.current += 1;
+						intentionallyEmptyKeyRef.current = null;
 					}
 					const mapPart = data.payload.mapName ? ` · ${data.payload.mapName}` : "";
-					setBridgeStatus(`已握手 v${data.payload.version}${mapPart}`);
+					if (!intentionalClear) setBridgeStatus(`已握手 v${data.payload.version}${mapPart}`);
 					if (pendingImageTheaterRef.current) {
 						const req = pendingImageTheaterRef.current;
 						pendingImageTheaterRef.current = null;
@@ -1482,7 +1513,9 @@ export function AtlasComparePanel() {
 				}
 				case "context_acked": {
 					setBridgeReady(true);
-					setBridgeStatus(`上下文已确认（${data.payload.currentEra || overview?.currentEra || "当前"}）`);
+					if (!pendingResetRef.current && intentionallyEmptyKeyRef.current !== restoreKey) {
+						setBridgeStatus(`上下文已确认（${data.payload.currentEra || overview?.currentEra || "当前"}）`);
+					}
 					break;
 				}
 				case "project_loaded": {
@@ -1528,8 +1561,14 @@ export function AtlasComparePanel() {
 					break;
 				}
 				case "autosave_project": {
-					if (!cwd || !matchesWorkspaceKey(data.payload.workspaceKey)) break;
-					if (typeof data.payload.projectJson === "string" && data.payload.projectJson.length > 0) {
+					if (!cwd || !matchesWorkspaceKey(data.payload.workspaceKey) || intentionallyEmptyKeyRef.current === restoreKey) {
+						break;
+					}
+					if (
+						typeof data.payload.projectJson === "string" &&
+						data.payload.projectJson.length > 0 &&
+						data.payload.projectJson.trim() !== WENYOU_EMPTY_SANDBOX_CONTENT
+					) {
 						void flushAutosave(cwd, data.payload.projectJson);
 					}
 					break;
