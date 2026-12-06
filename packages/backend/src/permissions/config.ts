@@ -22,7 +22,7 @@ export interface PermissionConfig {
 const ACTIONS: ReadonlySet<string> = new Set(["allow", "ask", "deny"]);
 
 /** agent 自身权限/信任/凭证配置的文件名（默认规则自保护：改动这些文件必须确认） */
-const PROTECTED_FILES = ["permissions.json", "workspaces.json", "auth.json", "trust.json"] as const;
+export const PROTECTED_FILES = ["permissions.json", "workspaces.json", "auth.json", "trust.json"] as const;
 
 /**
  * 默认配置：宽松 + 高危兜底（coding agent 效率优先）。
@@ -133,10 +133,23 @@ export function mergeWithDefaults(config: Partial<PermissionConfig>): Permission
 	};
 }
 
-function isValidRule(rule: unknown): rule is PermissionRule {
-	if (typeof rule === "string") return ACTIONS.has(rule);
-	if (typeof rule !== "object" || rule === null || Array.isArray(rule)) return false;
-	return Object.values(rule).every((v) => typeof v === "string" && ACTIONS.has(v));
+/**
+ * 逐条清洗规则表：非法条目丢弃、合法条目保留。出现过非法条目时补一条置于首位的 `"*": "ask"`
+ * 兜底（后命中生效 → 排在后面的具体条目仍然优先）。绝不整表回落到默认的 allow（fail-closed）。
+ */
+function sanitizeRule(rule: unknown): PermissionRule | undefined {
+	if (typeof rule === "string") return ACTIONS.has(rule) ? (rule as PermissionAction) : undefined;
+	if (typeof rule !== "object" || rule === null || Array.isArray(rule)) return undefined;
+	const entries: Array<[string, PermissionAction]> = [];
+	let invalid = false;
+	for (const [pattern, value] of Object.entries(rule as Record<string, unknown>)) {
+		if (typeof value === "string" && ACTIONS.has(value)) entries.push([pattern, value as PermissionAction]);
+		else invalid = true;
+	}
+	// 用 fromEntries 建表：`__proto__` 这类键也要成为普通自有属性，不能经原型赋值被静默丢掉
+	const table = Object.fromEntries(entries) as Record<string, PermissionAction>;
+	if (!invalid) return table;
+	return table["*"] ? table : { "*": "ask", ...table };
 }
 
 function parseOutside(raw: unknown): PermissionOutside | undefined {
@@ -165,10 +178,12 @@ function parseConfig(raw: unknown): Partial<PermissionConfig> {
 		const rules: PermissionRules = {};
 		for (const [tool, rule] of Object.entries(input.rules)) {
 			if (tool === "*") {
-				if (typeof rule === "string" && ACTIONS.has(rule)) rules["*"] = rule as PermissionAction;
+				// 全局兜底的值非法时不能落回默认的 allow：fail-closed 为 ask
+				rules["*"] = typeof rule === "string" && ACTIONS.has(rule) ? (rule as PermissionAction) : "ask";
 				continue;
 			}
-			if (isValidRule(rule)) rules[tool] = rule;
+			const sanitized = sanitizeRule(rule);
+			if (sanitized) rules[tool] = sanitized;
 		}
 		result.rules = rules;
 	}

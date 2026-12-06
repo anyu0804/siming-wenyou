@@ -195,7 +195,8 @@ describe("permission-gate 扩展", () => {
 		const { call, confirms } = makeHarness(makeAgentDir(), true);
 		await expect(call("bash", { command: "rm -rf /etc/perm-x" })).resolves.toBeUndefined();
 		expect(confirms).toHaveLength(1);
-		expect(confirms[0].title).toBe("bash: rm -rf*");
+		// 破坏性命令的记忆键是整条命令（精确键），不再放大成 rm -rf* 前缀
+		expect(confirms[0].title).toBe("bash: rm -rf /etc/perm-x");
 		expect(confirms[0].message).toBe("rm -rf /etc/perm-x");
 	});
 
@@ -212,7 +213,8 @@ describe("permission-gate 扩展", () => {
 		expect(result).toMatchObject({ block: true });
 		expect((result as ToolCallEventResult).reason).toContain("denied");
 		expect(confirms).toHaveLength(1);
-		expect(confirms[0].title).toBe("bash: rm -rf*");
+		// 标题定位危险段：破坏性命令的记忆键是该段的整条精确命令
+		expect(confirms[0].title).toBe("bash: rm -rf /etc/xxx");
 		expect(confirms[0].message).toBe("cd /tmp && ls && rm -rf /etc/xxx");
 	});
 
@@ -270,7 +272,8 @@ describe("permission-gate 扩展", () => {
 			// 根目录过宽时降级为精确文件授权。
 			const expectedEscapeTitle =
 				dirname(escapePath) === sep ? `write: ${escapePath}` : `write: ${dirname(escapePath)}${sep}*`;
-			expect(confirms.map((c) => c.title)).toEqual(["edit: /etc/*", expectedEscapeTitle]);
+			// 界外路径统一 resolve 后再记忆：/etc 在 Windows 也 resolve 成盘符绝对路径
+			expect(confirms.map((c) => c.title)).toEqual([`edit: ${resolve("/etc")}${sep}*`, expectedEscapeTitle]);
 			// 不传 projectRoot → 无边界检查，任意路径放行
 			const open = makeHarness(dir, false);
 			await expect(open.call("edit", { path: "/etc/hosts" })).resolves.toBeUndefined();
@@ -332,16 +335,27 @@ describe("permission-gate 扩展", () => {
 			workspaceConfigPath(dir),
 			JSON.stringify({
 				version: 1,
-				projects: { [root]: { roots: [], allowed: ["bash: npm test*", "write: /safe/*"] } },
+				projects: {
+					[root]: { roots: [], allowed: ["bash: npm test*", `write: ${resolve("/safe")}${sep}*`] },
+				},
 			}),
 		);
 		const { call, confirms } = makeHarness(dir, false, { projectRoot: root });
-		// 记忆命中（含命令链切段：cd x && npm test 命中 bash: npm test*）
+		// 记忆命中：单段命令不再弹窗
 		await expect(call("bash", { command: "npm test" })).resolves.toBeUndefined();
-		await expect(call("bash", { command: "cd /tmp && npm test --watch" })).resolves.toBeUndefined();
+		// 逐段记忆：链里未被规则放行/记忆命中的段（cd /tmp）仍要确认，标题定位到该段
+		const chain = await call("bash", { command: "cd /tmp && npm test --watch" });
+		expect(chain).toMatchObject({ block: true });
+		expect((chain as ToolCallEventResult).reason).toContain("bash: cd*");
+		// 正例：整串被规则放行 + 每段都被规则或记忆放行的链不弹窗
+		writeFileSync(
+			join(dir, "permissions.json"),
+			JSON.stringify({ rules: { bash: { "*": "ask", "git *": "allow" } } }),
+		);
+		await expect(call("bash", { command: "git status && npm test --watch" })).resolves.toBeUndefined();
 		// 未记忆的模式仍确认
 		await expect(call("bash", { command: "npm run build" })).resolves.toMatchObject({ block: true });
-		expect(confirms).toHaveLength(1);
+		expect(confirms.map((c) => c.title)).toEqual(["bash: cd*", "bash: npm run*"]);
 		// 界外写命中目录前缀记忆 → 放行
 		await expect(call("write", { path: "/safe/notes.md" })).resolves.toBeUndefined();
 		// deny 规则不被记忆覆盖
@@ -523,8 +537,14 @@ describe("permission-gate 扩展", () => {
 		await expect(call("bash", { command: `rm -rf ${tmpRoot}/../etc/perm-test` })).resolves.toMatchObject({
 			block: true,
 		});
-		await expect(call("bash", { command: `rm -rf ${tmpRoot}/a /etc/b` })).resolves.toMatchObject({ block: true });
-		expect(confirms.map((c) => c.title)).toEqual(["bash: rm -rf*", "bash: rm -rf*"]);
+		await expect(call("bash", { command: `rm -rf ${tmpRoot}/a /etc/b` })).resolves.toMatchObject({
+			block: true,
+		});
+		// 破坏性命令的标题是整条精确命令（不再放大成 rm -rf* 前缀键）
+		expect(confirms.map((c) => c.title)).toEqual([
+			`bash: rm -rf ${tmpRoot}/../etc/perm-test`,
+			`bash: rm -rf ${tmpRoot}/a /etc/b`,
+		]);
 
 		// 项目内合法双点文件名 ..notes.md 不误判越界；Windows 下 /tmp 绝不免授权放行
 		const fixtureParent = fileURLToPath(
@@ -536,7 +556,9 @@ describe("permission-gate 扩展", () => {
 			const bound = makeHarness(makeAgentDir(), false, { projectRoot: proj });
 			await expect(bound.call("write", { path: join(proj, "..notes.md") })).resolves.toBeUndefined();
 			if (process.platform === "win32") {
-				await expect(bound.call("write", { path: "C:\\tmp\\evil.ts" })).resolves.toMatchObject({ block: true });
+				await expect(bound.call("write", { path: "C:\\tmp\\evil.ts" })).resolves.toMatchObject({
+					block: true,
+				});
 			}
 		} finally {
 			rmSync(proj, { recursive: true, force: true });
@@ -561,7 +583,11 @@ describe("permission-gate 扩展", () => {
 		await expect(call("bash", { command: `rm -rf ${resolve(tmpdir())}/x` })).resolves.toMatchObject({
 			block: true,
 		});
-		expect(confirms.map((c) => c.title)).toEqual([`write: ${resolve(tmpdir())}${sep}*`, "bash: rm -rf*"]);
+		// 破坏性命令的标题是整条精确命令（精确记忆键）
+		expect(confirms.map((c) => c.title)).toEqual([
+			`write: ${resolve(tmpdir())}${sep}*`,
+			`bash: rm -rf ${resolve(tmpdir())}/x`,
+		]);
 	});
 
 	it("outside.temporary=deny 收紧：tmp 写走确认（拒→block）；rm tmp 目标在求值层直接 block（deny 地板）", async () => {
@@ -606,6 +632,169 @@ describe("permission-gate 扩展", () => {
 		const atHome = makeHarness(makeAgentDir(), false, { cwd: homedir() });
 		await expect(atHome.call("bash", { command: "rm -rf sub/x" })).resolves.toMatchObject({ block: true });
 		expect(atHome.confirms).toHaveLength(1);
+	});
+
+	it("受保护文件地板：目录/前缀通配记忆键不可放行，精确键放行", async () => {
+		const dir = makeAgentDir();
+		const root = join(dir, "proj");
+		const dataDir = join(dir, "data");
+		mkdirSync(root, { recursive: true });
+		mkdirSync(dataDir, { recursive: true });
+		try {
+			const remember = (allowed: string[]) =>
+				writeFileSync(
+					workspaceConfigPath(dir),
+					JSON.stringify({ version: 1, projects: { [root]: { roots: [], allowed } } }),
+				);
+			const { call, confirms } = makeHarness(dir, false, { projectRoot: root });
+			// 目录前缀键盖不住受保护文件（大小写不敏感地板）：Permissions.JSON 仍确认，
+			// 标题是精确路径键（不再放大成目录前缀）
+			const protectedPath = join(dataDir, "Permissions.JSON");
+			remember([`write: ${dataDir}${sep}*`]);
+			await expect(call("write", { path: protectedPath })).resolves.toMatchObject({ block: true });
+			expect(confirms.map((c) => c.title)).toEqual([`write: ${protectedPath}`]);
+			// 精确路径键：用户明确允许过这个文件 → 不再弹窗
+			remember([`write: ${protectedPath}`]);
+			await expect(call("write", { path: protectedPath })).resolves.toBeUndefined();
+			// bash 前缀键 cat* 同样盖不住 auth.json：仍确认，标题是整条精确命令
+			remember(["bash: cat*"]);
+			await expect(call("bash", { command: "cat ~/.percho/agent/auth.json" })).resolves.toMatchObject({
+				block: true,
+			});
+			expect(confirms.map((c) => c.title)).toEqual([
+				`write: ${protectedPath}`,
+				"bash: cat ~/.percho/agent/auth.json",
+			]);
+			// 整条精确命令键：同一条命令不再弹窗（shell 自保护地板对精确记忆让位）
+			remember(["bash: cat ~/.percho/agent/auth.json"]);
+			await expect(call("bash", { command: "cat ~/.percho/agent/auth.json" })).resolves.toBeUndefined();
+			expect(confirms).toHaveLength(2);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("round 3/4 cd 守卫：builtin/引号/转义/command 与子 shell 形态的 cd 禁用 tmp 豁免（确认）；命令替换/引号内 cd 不禁用", async () => {
+		const dir = makeAgentDir();
+		// 沙箱 agent 目录本身在 tmpdir 下：projectRoot 在临时区内，rm 相对目标本可按其 resolve 豁免
+		const root = join(dir, "proj");
+		const { call, confirms } = makeHarness(dir, false, { projectRoot: root });
+		for (const command of [
+			"builtin cd / && rm -rf important",
+			'"cd" /x && rm -rf important',
+			"\\cd /x && rm -rf important",
+			"command cd /x && rm -rf important",
+		]) {
+			expect(await call("bash", { command }), command).toMatchObject({ block: true });
+		}
+		// 标题定位危险段：四条命令的确认标题都是 rm 段的精确键
+		expect(confirms.map((c) => c.title)).toEqual([
+			"bash: rm -rf important",
+			"bash: rm -rf important",
+			"bash: rm -rf important",
+			"bash: rm -rf important",
+		]);
+		// round 4：子 shell 里的 cd 管着同一括号组内其后的 rm，相对目标会按改后的 cwd 解析，不再豁免：
+		// 弹窗确认，标题定位括号组内的 rm 段（段文本带收尾的右括号）
+		await expect(call("bash", { command: "(cd sub && rm -rf important)" })).resolves.toMatchObject({
+			block: true,
+		});
+		// 命令替换与引号里的 cd 不改变外层 cwd：豁免照旧，不弹窗
+		await expect(call("bash", { command: 'git commit -m "a; cd b" && rm -rf important' })).resolves.toBeUndefined();
+		expect(confirms.map((c) => c.title)).toEqual([
+			"bash: rm -rf important",
+			"bash: rm -rf important",
+			"bash: rm -rf important",
+			"bash: rm -rf important",
+			"bash: rm -rf important)",
+		]);
+	});
+
+	it("round 4：载荷/包装链/source 里的 cd 禁用 tmp 豁免（确认）；deny 地板不被记忆掩盖", async () => {
+		const dir = makeAgentDir();
+		// 同上：沙箱 agent 目录本身在 tmpdir 下，projectRoot 在临时区内，rm 相对目标本可豁免
+		const root = join(dir, "proj");
+		const { call, confirms } = makeHarness(dir, false, { projectRoot: root });
+		// 内联载荷 / env -C 包装链 / source 脚本 / 子 shell 里的 cd：相对目标会按改后的 cwd 解析 → 确认
+		for (const command of [
+			'eval "cd / && rm -rf important"',
+			'bash -c "cd / && rm -rf important"',
+			"env -C /x rm -rf y",
+			"source ./env.sh && rm -rf build",
+			"(cd sub; rm -rf important)",
+		]) {
+			expect(await call("bash", { command }), command).toMatchObject({ block: true });
+		}
+		// 载荷 / 子进程没有 cd：豁免照旧，不弹窗
+		for (const command of [
+			'bash -c "rm -rf important"',
+			'eval "npm run build" && rm -rf important',
+			"bash script.sh && rm -rf important",
+			"echo $(cd sub && pwd) && rm -rf important",
+		]) {
+			expect(await call("bash", { command }), command).toBeUndefined();
+		}
+		// 标题定位危险段：五条确认的标题都是 rm 段的精确键（括号组内段文本带收尾右括号）
+		expect(confirms.map((c) => c.title)).toEqual([
+			"bash: rm -rf important",
+			"bash: rm -rf important",
+			"bash: rm -rf y",
+			"bash: rm -rf build",
+			"bash: rm -rf important)",
+		]);
+		// deny 地板不被记忆掩盖：temporary=deny 时 case 括号模式里的 rm 段在求值层收紧为 deny，
+		// 项目记忆（整条精确键）不能放行 deny —— 被规则 block，不弹窗
+		writeFileSync(join(dir, "permissions.json"), JSON.stringify({ outside: { temporary: "deny" } }));
+		writeFileSync(
+			workspaceConfigPath(dir),
+			JSON.stringify({
+				version: 1,
+				projects: { [root]: { roots: [], allowed: ["bash: rm -rf important"] } },
+			}),
+		);
+		const denied = await call("bash", { command: "case $1 in *) rm -rf important;; esac" });
+		expect(denied).toMatchObject({ block: true });
+		expect((denied as ToolCallEventResult).reason).toContain("permission rule");
+		expect(confirms).toHaveLength(5); // deny 不弹窗：确认数不变
+		// temporary=ask 时记忆照常生效（round 4：记忆只对 ask 松绑）：同一命令不再确认
+		writeFileSync(join(dir, "permissions.json"), JSON.stringify({ outside: { temporary: "ask" } }));
+		await expect(
+			call("bash", { command: "case $1 in *) rm -rf important;; esac" }),
+		).resolves.toBeUndefined();
+	});
+
+	it("round 5：{} 占位符 / parallel / case 分支 cd / 变量载荷的 rm 确认（标题定位危险段）；无害 fed 形态放行", async () => {
+		const dir = makeAgentDir();
+		// 同 round 3/4：沙箱 agent 目录本身在 tmpdir 下，projectRoot 在临时区内，rm 相对目标本可按其
+		// resolve 豁免；{} 的真实目标不在文本里、parallel 的操作数来自 stdin、case 分支与变量载荷里的
+		// cd 让真实 cwd 不可知 → 豁免失效，一律弹窗确认（confirmAnswer=false → block）
+		const root = join(dir, "proj");
+		const { call, confirms } = makeHarness(dir, false, { projectRoot: root });
+		for (const command of [
+			"xargs -I{} sh -c 'rm -rf {}'",
+			"printf /important | xargs -I{} sh -c 'cd / && rm -rf {}'",
+			"find . -exec sh -c 'rm -rf {}' \\;",
+			"xargs -I{} rm -rf {}",
+			"printf /important | parallel rm -rf",
+			"case 1 in a) echo esac;; (b) cd /;; esac; rm -rf important",
+			"x='cd /'; eval $x; rm -rf important",
+		]) {
+			expect(await call("bash", { command }), command).toMatchObject({ block: true });
+		}
+		// 标题定位危险段：占位符形态定位到含 {} 的 rm 段、parallel 定位到无操作数的 rm -rf、
+		// case 分支与变量载荷形态定位到 rm -rf important（豁免失效后的精确键）
+		expect(confirms.map((c) => c.title)).toEqual([
+			"bash: rm -rf {}",
+			"bash: rm -rf {}",
+			"bash: rm -rf {}",
+			"bash: rm -rf {}",
+			"bash: rm -rf",
+			"bash: rm -rf important",
+			"bash: rm -rf important",
+		]);
+		// 对照：无害 fed 形态（单文件 rm、无递归 flag）无结构化命中 → 放行，不弹窗
+		await expect(call("bash", { command: "printf x | xargs -0 -I{} rm {}" })).resolves.toBeUndefined();
+		expect(confirms).toHaveLength(7);
 	});
 });
 

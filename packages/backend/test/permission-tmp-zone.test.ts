@@ -176,4 +176,15 @@ describe("rmSegmentExempt（spec §5.3 边界语义表）", () => {
 		expect(rmSegmentExempt(`rm -rf ${TMP_ROOT}/x`, undefined)).toBe(true);
 		expect(rmSegmentExempt(`rm -rf ${TMP_ROOT}/x /etc/y`, undefined)).toBe(false);
 	});
+
+	it("round 5：{} 占位符不豁免（真实目标不在这段文本里）；普通相对目标在临时区 cwd 内照旧豁免", () => {
+		const tmp = resolve(tmpdir());
+		const base = join(tmp, "zcode-r5-proj");
+		// find -exec / xargs 的占位符：操作数供给发生在文本之外，无从证明落在临时区 → fail-safe 不豁免
+		expect(rmSegmentExempt("rm -rf {}", base)).toBe(false);
+		expect(rmSegmentExempt("rm -rf ./{} dir", base)).toBe(false);
+		// 对照：普通相对目标按 base resolve 后在临时区内 → 豁免；绝对 tmp 目标无 cwd 也可判
+		expect(rmSegmentExempt("rm -rf important", base)).toBe(true);
+		expect(rmSegmentExempt(`rm -rf ${tmp}/x`)).toBe(true);
+	});
 });

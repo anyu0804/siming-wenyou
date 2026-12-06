@@ -1,6 +1,8 @@
 import { homedir } from "node:os";
 import { dirname, parse, resolve, sep, win32 } from "node:path";
-import { collectBashCandidates } from "./bash-chain";
+import { collectBashCandidates, splitShellSegments } from "./bash-chain";
+import { PROTECTED_FILES } from "./config";
+import { structuralAction, structuralAsks } from "./destructive";
 
 /**
  * 逐工具权限规则求值 + 模式匹配 + 模式键建议（opencode 风格
@@ -51,6 +53,17 @@ function isShellTool(toolName: string): toolName is "bash" | "powershell" {
 }
 
 /**
+ * shell 类工具的等价匹配文本：空白归一（shell 会折叠连续空白，`rm  -rf` 与 `rm -rf` 同义）
+ * + 去空引号拼接/反转义（`jso''n` 与 `json` 是同一个文件）。非 shell 工具原样返回。
+ */
+export function shellMatchTexts(toolName: string, text: string): string[] {
+	if (!isShellTool(toolName)) return [text];
+	const collapsed = text.replace(/\s+/g, " ");
+	const canonical = collapsed.replace(/""|''/g, "").replace(/\\(.)/g, "$1");
+	return canonical === collapsed ? [collapsed] : [collapsed, canonical];
+}
+
+/**
  * 单段求值：默认值 → "*" 全局动作 → 工具动作 → 工具模式表（后命中覆盖）。
  * matchText 为 null（自定义工具无结构化匹配文本）时只吃工具名级动作与全局兜底。
  */
@@ -71,9 +84,13 @@ function evaluateSingle(
 		return toolRule as PermissionAction;
 	}
 	const caseInsensitive = toolName === "powershell";
-	if (typeof toolRule === "object" && matchText !== null) {
+	if (typeof toolRule === "object") {
+		// 模式表规则必须有可匹配文本：自定义 / MCP 工具没有结构化文本时整表不可判定，
+		// 回落兜底（缺省 ask）。绝不能落到全局 "*" 的 allow —— 写了收紧规则反而变成自动放行。
+		if (matchText === null) return fallback;
+		const texts = shellMatchTexts(toolName, matchText);
 		for (const [pattern, patternAction] of Object.entries(toolRule)) {
-			if (ACTIONS.has(patternAction) && matchPattern(pattern, matchText, caseInsensitive)) {
+			if (ACTIONS.has(patternAction) && texts.some((text) => matchPattern(pattern, text, caseInsensitive))) {
 				action = patternAction;
 			}
 		}
@@ -96,22 +113,42 @@ export function evaluateBashCommand(
 	fallback: PermissionAction = "ask",
 	segmentOverride?: (segment: string) => PermissionAction | null,
 	toolName: "bash" | "powershell" = "bash",
+	/** 记忆钩子（allowAlways）：只把候选的 ask 放宽为 allow；deny 不可覆盖 */
+	isRemembered?: (segment: string) => boolean,
 ): { action: PermissionAction; segment: string } {
 	// 从最松（allow）起步，候选结果各自已含 fallback，取最严者
 	let action: PermissionAction = "allow";
 	let segment = command;
-	for (const candidate of collectBashCandidates(command)) {
+	const consider = (candidate: string, memoryEligible: boolean) => {
 		let a = evaluateSingle(rules, toolName, candidate, fallback);
 		if (segmentOverride) {
 			const override = segmentOverride(candidate);
 			// deny 地板：改写只体现 temporary 分区动作，原 deny 永不被覆盖
 			if (override !== null && a !== "deny") a = override;
 		}
+		if (memoryEligible && a === "ask" && isRemembered?.(candidate)) a = "allow";
 		const priority = ACTION_PRIORITY[a];
 		if (priority > ACTION_PRIORITY[action] || (segmentOverride && priority === ACTION_PRIORITY[action])) {
 			action = a;
 			segment = candidate;
 		}
+	};
+	if (!isRemembered) {
+		for (const candidate of collectBashCandidates(command)) consider(candidate, false);
+	} else {
+		// 有记忆钩子：逐顶层段判定 —— 每一段（含其替换 / 包装载荷）都必须被规则放行或被记忆命中。
+		// 整串只吃规则不吃记忆：`npm test && sudo rm -rf /` 不能因为记得 `npm test*` 而整条放行。
+		const segments = splitShellSegments(command);
+		if (segments.length > 1) consider(command, false);
+		for (const part of segments)
+			for (const candidate of collectBashCandidates(part)) consider(candidate, true);
+	}
+	// 结构化高危兜底（token 级，见 destructive.ts）：包装前缀 / 绝对路径 / flag 缩写 / 链中管道绕过 glob 锚定的那批命令。
+	// 只收紧到 ask；临时区 rm 豁免照旧经 segmentOverride 生效；记忆不可覆盖。
+	const structural = structuralAction(command, toolName, segmentOverride, isRemembered);
+	if (structural && ACTION_PRIORITY[structural.action] > ACTION_PRIORITY[action]) {
+		action = structural.action;
+		segment = structural.segment;
 	}
 	return { action, segment };
 }
@@ -205,6 +242,83 @@ function pathToolPattern(toolName: string, path: string, home: string): string {
 	return `${toolName}: ${dir}${joinSep}*`;
 }
 
+/** 不做前缀记忆的破坏性命令（bash + powershell 名，统一小写比较） */
+export const NEVER_PREFIX_REMEMBER = new Set([
+	"rm",
+	"rmdir",
+	"rd",
+	"del",
+	"ri",
+	"remove-item",
+	"clear-disk",
+	"format-volume",
+	"clear-recyclebin",
+]);
+
+/** 无语义的命令包装前缀：判定「核心命令」时剥离（`sudo rm -rf x` / `env X=1 rm -rf x` 的核心都是 rm） */
+const WRAPPER_TOKENS = new Set([
+	"sudo",
+	"doas",
+	"command",
+	"env",
+	"nohup",
+	"time",
+	"exec",
+	"nice",
+	"ionice",
+	"stdbuf",
+	"builtin",
+]);
+
+/** 剥掉包装前缀（含 env 赋值 token）后的核心命令文本；仅 token 级近似，供记忆键的保守判定 */
+export function coreCommand(text: string): string {
+	const tokens = text.trim().split(/\s+/);
+	let i = 0;
+	while (i < tokens.length) {
+		const base = (tokens[i] ?? "").toLowerCase().replace(/^.*[\\/]/, "");
+		if (WRAPPER_TOKENS.has(base) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[i] ?? "")) i += 1;
+		else break;
+	}
+	return tokens.slice(i).join(" ");
+}
+
+/** 破坏性命令（剥包装后首 token 属删除 / 格式化家族） */
+export function isDestructiveCommand(text: string): boolean {
+	const first = coreCommand(text).split(/\s+/)[0] ?? "";
+	return NEVER_PREFIX_REMEMBER.has(first.replace(/^.*[\\/]/, "").toLowerCase());
+}
+
+/** agent 自身的权限 / 信任 / 凭证配置文件名（小写；与 config.ts 默认规则的自保护同源） */
+const PROTECTED_FILE_NAMES: ReadonlySet<string> = new Set(PROTECTED_FILES.map((name) => name.toLowerCase()));
+
+/**
+ * 文本是否触及受保护文件：shell 命令按归一后的子串（`Permissions.JSON`、`auth"".json` 都算），
+ * 路径工具按文件名，均不区分大小写（Windows / macOS 文件系统不区分大小写）。
+ */
+export function mentionsProtectedFile(toolName: string, text: string): boolean {
+	if (!isShellTool(toolName)) {
+		const name = text.split(/[\\/]/).pop() ?? "";
+		return PROTECTED_FILE_NAMES.has(name.toLowerCase());
+	}
+	return shellMatchTexts(toolName, text).some((variant) => {
+		const lower = variant.toLowerCase();
+		return [...PROTECTED_FILE_NAMES].some((name) => lower.includes(name));
+	});
+}
+
+/**
+ * 只允许精确记忆键（无通配）的文本：破坏性 / 结构化命中命令，以及触及受保护文件的调用。
+ * 目录前缀键、`rm -rf*` 这类通配键不得被放大成对它们的授权；
+ * 用户对同一条命令 / 同一个文件点过「总是允许」仍然生效。
+ */
+function exactOnlyKey(toolName: string, text: string): boolean {
+	return (
+		isDestructiveCommand(text) ||
+		(isShellTool(toolName) && structuralAsks(text, toolName).some((hit) => hit.exact)) ||
+		mentionsProtectedFile(toolName, text)
+	);
+}
+
 /** matchText 是文件路径的工具（路径目录化记忆；与 permission-extension 的边界检查工具集对应） */
 const PATH_PATTERN_TOOLS = new Set(["read", "edit", "write", "ls", "show_image"]);
 
@@ -219,6 +333,10 @@ export function suggestPattern(toolName: string, input: Record<string, unknown>)
 		const tokens = matchText.trim().split(/\s+/);
 		const first = tokens[0] ?? "";
 		const second = tokens[1] ?? "";
+		// 破坏性 / 结构化命中、受保护文件只记忆整条命令（空白归一后的精确键）：前缀键会把「删 ./build」
+		// 放大成「删任意路径」，目录前缀键会覆盖 agent 自身的权限 / 信任 / 凭证文件
+		if (exactOnlyKey(toolName, matchText))
+			return `${toolName}: ${shellMatchTexts(toolName, matchText)[0] ?? matchText.trim()}`;
 		if (first && /^(?:[a-zA-Z][a-zA-Z0-9-]*|-[a-zA-Z][a-zA-Z0-9-]*)$/.test(second)) {
 			return `${toolName}: ${first} ${second}*`;
 		}
@@ -226,6 +344,8 @@ export function suggestPattern(toolName: string, input: Record<string, unknown>)
 	}
 	if (matchText) {
 		if (PATH_PATTERN_TOOLS.has(toolName)) {
+			// 受保护文件只记精确路径键：目录前缀键不得覆盖 agent 自身的权限 / 信任 / 凭证文件
+			if (mentionsProtectedFile(toolName, matchText)) return `${toolName}: ${matchText}`;
 			return pathToolPattern(toolName, matchText, homedir());
 		}
 		return `${toolName}: ${matchText}`;
@@ -245,9 +365,24 @@ export function patternMatchesToolCall(pattern: string, toolName: string, matchT
 	if (pTool !== toolName) return false;
 	if (pText === null) return true;
 	if (matchText === null) return false;
-	if (isShellTool(toolName)) {
-		const caseInsensitive = toolName === "powershell";
-		return collectBashCandidates(matchText).some((c) => matchPattern(pText, c, caseInsensitive));
-	}
-	return matchPattern(pText, matchText);
+	// 与命令链求值同构（任一候选命中即算命中），但破坏性 / 受保护目标只认精确键（见 patternMatchesText）
+	if (isShellTool(toolName))
+		return collectBashCandidates(matchText).some((candidate) =>
+			patternMatchesText(pattern, toolName, candidate),
+		);
+	return patternMatchesText(pattern, toolName, matchText);
+}
+
+/** 单段文本与记忆键匹配（不展开命令链）；供逐段记忆判定与调用方复用 */
+export function patternMatchesText(pattern: string, toolName: string, text: string): boolean {
+	const idx = pattern.indexOf(": ");
+	const pTool = idx > 0 ? pattern.slice(0, idx) : pattern;
+	const pText = idx > 0 ? pattern.slice(idx + 2) : null;
+	if (pTool !== toolName) return false;
+	// 破坏性 / 结构化命中、受保护文件只认无通配的精确键：旧版记下的 `rm -rf*`、`bash: *`、目录前缀键
+	// 一律不生效（需重新确认一次）
+	const exactOnly = exactOnlyKey(toolName, text);
+	if (pText === null) return !exactOnly;
+	if (exactOnly && /[*?]/.test(pText)) return false;
+	return shellMatchTexts(toolName, text).some((t) => matchPattern(pText, t, toolName === "powershell"));
 }

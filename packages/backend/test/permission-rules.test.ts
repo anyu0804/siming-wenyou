@@ -62,9 +62,12 @@ describe("evaluateRules", () => {
 	});
 
 	it("自定义工具（matchText=null）只吃工具名级与全局规则", () => {
+		// 无模式表时：全局兜底与工具名级动作照常生效
 		expect(evaluateRules({ "*": "allow" }, "my_tool", null)).toBe("allow");
 		expect(evaluateRules({ "*": "allow", my_tool: "deny" }, "my_tool", null)).toBe("deny");
-		expect(evaluateRules({ "*": "allow", my_tool: { "x *": "deny" } }, "my_tool", null)).toBe("allow");
+		expect(evaluateRules({ "*": "ask", my_tool: "allow" }, "my_tool", null)).toBe("allow");
+		// 有模式表但无匹配文本：整表不可判定 → 回落兜底（缺省 ask），绝不落回全局 "*" 的 allow
+		expect(evaluateRules({ "*": "allow", my_tool: { "x *": "deny" } }, "my_tool", null)).toBe("ask");
 	});
 
 	it("默认配置：宽松 + 高危兜底", () => {
@@ -210,8 +213,10 @@ describe("matchTextFor / suggestPattern", () => {
 	it("bash 模式键取前两 token（子命令或 flag 形态）", () => {
 		expect(suggestPattern("bash", { command: "git status --porcelain" })).toBe("bash: git status*");
 		expect(suggestPattern("bash", { command: "npm run build" })).toBe("bash: npm run*");
-		expect(suggestPattern("bash", { command: "rm -rf /tmp" })).toBe("bash: rm -rf*");
-		expect(suggestPattern("bash", { command: "git clean -fd" })).toBe("bash: git clean*");
+		// 破坏性命令只记忆整条命令（精确键），不再放大成 rm -rf* 前缀
+		expect(suggestPattern("bash", { command: "rm -rf /tmp" })).toBe("bash: rm -rf /tmp");
+		// git clean 带 -f 同属结构化破坏性命中 → 同样只记整条命令
+		expect(suggestPattern("bash", { command: "git clean -fd" })).toBe("bash: git clean -fd");
 		expect(suggestPattern("bash", { command: "ls /tmp" })).toBe("bash: ls*");
 		expect(suggestPattern("bash", { command: "ls" })).toBe("bash: ls*");
 	});
@@ -305,13 +310,17 @@ describe("配置读写", () => {
 		const dir = makeAgentDir();
 		writeFileSync(
 			join(dir, "permissions.json"),
-			JSON.stringify({ enabled: false, rules: { bash: "maybe", edit: { "x *": "yolo" }, read: "deny" } }),
+			JSON.stringify({
+				enabled: false,
+				rules: { bash: "maybe", edit: { "x *": "yolo", "y *": "allow" }, read: "deny" },
+			}),
 		);
 		const config = loadPermissionConfig(dir);
 		expect(config.enabled).toBe(false);
+		// 非法工具级动作整条丢弃 → 回落默认表
 		expect(config.rules.bash).toEqual(DEFAULT_PERMISSION_CONFIG.rules.bash);
-		// 非法的 edit 规则被丢弃后回落到默认的自保护规则表（不再是 undefined）
-		expect(config.rules.edit).toEqual(DEFAULT_PERMISSION_CONFIG.rules.edit);
+		// 模式表逐条清洗：非法条目丢弃、合法条目保留；出现过非法条目 → 补一条置于首位的 "*": "ask"（fail-closed）
+		expect(config.rules.edit).toEqual({ "*": "ask", "y *": "allow" });
 		expect(config.rules.read).toBe("deny");
 	});
 

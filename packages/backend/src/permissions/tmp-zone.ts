@@ -137,6 +137,8 @@ export function rmSegmentExempt(segment: string, cwd?: string): boolean {
 		paths.push(token);
 	}
 	if (paths.length === 0) return false;
+	// 占位符（find -exec / xargs 的 `{}`）的真实目标不在这段文本里，无从证明落在临时区 → 不豁免（fail-safe）
+	if (paths.some((p) => p.text.includes("{}"))) return false;
 	if (cwd === undefined && paths.some((p) => !isAbsolute(p.text))) return false;
 	return paths.every((token) => {
 		const literal = isGlobToken(token) ? dirname(token.text) : token.text;

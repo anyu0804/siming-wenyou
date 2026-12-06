@@ -15,7 +15,9 @@ import {
 } from ".";
 import { applyToolAnnotationsRule } from "./annotations";
 import { type PermissionAuditEntry, PermissionAuditLog, permissionAuditPath } from "./audit";
+import { changesCwd as commandChangesCwd } from "./destructive";
 import type { PermissionRequestMeta } from "./gate";
+import { mentionsProtectedFile, patternMatchesText } from "./pattern";
 import { isPathInsideRoot, isRmSegment, isTemporaryPath, rmSegmentExempt } from "./tmp-zone";
 
 const log = createLogger("permission-gate");
@@ -98,13 +100,31 @@ export function makePermissionGateExtension(
 				const base: string | undefined = projectRoot ?? ctx.cwd;
 				// bash / powershell 单次求值同时拿到命中段（弹窗标题定位用）；段豁免钩子（②'）：rm 家族且
 				// 全目标在临时区 → outside.temporary（默认 allow 跳过 rm 兜底；deny 永不被覆盖，在钩子内保证）
+				// 链里有 cd / pushd / popd 时相对目标的真实 cwd 不可知（`cd / && rm -rf x`）：一律不豁免。
+				// 按切段后各段的核心命令判断（changesCwd）：引号里的 `cd`（`git commit -m "a; cd b"`）不改变 cwd，不算
+				const changesCwd = matchText !== null && commandChangesCwd(matchText);
 				const rmExempt = (segment: string): PermissionAction | null =>
-					isRmSegment(segment) && rmSegmentExempt(segment, base) ? config.outside.temporary : null;
+					changesCwd
+						? null
+						: isRmSegment(segment) && rmSegmentExempt(segment, base)
+							? config.outside.temporary
+							: null;
 				const shellTool =
 					event.toolName === "bash" || event.toolName === "powershell" ? event.toolName : null;
+				// 项目记忆（allowAlways 持久化）：shell 类逐段判定，每段都要被规则放行或记忆命中
+				const remembered =
+					projectRoot && shellTool ? (loadWorkspaces().projects[projectRoot]?.allowed ?? []) : [];
+				const isRemembered =
+					remembered.length > 0
+						? (candidate: string) =>
+								// 破坏性命令 / 受保护文件只认精确键：由 patternMatchesText 统一把关
+								remembered.some((pattern) =>
+									patternMatchesText(pattern, shellTool as "bash" | "powershell", candidate),
+								)
+						: undefined;
 				const bashResult =
 					shellTool && matchText
-						? evaluateBashCommand(config.rules, matchText, "ask", rmExempt, shellTool)
+						? evaluateBashCommand(config.rules, matchText, "ask", rmExempt, shellTool, isRemembered)
 						: null;
 				let action: PermissionAction = bashResult
 					? bashResult.action
@@ -147,12 +167,21 @@ export function makePermissionGateExtension(
 				if (isPath && matchText) {
 					// 绝对路径直接用；相对按 base resolve；无 base 无从判定（保持原样，不进任一地理分支）
 					const abs = isAbsolute(matchText)
-						? matchText
+						? resolve(matchText)
 						: base !== undefined
 							? resolve(base, matchText)
 							: null;
 					// ②' 临时区优先：绝对地理概念（projectRoot 在临时区内也按 tmp 语义，spec §2 边界澄清）；
 					// 沿用守卫——只在 action=allow 时改写（deny ① 已返回，显式 ask 规则不被放松）
+					// 自保护：Windows / macOS 文件系统不区分大小写，Permissions.JSON 与 permissions.json 是同一个文件；
+					// 默认规则表里的尾缀模式对 edit/write 是大小写敏感匹配，这里补一道不区分大小写的地板（读工具不拦）
+					if (
+						abs &&
+						!READ_TOOLS.has(event.toolName) &&
+						mentionsProtectedFile(event.toolName, abs) &&
+						action === "allow"
+					)
+						action = "ask";
 					if (abs !== null && isTemporaryPath(abs)) {
 						patternText = abs;
 						if (action === "allow") {
@@ -175,11 +204,20 @@ export function makePermissionGateExtension(
 					}
 				}
 
+				// 自保护地板（shell）：规则表的 *permissions.json* 对 bash 是大小写敏感匹配，且逐段记忆不得越过自保护
+				if (
+					shellTool &&
+					matchText &&
+					action === "allow" &&
+					mentionsProtectedFile(shellTool, matchText) &&
+					!isRemembered?.(matchText)
+				)
+					action = "ask";
 				if (action === "allow") return;
 
 				// 项目级记忆（allowAlways 持久化）：ask 可被覆盖，deny 已在上面返回；
 				// 无匹配文本的自定义工具也可命中工具名级记忆（patternMatchesToolCall 对 null 宽容）
-				if (projectRoot) {
+				if (projectRoot && !shellTool) {
 					const allowed = loadWorkspaces().projects[projectRoot]?.allowed ?? [];
 					if (allowed.some((pattern) => patternMatchesToolCall(pattern, event.toolName, patternText))) {
 						return;
