@@ -1,7 +1,7 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, constants, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 import type {
 	ExtensionAPI,
 	ExtensionContext,
@@ -18,6 +18,11 @@ import { evaluateRules, matchTextFor, suggestPattern } from "../src/permissions/
 import { hasUsableWindowsBash, resolveSessionTools, resolveSubagentTools } from "../src/shell-fallback";
 import { resolveChannelProject } from "../src/tools/channels/project";
 import { type SubagentPolicy, subagentBoundaryViolation } from "../src/tools/subagent/policy";
+
+vi.mock("node:fs", async (importOriginal) => {
+	const fs = await importOriginal<typeof import("node:fs")>();
+	return { ...fs, accessSync: vi.fn(fs.accessSync) };
+});
 
 type ToolCallHandler = ExtensionHandler<ToolCallEvent, ToolCallEventResult>;
 
@@ -146,20 +151,12 @@ describe("Windows bash fallback to built-in powershell tool", () => {
 		).toBeUndefined();
 	});
 
-	it("检测到 Git Bash / PATH 中的 bash.exe / 有效 customShellPath 或非 Windows 时保持默认 bash", () => {
+	it("检测到 Git Bash / PATH 中的 bash.exe / 有效 customShellPath 或非 Windows 时保持默认 bash", async () => {
 		const pf = join(root, "PF");
 		const gitBashDir = join(pf, "Git", "bin");
 		mkdirSync(gitBashDir, { recursive: true });
 		const gitBash = join(gitBashDir, "bash.exe");
 		writeFileSync(gitBash, "stub");
-
-		const envWithGitBash: NodeJS.ProcessEnv = { ProgramFiles: pf, PATH: "" };
-		expect(hasUsableWindowsBash(undefined, envWithGitBash, "win32")).toBe(true);
-		expect(resolveSessionTools({ env: envWithGitBash, platform: "win32" })).toBeUndefined();
-		expect(resolveSubagentTools(["read", "bash"], { env: envWithGitBash, platform: "win32" })).toEqual([
-			"read",
-			"bash",
-		]);
 
 		// PATH 中存在（含引号包裹路径）也可识别
 		const customBin = join(root, "msys-bin");
@@ -169,7 +166,37 @@ describe("Windows bash fallback to built-in powershell tool", () => {
 			ProgramFiles: join(root, "none"),
 			PATH: `;"${customBin}";`,
 		};
-		expect(hasUsableWindowsBash(undefined, envWithPathBash, "win32")).toBe(true);
+
+		const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
+		const windowsFixtures = new Map([
+			[win32.join(pf, "Git", "bin", "bash.exe"), gitBash],
+			[win32.join(customBin, "bash.exe"), join(customBin, "bash.exe")],
+		]);
+		const envWithGitBash: NodeJS.ProcessEnv = { ProgramFiles: pf, PATH: "" };
+
+		// Keep the native filesystem probe on Windows. On POSIX, map only the
+		// exact paths that a real Windows filesystem would resolve to these fixtures.
+		vi.mocked(accessSync).withImplementation(
+			(candidate, mode) => {
+				const fixture =
+					process.platform !== "win32" && typeof candidate === "string"
+						? windowsFixtures.get(candidate)
+						: undefined;
+				fs.accessSync(fixture ?? candidate, mode);
+			},
+			() => {
+				expect(hasUsableWindowsBash(undefined, envWithGitBash, "win32")).toBe(true);
+				expect(resolveSessionTools({ env: envWithGitBash, platform: "win32" })).toBeUndefined();
+				expect(resolveSubagentTools(["read", "bash"], { env: envWithGitBash, platform: "win32" })).toEqual([
+					"read",
+					"bash",
+				]);
+				expect(hasUsableWindowsBash(undefined, envWithPathBash, "win32")).toBe(true);
+				for (const candidate of windowsFixtures.keys()) {
+					expect(accessSync).toHaveBeenCalledWith(candidate, constants.F_OK);
+				}
+			},
+		);
 
 		// 显式 customShellPath 存在 → true；不存在 → false（即使 ProgramFiles 有 bash）
 		const customShell = join(root, "custom-bash.exe");
