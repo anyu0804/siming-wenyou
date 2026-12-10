@@ -2,13 +2,13 @@ appId: io.github.anyu.wenyou-pro
 productName: Siming
 copyright: "Copyright © 2026 安钰 (Based on Percho MIT)"
 extraMetadata:
-  version: 0.3.3
+  version: 0.3.4
   releaseChannel: stable
   productName: Siming
   disableAutoUpdate: true
 afterPack: scripts/after-pack.cjs
 directories:
-  output: ../../dist/siming-0.3.3-win-x64/raw
+  output: ../../dist/siming-0.3.4-win-x64/raw
 files:
   - out/**
   - package.json

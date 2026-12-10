@@ -378,10 +378,28 @@ export async function createImageTheaterFromBridge(
   }
 }
 
-export function initTheaterSwitcher(root: HTMLElement): void {
+export function initTheaterSwitcher(root: HTMLElement): HTMLElement {
+  const header = document.createElement('div');
+  header.id = 'wenyou-sandbox-header';
+  header.style.cssText = 'position:fixed;top:12px;left:282px;right:296px;z-index:100;display:grid;gap:6px;min-width:0;';
+  const tools = document.createElement('div');
+  const layout = document.createElement('style');
+  layout.textContent = `
+    #wenyou-sandbox-header { z-index:100; }
+    @media (max-width: 940px) {
+      #wenyou-sandbox-header { left:12px !important; right:12px !important; }
+      #wenyou-brush-panel, #tactical-toolbar-panel {
+        top:var(--wenyou-sandbox-toolbar-bottom, 110px) !important;
+        max-width:calc(50vw - 22px);
+        max-height:calc(100vh - var(--wenyou-sandbox-toolbar-bottom, 110px) - 16px);
+      }
+    }
+  `;
+  root.append(layout, header);
+
   const bar = document.createElement('div');
   bar.id = 'wenyou-theater-bar';
-  bar.style.cssText = 'position:fixed;top:12px;left:282px;right:296px;z-index:100;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 12px;background:#0f172aee;border:1px solid #475569;border-radius:8px;font-size:12px;';
+  bar.style.cssText = 'display:flex;min-width:0;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 12px;background:#0f172aee;border:1px solid #475569;border-radius:8px;font-size:12px;';
   const label = document.createElement('label');
   label.textContent = '战区';
   label.htmlFor = 'theater-select';
@@ -438,7 +456,12 @@ export function initTheaterSwitcher(root: HTMLElement): void {
   status.textContent = appStore.mapData === null ? '空沙盘：点击「导入 .map」或「导入图片建图」，也可直接拖入文件开始' : '可将 .map、工程 .json 或图片拖入窗口';
   bar.append(label, select, open, openImage, remove, save, download, exportProject, importProject, input, imageInput, projectInput, status);
   bar.addEventListener('pointerdown', () => setInputOwner('map'));
-  root.appendChild(bar);
+  header.append(bar, tools);
+  // The height depends on the pane width and text wrapping, not a fixed pixel row.
+  const syncToolbarBottom = () => root.style.setProperty('--wenyou-sandbox-toolbar-bottom',
+    (Math.ceil(header.getBoundingClientRect().bottom) + 8) + 'px');
+  new ResizeObserver(syncToolbarBottom).observe(header);
+  syncToolbarBottom();
 
   const blocker = document.createElement('div');
   blocker.style.cssText = 'position:fixed;inset:0;z-index:10001;background:#0d131a66;cursor:progress;display:none;';
@@ -1012,4 +1035,5 @@ export function initTheaterSwitcher(root: HTMLElement): void {
       if (statusText !== undefined) status.textContent = statusText;
     },
   };
+  return tools;
 }

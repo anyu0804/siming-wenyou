@@ -30,7 +30,7 @@ function ensureBattlePanelStyles(): void {
   style.textContent = `
     #battle-panel {
       position: fixed;
-      top: 110px;
+      top: max(110px, var(--wenyou-sandbox-toolbar-bottom, 0px));
       right: 14px;
       bottom: 20px;
       width: min(640px, 78vw);
@@ -369,7 +369,7 @@ function ensureBattlePanelStyles(): void {
   document.head.appendChild(style);
 }
 
-export function initBattlePanel(root: HTMLElement, canvas: HTMLCanvasElement, world: Container): void {
+export function initBattlePanel(root: HTMLElement, canvas: HTMLCanvasElement, world: Container, toolbar: HTMLElement = root): void {
   const layer = new Container();
   layer.label = 'battle-runtime';
   layer.visible = false;
@@ -380,8 +380,9 @@ export function initBattlePanel(root: HTMLElement, canvas: HTMLCanvasElement, wo
 
   const entry = document.createElement('button');
   entry.id = 'battle-open';
+  entry.type = 'button';
   entry.textContent = '战役';
-  entry.style.cssText = 'position:fixed;top:76px;left:282px;z-index:110;padding:8px 18px;background:linear-gradient(135deg,#0284c7 0%,#0369a1 100%);color:white;border:1px solid #38bdf8;border-radius:7px;cursor:pointer;font-weight:600;box-shadow:0 2px 6px rgba(0,0,0,0.3);';
+  entry.style.cssText = 'padding:5px 12px;white-space:nowrap;background:linear-gradient(135deg,#0284c7 0%,#0369a1 100%);color:white;border:1px solid #38bdf8;border-radius:7px;cursor:pointer;font-weight:600;box-shadow:0 2px 6px rgba(0,0,0,0.3);';
   const panel = document.createElement('section');
   panel.id = 'battle-panel';
   panel.hidden = true;
@@ -599,7 +600,8 @@ export function initBattlePanel(root: HTMLElement, canvas: HTMLCanvasElement, wo
     <div id="battle-orbat-mount" hidden style="height:620px"></div>`;
   entry.addEventListener('pointerdown', () => setInputOwner('map'));
   panel.addEventListener('pointerdown', () => setInputOwner('map'));
-  root.append(entry, panel);
+  toolbar.append(entry);
+  root.append(panel);
   const el = <T extends HTMLElement>(id: string): T => panel.querySelector<T>(`#${id}`)!;
   const input = (id: string): HTMLInputElement => el<HTMLInputElement>(id);
   const select = (id: string): HTMLSelectElement => el<HTMLSelectElement>(id);

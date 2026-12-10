@@ -233,9 +233,9 @@ async function bootstrap() {
   const ignoreCache = sessionStorage.getItem('wenyou-ignore-cache') === '1';
   sessionStorage.removeItem('wenyou-ignore-cache');
   await restoreInitialTheater(ignoreCache);
-  initGarrisonLayer(app.canvas, rootEl);
-  initBattlePanel(rootEl, app.canvas, worldViewport);
-  initTheaterSwitcher(rootEl);
+  const toolsRow = initTheaterSwitcher(rootEl);
+  const { toolbar } = initGarrisonLayer(app.canvas, toolsRow);
+  initBattlePanel(rootEl, app.canvas, worldViewport, toolbar);
   window.removeEventListener('message', captureEarlyBridgeMessage);
   initMapBridge({ earlyMessages: earlyBridgeMessages });
   fitViewport();
