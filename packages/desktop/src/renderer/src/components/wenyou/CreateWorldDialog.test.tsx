@@ -29,6 +29,8 @@ const piMocks = vi.hoisted(() => ({
 	wenyouNtqqSyncCampaign: vi.fn<
 		(args: { cwd: string; groupId?: string; limit?: number; force?: boolean; since?: string }) => Promise<NtqqSyncCampaignResult>
 	>(),
+	wenyouPickChatExport: vi.fn<() => Promise<{ id: string; name: string; preview: string } | null>>(),
+	wenyouStageChatExport: vi.fn<(args: { cwd: string; id: string }) => Promise<void>>(),
 	pickDirectory: vi.fn<() => Promise<string | null>>(),
 }));
 
@@ -316,6 +318,97 @@ afterEach(async () => {
 });
 
 describe("CreateWorldDialog", () => {
+	it("导入入口可展开手机备份指引，明确先在电脑 QQ 验证旧消息", async () => {
+		await act(async () => root.render(<CreateWorldDialog />));
+		const details = document.querySelector("details");
+		expect(details?.open).toBe(false);
+		expect(details?.querySelector("summary")?.textContent).toContain("记录只在手机上");
+		await act(async () => (details?.querySelector("summary") as HTMLElement).click());
+		expect(details?.open).toBe(true);
+		expect(details?.textContent).toContain("只有手机里才有的旧消息");
+		expect(details?.textContent).toContain("司命不能直接打开 QQ 的备份包");
+	});
+
+	it("选择已导出文件可先预览，确认才导入，且不调用本机直读或模型", async () => {
+		piMocks.wenyouPickChatExport.mockResolvedValueOnce({
+			id: "fixture-ticket", name: "示例主群.txt", preview: "示例主持：第一回合开始。",
+		});
+		piMocks.wenyouStageChatExport.mockResolvedValueOnce(undefined);
+		execMocks.wenyouPullQq.mockImplementationOnce(async ({ cwd }) => ({
+			cwd, newlyIngested: 1, skippedDuplicates: 0, totalEvidenceCount: 1,
+			unreportedMessages: [], cursors: [],
+		}));
+		await act(async () => root.render(<CreateWorldDialog />));
+		const dialog = document.querySelector('[role="dialog"]')!;
+		const button = (s: string) => [...dialog.querySelectorAll("button")].find((b) => b.textContent === s)!;
+		await act(async () => button("选择已导出的文件").click());
+		expect(button("创建并导入文件（0 Token）").disabled).toBe(true);
+		await act(async () => button("选择聊天记录文件").click());
+		expect(dialog.textContent).toContain("示例主持：第一回合开始。");
+		expect(piMocks.wenyouStageChatExport).not.toHaveBeenCalled();
+		await act(async () => button("创建并导入文件（0 Token）").click());
+		expect(piMocks.wenyouStageChatExport).toHaveBeenCalledWith({
+			cwd: "C:\\mock\\.wenyou-pro\\worlds\\新世界", id: "fixture-ticket",
+		});
+		expect(execMocks.wenyouPullQq).toHaveBeenCalledWith({
+			cwd: "C:\\mock\\.wenyou-pro\\worlds\\新世界", skipNtqq: true,
+		});
+		expect(piMocks.wenyouNtqqSyncCampaign).not.toHaveBeenCalled();
+		expect(execMocks.prompt).not.toHaveBeenCalled();
+		expect(toastMock).toHaveBeenCalledWith("info", expect.stringContaining("已从文件导入 1 条"), "司命");
+	});
+
+	it("等待文件导入时切走，仍报告结果且不抢回当前页面", async () => {
+		piMocks.wenyouPickChatExport.mockResolvedValueOnce({
+			id: "fixture-ticket", name: "示例主群.txt", preview: "示例主持：第一回合开始。",
+		});
+		piMocks.wenyouStageChatExport.mockImplementationOnce(async () => {
+			sessionsState.newSessionDraft.cwd = "C:\\mock\\另一世界";
+		});
+		execMocks.wenyouPullQq.mockImplementationOnce(async ({ cwd }) => ({
+			cwd, newlyIngested: 1, skippedDuplicates: 0, totalEvidenceCount: 1,
+			unreportedMessages: [], cursors: [],
+		}));
+		await act(async () => root.render(<CreateWorldDialog />));
+		const dialog = document.querySelector('[role="dialog"]')!;
+		const button = (s: string) => [...dialog.querySelectorAll("button")].find((b) => b.textContent === s)!;
+		await act(async () => button("选择已导出的文件").click());
+		await act(async () => button("选择聊天记录文件").click());
+		await act(async () => button("创建并导入文件（0 Token）").click());
+		expect(toastMock).toHaveBeenCalledWith("info", expect.stringContaining("已从文件导入 1 条"), "司命");
+		expect(sessionsState.newSessionDraft.cwd).toBe("C:\\mock\\另一世界");
+		expect(useWenyouCanvasStore.getState().searchModeOpen).toBe(false);
+	});
+
+	it("本机同步抛错时提示失败，不把已有记录或零条显示为同步成功", async () => {
+		piMocks.wenyouNtqqSyncCampaign.mockRejectedValueOnce(new Error("请先登录电脑版 QQ"));
+		await act(async () => root.render(<CreateWorldDialog />));
+		const dialog = document.querySelector('[role="dialog"]')!;
+		await act(async () => (dialog.querySelector('input[type="checkbox"]') as HTMLInputElement).click());
+		const button = (s: string) => [...dialog.querySelectorAll("button")].find((b) => b.textContent?.includes(s))!;
+		await act(async () => button("仅同步建库（0 Token）").click());
+		await act(async () => button("创建并本地同步（0 Token）").click());
+		expect(toastMock).toHaveBeenCalledWith("warning", expect.stringContaining("请先登录电脑版 QQ"), "司命");
+		expect(toastMock).not.toHaveBeenCalledWith("info", expect.stringContaining("已同步"), "司命");
+	});
+
+	it("本机同步成功但没有新消息时，即使库中已有历史记录也报告无新增", async () => {
+		piMocks.wenyouNtqqSyncCampaign.mockImplementationOnce(async ({ cwd }) => ({
+			cwd, newlyIngested: 0, skippedDuplicates: 42, totalEvidenceCount: 42,
+			unreportedCount: 0, elapsedMs: 20, backend: "vfs", pagesDecrypted: 0, pagesFromWal: 0,
+			groups: [{ groupId: "100000001", groupName: "示例推演主群", fetchedRows: 0, exportedMessages: 0,
+				newlyIngested: 0, skippedDuplicates: 0, lastTs: 0, lastRowid: "0", truncated: false }],
+		}));
+		await act(async () => root.render(<CreateWorldDialog />));
+		const dialog = document.querySelector('[role="dialog"]')!;
+		await act(async () => (dialog.querySelector('input[type="checkbox"]') as HTMLInputElement).click());
+		const button = (s: string) => [...dialog.querySelectorAll("button")].find((b) => b.textContent?.includes(s))!;
+		await act(async () => button("仅同步建库（0 Token）").click());
+		await act(async () => button("创建并本地同步（0 Token）").click());
+		expect(toastMock).toHaveBeenCalledWith("info", expect.stringContaining("没有新消息"), "司命");
+		expect(toastMock).not.toHaveBeenCalledWith("warning", expect.any(String), "司命");
+	});
+
 	it("勾选本机主群自动回填世界名，默认轻量省流建档内联预提纯史料包并附 digestId", async () => {
 		await act(async () => {
 			root.render(<CreateWorldDialog />);

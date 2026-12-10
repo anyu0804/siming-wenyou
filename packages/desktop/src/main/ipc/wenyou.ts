@@ -1,9 +1,12 @@
-import { existsSync } from "node:fs";
-import { copyFile, mkdir, realpath, stat } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { existsSync, type Stats } from "node:fs";
+import { copyFile, mkdir, open, realpath, stat, unlink } from "node:fs/promises";
+import { pipeline } from "node:stream/promises";
 import { basename, extname, join, relative, resolve } from "node:path";
 import {
 	assertPathInsideWorkspace,
 	createExecutionHandlers,
+	decodeChatTextBuffer,
 	isPrivateVaultPath,
 	normalizeVaultPath,
 	type PiBackend,
@@ -34,6 +37,7 @@ const ALLOWED_IMPORT_MAP_EXTS = new Set([
 ]);
 
 const AUTO_SAVED_SANDBOX_REL_PATH = "05-沙盘与图集/active-sandbox.json";
+const CHAT_EXPORT_LIMIT_BYTES = 64 * 1024 * 1024;
 
 function stripControlChars(input: string): string {
 	let out = "";
@@ -148,6 +152,10 @@ export async function trashMapAssetDialogInWorkspace({
 
 /** 文游领域 IPC：执行域全部委派 createExecutionHandlers，本机原生域处理导出对话框与目录定位 */
 export function registerWenyouIpc(backend: PiBackend): void {
+	let selectedChatExport: {
+		id: string; path: string; file: Stats;
+		world?: { cwd: string; real: string; stat: Stats };
+	} | null = null;
 	const executionHandlers = createExecutionHandlers(backend);
 	registerInvokeHandlers(WENYOU_CHANNELS, {
 		...executionHandlers,
@@ -198,12 +206,87 @@ export function registerWenyouIpc(backend: PiBackend): void {
 		wenyouGetDefaultWorldsDir: async () => defaultWorldsRootDir(),
 
 		wenyouCreateWorldDir: async (args) => {
+			const source = selectedChatExport;
+			if (args?.chatExportId && source?.id !== args.chatExportId) throw new Error("请重新选择要导入的群聊文件");
 			const created = await createWorldDirectory({
 				worldTitle: args?.worldTitle,
 				parentDir: args?.parentDir,
 			});
+			if (source && source.id === args?.chatExportId) {
+				const real = await realpath(created.cwd);
+				source.world = { cwd: created.cwd, real, stat: await stat(real) };
+			}
 			registerAllowedAssetWorkspace(created.cwd);
 			return created;
+		},
+
+		wenyouPickChatExport: async () => {
+			const window = BrowserWindow.getAllWindows()[0];
+			const options: Electron.OpenDialogOptions = {
+				title: "选择已导出的 QQ 群聊记录",
+				filters: [{ name: "聊天导出文件", extensions: ["txt", "json", "jsonl"] }],
+				properties: ["openFile"],
+			};
+			const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
+			const path = result.filePaths[0];
+			if (result.canceled || !path) return null;
+			const name = basename(path);
+			if (!/\.(txt|jsonl?)$/i.test(name) || /^key[_-]?map\.json$/i.test(name)) {
+				throw new Error("请选择 QQ 导出的聊天记录（.txt / .json / .jsonl）");
+			}
+			const file = await open(path, "r");
+			try {
+				const meta = await file.stat();
+				if (!meta.isFile() || !meta.size) throw new Error("所选文件没有聊天内容");
+				if (meta.size > CHAT_EXPORT_LIMIT_BYTES) throw new Error("文件大于 64 MB，请在 QQ 按日期分段导出，再选择所需文件。");
+				const bytes = Buffer.alloc(8192);
+				const { bytesRead } = await file.read(bytes, 0, bytes.length, 0);
+				const preview = decodeChatTextBuffer(bytes.subarray(0, bytesRead)).trim().slice(0, 1200);
+				if (!preview || preview.includes("\0")) throw new Error("所选文件不是可读的群聊文本");
+				const id = randomUUID();
+				selectedChatExport = { id, path, file: meta };
+				return { id, name, preview };
+			} finally {
+				await file.close();
+			}
+		},
+
+		wenyouStageChatExport: async ({ cwd, id }) => {
+			const source = selectedChatExport;
+			if (!source || source.id !== id || source.world?.cwd !== cwd) {
+				throw new Error("请重新选择要导入的群聊文件");
+			}
+			const dirName = "00-群聊收集";
+			const realRoot = await realpath(resolve(cwd));
+			const worldStat = await stat(realRoot);
+			const directory = await resolveRealPathInsideWorkspace(cwd, dirName);
+			if (realRoot !== source.world.real || worldStat.dev !== source.world.stat.dev ||
+				worldStat.ino !== source.world.stat.ino || relative(realRoot, directory) !== dirName) {
+				throw new Error("世界目录已变化，未导入文件");
+			}
+			const input = await open(source.path, "r");
+			const sameFile = async () => {
+				const current = await input.stat();
+				return current.isFile() && current.dev === source.file.dev && current.ino === source.file.ino &&
+					current.size === source.file.size && current.mtimeMs === source.file.mtimeMs &&
+					current.ctimeMs === source.file.ctimeMs;
+			};
+			const target = join(directory, basename(source.path));
+			try {
+				if (!(await sameFile())) throw new Error("文件在预览后发生变化，请重新选择");
+				const output = await open(target, "wx");
+				try {
+					await pipeline(input.createReadStream({ autoClose: false, start: 0, end: source.file.size - 1 }), output.createWriteStream());
+					if (!(await sameFile())) throw new Error("文件在导入时发生变化，请重新选择");
+				} catch (error) {
+					await output.close();
+					await unlink(target);
+					throw error;
+				}
+				if (selectedChatExport === source) selectedChatExport = null;
+			} finally {
+				await input.close();
+			}
 		},
 
 		wenyouNtqqGetStatus: async () => backend.wenyou.ntqq.getStatus(),

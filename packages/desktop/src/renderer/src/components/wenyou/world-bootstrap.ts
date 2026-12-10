@@ -275,6 +275,7 @@ export interface BootstrapCampaignWorldInput {
 	currentEra?: string;
 	bindings: CampaignNtqqGroupBinding[];
 	ntqqReady?: boolean;
+	chatExportId?: string;
 	/** 首次同步单群拉取历史条数上限（默认 500，最高 20,000） */
 	syncLimit?: number;
 	/** 群消息抽取起始日期（YYYY-MM-DD）；留空表示不限日期 */
@@ -324,6 +325,7 @@ export async function bootstrapCampaignWorld(
 		const created = await pi.wenyouCreateWorldDir({
 			...(inferredTitle ? { worldTitle: inferredTitle } : {}),
 			...(input.parentDir?.trim() ? { parentDir: input.parentDir.trim() } : {}),
+			...(input.chatExportId ? { chatExportId: input.chatExportId } : {}),
 		});
 		cwd = created.cwd;
 		worldTitle = created.worldTitle;
@@ -346,7 +348,15 @@ export async function bootstrapCampaignWorld(
 	let pullQqResult: WenyouPullQqResult | null = null;
 	let ranNtqqSync = false;
 
-	if (input.bindings.length > 0) {
+	if (input.chatExportId) {
+		try {
+			await pi.wenyouStageChatExport({ cwd, id: input.chatExportId });
+		} catch {
+			syncWarning = "未能复制选中的群聊文件。请重新选择文件，或在已创建世界的「局势书与台账」里查看离线导入指引。";
+		}
+	}
+
+	if (!input.chatExportId && input.bindings.length > 0) {
 		await pi.wenyouNtqqSaveCampaignBindings({ cwd, bindings: input.bindings });
 		if (input.ntqqReady) {
 			ranNtqqSync = true;
@@ -373,17 +383,31 @@ export async function bootstrapCampaignWorld(
 	}
 
 	// 兼收离线 00-群聊收集/（若本轮已执行直读同步，显式 skipNtqq 避免双跑 Python NTQQ 同步及突破 syncLimit）
-	if (typeof extendedExec.wenyouPullQq === "function") {
+	if (!(input.chatExportId && syncWarning) && typeof extendedExec.wenyouPullQq === "function") {
 		try {
 			pullQqResult = await extendedExec.wenyouPullQq({
 				cwd,
 				...(since ? { since } : {}),
-				...(ranNtqqSync ? { skipNtqq: true } : {}),
+				...(ranNtqqSync || input.chatExportId ? { skipNtqq: true } : {}),
 			});
 		} catch {
-			// 离线收集目录扫描失败不阻断建档主链路
+			if (input.chatExportId) syncWarning = "文件已复制，但入库失败。请在「局势书与台账」点「扫描群聊增量」重试。";
 		}
 	}
+	if (input.chatExportId && !syncWarning && !pullQqResult?.newlyIngested) {
+		syncWarning = "没有从文件中导入可用消息。请检查是否选中了完整的 QQ 群聊导出文件。";
+	}
+
+	const reportFileResult = () => {
+		if (!input.chatExportId) return false;
+		if (syncWarning) {
+			pushExtensionToast("warning", `世界已创建，但群聊未完整导入：${syncWarning}`, "司命");
+		} else if (pullQqResult) {
+			pushExtensionToast("info", `已从文件导入 ${pullQqResult.newlyIngested} 条消息（0 Token），可在右侧搜索原文。`, "司命");
+		}
+		return true;
+	};
+	const fileResultReported = reportFileResult();
 
 	const isStillFocusedOnNewWorldDraft = (): boolean => {
 		const sessions = useSessionsStore.getState();
@@ -391,7 +415,7 @@ export async function bootstrapCampaignWorld(
 	};
 
 	if (!isStillFocusedOnNewWorldDraft()) {
-		pushExtensionToast(
+		if (!fileResultReported) pushExtensionToast(
 			"info",
 			`空白世界「${finalTitle}」已创建完成（你已切换到其他会话，未覆盖当前视图）`,
 			"司命",
@@ -426,13 +450,25 @@ export async function bootstrapCampaignWorld(
 			syncResult?.newlyIngested ??
 			pullQqResult?.totalEvidenceCount ??
 			0;
-		pushExtensionToast(
-			"info",
-			syncedCount > 0 || input.bindings.length > 0
-				? `已同步 ${syncedCount} 条群聊（0 Token），可在右侧直接搜索原文或使用沙盘`
-				: `已创建空白世界「${finalTitle}」（0 Token），可在右侧直接搜索原文或使用沙盘`,
-			"司命",
-		);
+		if (fileResultReported) {
+			return { cwd, worldTitle: finalTitle, syncResult, syncWarning, agentTriggered: "skipped" };
+		}
+		if (syncWarning || pullQqResult?.ntqqWarning) {
+			pushExtensionToast(
+				"warning",
+				`世界已创建，但群聊未完整导入：${syncWarning ?? pullQqResult?.ntqqWarning}`,
+				"司命",
+			);
+
+		} else if ((syncResult?.newlyIngested ?? 0) > 0) {
+			pushExtensionToast("info", `已同步 ${syncResult?.newlyIngested} 条群聊（0 Token），可在右侧搜索原文。`, "司命");
+		} else if (syncResult) {
+			pushExtensionToast("info", "同步完成：选中的群聊在此日期范围内没有新消息。", "司命");
+		} else if (syncedCount > 0) {
+			pushExtensionToast("info", `群聊库现有 ${syncedCount} 条消息，可在右侧搜索原文（0 Token）。`, "司命");
+		} else {
+			pushExtensionToast("info", `已创建空白世界「${finalTitle}」，尚未导入群聊。`, "司命");
+		}
 		return { cwd, worldTitle: finalTitle, syncResult, syncWarning, agentTriggered: "skipped" };
 	}
 
@@ -446,6 +482,11 @@ export async function bootstrapCampaignWorld(
 			`空白世界「${finalTitle}」已创建完成（你已切换到其他会话，未自动新建会话）`,
 			"司命",
 		);
+		return { cwd, worldTitle: finalTitle, syncResult, syncWarning, agentTriggered: "skipped" };
+	}
+
+	if (syncWarning && input.bindings.length > 0 && !syncResult && !pullQqResult?.totalEvidenceCount) {
+		pushExtensionToast("warning", `世界已创建，未同步到群聊：${syncWarning}`, "司命");
 		return { cwd, worldTitle: finalTitle, syncResult, syncWarning, agentTriggered: "skipped" };
 	}
 

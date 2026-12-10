@@ -543,7 +543,7 @@ export function BriefingPanel() {
 							<p className="max-w-sm text-ui-12 leading-relaxed text-ink-dim">
 								把 QQ 群聊导出文本（.txt / .json / .jsonl）放入{" "}
 								<code className="font-mono">00-群聊收集/</code>{" "}
-								后，先点击「扫描群聊增量」，再让司命发布三段式局势书。
+								后，用「扫描群聊增量」入库后，可以搜索原文，也可以继续生成局势书。
 							</p>
 							<div className="mt-1 flex items-center gap-2">
 								<button

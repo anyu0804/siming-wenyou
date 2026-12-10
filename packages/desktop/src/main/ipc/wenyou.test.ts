@@ -1,7 +1,9 @@
 // @vitest-environment node
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pullQqGroupsIncremental, type PiBackend } from "@percho/backend";
+import type { PiApi } from "@percho/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const electronMocks = vi.hoisted(() => ({
@@ -11,6 +13,7 @@ const electronMocks = vi.hoisted(() => ({
 	showItemInFolder: vi.fn(),
 	trashItem: vi.fn(async () => undefined),
 	sendToRenderer: vi.fn(),
+	registerInvokeHandlers: vi.fn(),
 }));
 
 vi.mock("electron", () => ({
@@ -30,7 +33,14 @@ vi.mock("./send", () => ({
 	sendToRenderer: electronMocks.sendToRenderer,
 }));
 
-import { sanitizeDocxFileName, trashMapAssetDialogInWorkspace } from "./wenyou";
+vi.mock("./invoke", () => ({
+	registerInvokeHandlers: electronMocks.registerInvokeHandlers,
+}));
+vi.mock("../wenyou-protocol", () => ({
+	registerAllowedAssetWorkspace: vi.fn(),
+}));
+
+import { registerWenyouIpc, sanitizeDocxFileName, trashMapAssetDialogInWorkspace } from "./wenyou";
 
 const tempDirs: string[] = [];
 
@@ -43,6 +53,60 @@ afterEach(async () => {
 		const dir = tempDirs.pop();
 		if (dir) await rm(dir, { recursive: true, force: true });
 	}
+});
+
+describe("main/ipc/wenyou chat export", () => {
+	it("只暂存本次挑选的虚构导出到新世界，并由现有入库器生成可追溯记录", async () => {
+		const parentDir = await mkdtemp(join(tmpdir(), "siming-export-test-"));
+		tempDirs.push(parentDir);
+		const source = join(parentDir, "示例主群.json");
+		const record = { sender: "示例主持", timestamp: "2026-12-10T00:00:00Z", text: "第一回合开始" };
+		const content = JSON.stringify({ groupId: "100000099", groupName: "示例主群", messages: [record] });
+		await writeFile(source, content);
+		electronMocks.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [source] });
+		registerWenyouIpc({} as PiBackend);
+		const handlers = electronMocks.registerInvokeHandlers.mock.lastCall![1] as Pick<
+			PiApi, "wenyouPickChatExport" | "wenyouCreateWorldDir" | "wenyouStageChatExport"
+		>;
+		const selection = await handlers.wenyouPickChatExport();
+		expect(selection?.name).toBe("示例主群.json");
+		expect(selection?.preview).toContain(record.text);
+		expect(selection).not.toHaveProperty("path");
+		const id = selection!.id;
+		await expect(handlers.wenyouStageChatExport({ cwd: parentDir, id })).rejects.toThrow("重新选择");
+		const { cwd } = await handlers.wenyouCreateWorldDir({ parentDir, worldTitle: "测试世界", chatExportId: id });
+		const inbox = join(cwd, "00-群聊收集");
+		await mkdir(inbox);
+		await mkdir(join(cwd, ".wenyou"));
+		await handlers.wenyouStageChatExport({ cwd, id });
+		expect(await readFile(join(inbox, selection!.name), "utf8")).toBe(content);
+		expect(await readFile(source, "utf8")).toBe(content);
+		await expect(handlers.wenyouStageChatExport({ cwd, id })).rejects.toThrow("重新选择");
+		const result = await pullQqGroupsIncremental(cwd);
+		expect(result.newlyIngested).toBe(1);
+		expect(result.unreportedMessages[0]).toMatchObject({ text: record.text, groupId: "100000099" });
+		expect(result.unreportedMessages[0]?.sourceId).toBeTruthy();
+	});
+	it("拒绝预览后变化的文件和超出上限的导出，不把它们放入世界", async () => {
+		const parentDir = await mkdtemp(join(tmpdir(), "siming-export-changed-"));
+		tempDirs.push(parentDir);
+		const source = join(parentDir, "示例主群.txt");
+		await writeFile(source, "示例消息");
+		electronMocks.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [source] });
+		registerWenyouIpc({} as PiBackend);
+		const handlers = electronMocks.registerInvokeHandlers.mock.lastCall![1] as Pick<
+			PiApi, "wenyouPickChatExport" | "wenyouCreateWorldDir" | "wenyouStageChatExport"
+		>;
+		const id = (await handlers.wenyouPickChatExport())!.id;
+		const { cwd } = await handlers.wenyouCreateWorldDir({ parentDir, worldTitle: "测试世界", chatExportId: id });
+		const inbox = join(cwd, "00-群聊收集");
+		await mkdir(inbox);
+		await writeFile(source, "发生变化的示例消息");
+		await expect(handlers.wenyouStageChatExport({ cwd, id })).rejects.toThrow("预览后发生变化");
+		await expect(readFile(join(inbox, "示例主群.txt"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+		await truncate(source, 64 * 1024 * 1024 + 1);
+		await expect(handlers.wenyouPickChatExport()).rejects.toThrow("64 MB");
+	});
 });
 
 describe("main/ipc/wenyou sanitizeDocxFileName", () => {

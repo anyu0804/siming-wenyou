@@ -79,6 +79,9 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 	const [defaultWorldsDir, setDefaultWorldsDir] = useState("");
 	const [customParentDir, setCustomParentDir] = useState<string | null>(null);
 
+	const [source, setSource] = useState<"local" | "file">("local");
+	const [chatExport, setChatExport] = useState<{ id: string; name: string; preview: string } | null>(null);
+	const [pickingExport, setPickingExport] = useState(false);
 	const [snapshot, setSnapshot] = useState<NtqqStatusSnapshot | null>(null);
 	const [availableGroups, setAvailableGroups] = useState<NtqqGroupSummary[]>([]);
 	const [bindings, setBindings] = useState<CampaignNtqqGroupBinding[]>([]);
@@ -291,8 +294,23 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 			});
 	};
 
+	const pickChatExport = async () => {
+		setPickingExport(true);
+		setError(null);
+		try {
+			const selected = await getPi().wenyouPickChatExport();
+			if (selected && mountedRef.current) setChatExport(selected);
+		} catch (err) {
+			if (mountedRef.current) setError(stripInvokePrefix(err));
+		} finally {
+			if (mountedRef.current) setPickingExport(false);
+		}
+	};
+
 	const handleSubmit = async (modeOverride?: WenyouBootstrapMode) => {
-		const activeMode = modeOverride ?? bootstrapMode;
+		const chosenExport = source === "file" ? chatExport : null;
+		if (source === "file" && !chosenExport) return;
+		const activeMode = chosenExport ? "zero_token" : (modeOverride ?? bootstrapMode);
 		setSubmitting(true);
 		setError(null);
 		try {
@@ -313,10 +331,11 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 			await bootstrapCampaignWorld({
 				parentDir: customParentDir ?? undefined,
 				worldTitle: worldTitle.trim() || undefined,
-				bindings: finalBindings,
+				bindings: chosenExport ? [] : finalBindings,
+				...(chosenExport ? { chatExportId: chosenExport.id } : {}),
 				ntqqReady: snapshot?.status.ready === true,
 				syncLimit,
-				...(resolvedSince ? { since: resolvedSince } : {}),
+				...(!chosenExport && resolvedSince ? { since: resolvedSince } : {}),
 				bootstrapMode: activeMode,
 				autoStartAgent: activeMode !== "zero_token",
 			});
@@ -337,7 +356,7 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 			? 1
 			: 0);
 
-	const submitLabel = submitting
+	const submitLabel = source === "file" ? (submitting ? "正在导入…" : "创建并导入文件（0 Token）") : submitting
 		? bootstrapMode === "zero_token"
 			? "正在同步建库…"
 			: "正在同步并唤起司命…"
@@ -360,7 +379,7 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 					<div>
 						<h2 className="text-ui-15 font-semibold text-ink">新建空白文游世界</h2>
 						<p className="mt-0.5 text-ui-12 text-ink-dim">
-							不塞演示模板；选好 QQ 群与日期范围后，可 0 Token 建库搜索，或交给司命省流建档
+							选择导入来源。也可以不选记录，先建一个空白世界。
 						</p>
 					</div>
 					<button
@@ -415,7 +434,48 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 						</div>
 					</div>
 
+					<div className="space-y-2 border-t border-border pt-4">
+						<p className="text-ui-12 font-medium">群聊怎么导入？</p>
+						<div className="flex flex-wrap gap-2" role="group" aria-label="群聊来源">
+							{([["local", "从本机 QQ 同步"], ["file", "选择已导出的文件"]] as const).map(([value, label]) => (
+								<button key={value} type="button" aria-pressed={source === value}
+									disabled={submitting || pickingExport}
+									onClick={() => { setSource(value); setError(null); }}
+									className={`rounded-lg border px-3 py-1.5 text-ui-12 ${source === value ? "border-ink bg-hover" : "border-border"}`}>
+									{label}
+								</button>
+							))}
+						</div>
+						<details className="text-ui-12 text-ink-dim">
+							<summary className="cursor-pointer py-1 font-medium text-ink-2">记录只在手机上？查看备份步骤</summary>
+							<ol className="ml-5 mt-1 list-decimal space-y-1.5 leading-relaxed">
+								<li>手机和电脑登录同一个 QQ，连同一个 Wi-Fi。</li>
+								<li>在手机 QQ 从头像进入设置，在「通用」里找聊天记录管理。选择备份到电脑，按 QQ 提示勾选需要的群；菜单名称以你的 QQ 版本为准。</li>
+								<li>备份后，到电脑 QQ 打开该群，搜一条确定只有手机里才有的旧消息。搜得到，再回司命选「从本机 QQ 同步」。</li>
+							</ol>
+							<p className="mt-2 leading-relaxed">
+								搜不到就先留好手机原记录和备份。司命不能直接打开 QQ 的备份包；如果你已有可读的 .txt、.json 或 .jsonl 群聊文件，走「选择已导出的文件」。
+							</p>
+						</details>
+					</div>
+					{source === "file" && (
+						<div className="space-y-2 text-ui-12">
+							<p className="text-ink-dim">支持 .txt / .json / .jsonl，单个文件不超过 64 MB。确认后导入整份文件，记录留在本机，不调用模型。</p>
+							<button type="button" disabled={pickingExport || submitting} onClick={() => void pickChatExport()}
+								className="rounded-lg border border-border px-3 py-1.5 hover:bg-hover">
+								{pickingExport ? "正在读取…" : chatExport ? "更换文件" : "选择聊天记录文件"}
+							</button>
+							{chatExport && (
+								<div>
+									<p className="font-medium">预览：{chatExport.name}</p>
+									<pre className="mt-1 max-h-36 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-canvas p-2 text-ui-11">{chatExport.preview}</pre>
+								</div>
+							)}
+						</div>
+					)}
+
 					{/* 主要群聊绑定区 */}
+					{source === "local" && <>
 					<div className="space-y-2.5 border-t border-border pt-4">
 						<div className="flex items-center justify-between gap-2">
 							<span className="text-ui-12 font-medium text-ink">
@@ -528,7 +588,7 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 						) : (
 							<div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-canvas/50 px-3.5 py-2.5 text-ui-12">
 								<span className="min-w-0 flex-1 text-ink-dim">
-									本机 QQ 只读抓取未就绪（{(snapshot?.status.missingReasons ?? ["尚未配置 QQ 号与密钥"]).join("；")}）
+									本机 QQ 只读抓取未就绪。请确认电脑版 QQ 已登录；也可以直接选已导出的文件。
 								</span>
 								<button
 									type="button"
@@ -615,7 +675,7 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 
 						{ready && (
 							<div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-ui-11 text-ink-dim">
-								<span>本地同步条数上限（本地同步只读 QQ 0 Token）</span>
+								<span>每群首批同步条数（默认 500 条，本地同步只读 QQ 0 Token）</span>
 								<select
 									aria-label="首轮每群拉取历史条数"
 									value={syncLimit}
@@ -663,6 +723,8 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 						</div>
 					</div>
 
+					</>}
+
 					{error && (
 						<p className="rounded-lg border border-err/30 bg-err/8 px-3 py-2 text-ui-12 text-err">
 							{error}
@@ -681,13 +743,13 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 						>
 							取消
 						</button>
-						{effectiveGroupCount > 0 && (
+						{source === "local" && effectiveGroupCount > 0 && (
 							<span className="text-ui-11 text-ink-faint">已选 {effectiveGroupCount} 个群</span>
 						)}
 					</div>
 					<button
 						type="button"
-						disabled={submitting}
+						disabled={submitting || (source === "file" && (pickingExport || !chatExport))}
 						onClick={() => void handleSubmit()}
 						className="rounded-lg bg-ink px-4 py-1.5 text-ui-12 font-medium text-on-ink transition-opacity hover:opacity-90 disabled:opacity-40"
 					>

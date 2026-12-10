@@ -43,6 +43,7 @@ export {
 	computeEvidenceFingerprint,
 	computeUnreportedMessages,
 	cursorsJsonPath,
+	decodeChatTextBuffer,
 	type ExternalEvidenceMessageInput,
 	evidenceJsonlPath,
 	inferGroupMeta,

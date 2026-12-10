@@ -1353,8 +1353,14 @@ export const WENYOU_DESKTOP_CHANNELS = {
 	wenyouRevealFile: ch("wenyou:revealFile", "desktop", "mutation")<{ cwd: string; relPath: string }, void>(),
 	wenyouGetDefaultWorldsDir: ch("wenyou:getDefaultWorldsDir", "desktop", "read")<void, string>(),
 	wenyouCreateWorldDir: ch("wenyou:createWorldDir", "desktop", "mutation")<
-		{ worldTitle?: string; parentDir?: string },
+		{ worldTitle?: string; parentDir?: string; chatExportId?: string },
 		{ cwd: string; worldTitle: string }
+	>(),
+	wenyouPickChatExport: ch("wenyou:pickChatExport", "desktop", "read")<void, {
+		id: string; name: string; preview: string;
+	} | null>(),
+	wenyouStageChatExport: ch("wenyou:stageChatExport", "desktop", "mutation")<
+		{ cwd: string; id: string }, void
 	>(),
 	wenyouNtqqGetStatus: ch("wenyou:ntqqGetStatus", "desktop", "read")<void, NtqqStatusSnapshot>(),
 	wenyouNtqqSaveConfig: ch("wenyou:ntqqSaveConfig", "desktop", "mutation")<

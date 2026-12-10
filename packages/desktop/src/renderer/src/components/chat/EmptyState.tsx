@@ -113,7 +113,7 @@ export function EmptyState() {
 					<div className="min-w-0 flex-1">
 						<p className="text-ui-13 font-medium text-ink">从空白世界开始</p>
 						<p className="mt-0.5 text-ui-12 text-ink-dim">
-							不预设剧情模板。指定主要 QQ 群后，由司命直接抓取群聊梳理世界观与首轮局势。
+							可从本机 QQ 同步群聊、选择已导出的聊天文件，也可以创建空白世界。
 						</p>
 					</div>
 					<div className="flex shrink-0 items-center gap-2">
@@ -129,7 +129,7 @@ export function EmptyState() {
 							onClick={() => setCreateWorldDialogOpen(true)}
 							className="rounded-lg bg-ink px-3.5 py-1.5 text-ui-12 font-medium text-on-ink transition-opacity hover:opacity-90"
 						>
-							新建空白世界
+							导入 QQ 群聊 / 新建世界
 						</button>
 					</div>
 				</div>
