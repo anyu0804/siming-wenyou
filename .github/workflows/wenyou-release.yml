@@ -156,11 +156,17 @@ jobs:
       - name: Install pixi-sandbox dependencies
         run: npm --prefix packages/pixi-sandbox ci --no-audit --no-fund
 
+      - name: Verify Windows storage and link handling
+        run: npm run test -w packages/backend -- --maxWorkers=1 test/json-store.test.ts test/local-agent-storage.test.ts test/channels-store.test.ts
+
+      - name: Verify Windows startup and updater behavior
+        run: npm run test -w packages/desktop -- --maxWorkers=1 src/main/storage-startup-controller.test.ts src/main/updater.test.ts
+
       - name: Build Windows x64 Setup and Portable zip
         run: npm run package:wenyou
 
-      - name: Verify Windows x64 release package
-        run: npm run package:wenyou:verify
+      - name: Verify Windows x64 release package and extracted Portable zip
+        run: npm run package:wenyou:verify -- --extract-check
 
       - name: Upload Windows x64 release artifacts
         uses: actions/upload-artifact@v4

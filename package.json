@@ -1,7 +1,7 @@
 {
 	"name": "percho",
 	"private": true,
-	"version": "0.3.4",
+	"version": "0.3.5",
 	"description": "司命 (Siming) standalone desktop workbench (based on Percho MIT)",
 	"license": "MIT",
 	"author": "安钰 (Based on Percho by Jaxton07)",

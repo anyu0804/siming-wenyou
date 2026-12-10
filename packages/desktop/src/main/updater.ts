@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { release } from "node:os";
 import { dirname, join } from "node:path";
-import { createLogger } from "@percho/backend";
+import { createLogger } from "@percho/backend/log";
 import type { UpdateState } from "@percho/shared";
 import { app, autoUpdater as nativeAutoUpdater } from "electron";
 import { supportsUpdates } from "./app-identity";

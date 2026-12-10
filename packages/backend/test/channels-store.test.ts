@@ -91,7 +91,7 @@ describe("channel store", () => {
 		rmSync(join(agentDir, "channels"), { recursive: true });
 		const outside = join(root, "outside");
 		mkdirSync(outside);
-		symlinkSync(outside, join(agentDir, "channels"));
+		symlinkSync(outside, join(agentDir, "channels"), process.platform === "win32" ? "junction" : "dir");
 		store = new ChannelStore({ projectRoot: root, agentDir });
 		expect(() => store.manage(alice, { action: "create", topic: "b" })).toThrow();
 		expect(existsSync(join(outside, "channels.sqlite"))).toBe(false);

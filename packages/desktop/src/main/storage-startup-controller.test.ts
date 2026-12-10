@@ -105,7 +105,7 @@ describe("pre-backend startup preparation", () => {
 		const run = make();
 		const source = run.selection.source as string;
 		await mkdir(join(source, "skills"), { recursive: true });
-		await symlink(join(root, "missing"), join(source, "skills", "broken"));
+		await symlink(join(root, "missing"), join(source, "skills", "broken"), process.platform === "win32" ? "junction" : "dir");
 		await writeFile(join(source, "history"), "history");
 		run.controller.start();
 		await waitFor(() => run.controller.state.phase === "choice");
@@ -123,7 +123,7 @@ describe("pre-backend startup preparation", () => {
 	it("a failed scan can return to choice and start fresh without reading the damaged source", async () => {
 		const run = make();
 		await mkdir(run.selection.source as string, { recursive: true });
-		await symlink(join(root, "missing"), join(run.selection.source as string, "auth.json"));
+		await symlink(join(root, "missing"), join(run.selection.source as string, "auth.json"), process.platform === "win32" ? "junction" : "file");
 		run.controller.start();
 		await waitFor(() => run.controller.state.phase === "choice");
 		run.controller.act("scan");

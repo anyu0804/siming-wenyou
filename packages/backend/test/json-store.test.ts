@@ -1,4 +1,13 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -86,7 +95,7 @@ describe("JsonStore async", () => {
 		expect(await s.read()).toEqual({ n: 10 });
 	});
 
-	it("mode 选项落盘到文件权限", async () => {
+	it.skipIf(process.platform === "win32")("mode 选项保留精确的 POSIX 文件权限", async () => {
 		const s = new JsonStore<Record<string, unknown>>({
 			path,
 			defaultValue: () => ({}),
@@ -94,6 +103,21 @@ describe("JsonStore async", () => {
 		});
 		await s.write({ k: "v" });
 		expect(statSync(path).mode & 0o777).toBe(0o600);
+	});
+
+	it.runIf(process.platform === "win32")("mode 选项落盘到 Windows 只读属性", async () => {
+		const s = new JsonStore<Record<string, unknown>>({
+			path,
+			defaultValue: () => ({}),
+			mode: 0o400,
+		});
+		await s.write({ k: "v" });
+		try {
+			expect(statSync(path).mode & 0o222).toBe(0);
+			await expect(s.readStrict()).resolves.toEqual({ k: "v" });
+		} finally {
+			chmodSync(path, 0o600);
+		}
 	});
 
 	it("parse 钩子支持 JSONC 注释读取", async () => {

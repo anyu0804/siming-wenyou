@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
-import { mkdirSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import * as fsPromises from "node:fs/promises";
 import {
 	chmod,
@@ -12,6 +12,7 @@ import {
 	readlink,
 	rename,
 	rm,
+	rmdir,
 	stat,
 	symlink,
 	writeFile,
@@ -57,6 +58,9 @@ const mixedState = (extra: Record<string, unknown> = {}) => ({
 	catalog: [],
 	...extra,
 });
+// Windows junctions exercise real link traversal without requiring privileges for symlinks.
+const dirLinkType = process.platform === "win32" ? "junction" : "dir";
+const danglingLinkType = process.platform === "win32" ? "junction" : undefined;
 beforeEach(async () => {
 	await mkdir(base, { recursive: true });
 	home = await mkdtemp(join(base, "case-迁移-"));
@@ -183,7 +187,7 @@ describe("copy, publish, retry", () => {
 	it("offers a candidate and starts empty without scanning broken source content", async () => {
 		const source = selection.source as string;
 		await mkdir(join(source, "skills"), { recursive: true });
-		await symlink(join(home, "missing"), join(source, "skills", "broken"));
+		await symlink(join(home, "missing"), join(source, "skills", "broken"), danglingLinkType);
 		const reads = vi.spyOn(fsPromises, "readFile");
 		const directories = vi.spyOn(fsPromises, "readdir");
 		try {
@@ -219,7 +223,7 @@ describe("copy, publish, retry", () => {
 		async (change) => {
 			const source = await seed();
 			await mkdir(join(source, "skills"));
-			await symlink(join(home, "missing"), join(source, "skills", "broken"));
+			await symlink(join(home, "missing"), join(source, "skills", "broken"), danglingLinkType);
 			const preview = await inspectLocalStorage(selection);
 			const original = fsPromises.mkdir;
 			let changed = false;
@@ -229,7 +233,7 @@ describe("copy, publish, retry", () => {
 					changed = true;
 					if (change === "skipped-link") {
 						rmSync(join(source, "skills", "broken"));
-						symlinkSync(join(home, "another-missing"), join(source, "skills", "broken"));
+						symlinkSync(join(home, "another-missing"), join(source, "skills", "broken"), danglingLinkType);
 					} else if (change === "settings") {
 						writeFileSync(join(source, "settings.json"), '{"skills":[]}');
 					} else {
@@ -256,9 +260,9 @@ describe("copy, publish, retry", () => {
 		async () => {
 			const source = await seed(),
 				outside = join(home, "outside-auth.json");
-			await writeFile(outside, "{}");
+			await mkdir(outside);
 			await rm(join(source, "auth.json"));
-			await symlink(outside, join(source, "AUTH.JSON"));
+			await symlink(outside, join(source, "AUTH.JSON"), dirLinkType);
 			await expect(inspectLocalStorage(selection)).rejects.toThrow("Core storage");
 			await rm(join(source, "AUTH.JSON"));
 			await writeFile(join(source, LOCAL_STORAGE_RECORD.toUpperCase()), "{}");
@@ -335,7 +339,7 @@ describe("copy, publish, retry", () => {
 	it("rejects link cycles and unsupported special entries without publishing", async () => {
 		const source = await seed(),
 			path = join(source, "cycle");
-		await symlink(path, path);
+		await symlink(path, path, danglingLinkType);
 		await expect(inspectLocalStorage(selection)).rejects.toThrow();
 		await rm(path);
 		if (process.platform !== "win32") {
@@ -465,14 +469,14 @@ describe("links and resource settings", () => {
 			const source = selection.source as string;
 			const link = join(source, "skills", "bad");
 			await mkdir(join(source, "skills"), { recursive: true });
-			await symlink(join(home, "missing"), link);
+			await symlink(join(home, "missing"), link, danglingLinkType);
 			const originalRealpath = fsPromises.realpath;
 			const originalLstat = fsPromises.lstat;
 			const realpathSpy = vi.spyOn(fsPromises, "realpath").mockImplementation(async (path, ...args) => {
 				if (path === link && change !== "no-inode") {
 					if (change === "replace") {
 						renameSync(link, join(home, "old-link"));
-						symlinkSync(join(home, "missing"), link);
+						symlinkSync(join(home, "missing"), link, danglingLinkType);
 					} else rmSync(link);
 				}
 				return originalRealpath(path, ...args);
@@ -494,7 +498,7 @@ describe("links and resource settings", () => {
 		const source = selection.source as string;
 		const link = join(source, "skills", "bad");
 		await mkdir(join(source, "skills"), { recursive: true });
-		await symlink(join(home, "missing"), link);
+		await symlink(join(home, "missing"), link, danglingLinkType);
 		const original = fsPromises.realpath;
 		const spy = vi.spyOn(fsPromises, "realpath").mockImplementation(async (path, ...args) => {
 			if (path === link) throw Object.assign(new Error(code), { code });
@@ -513,22 +517,30 @@ describe("links and resource settings", () => {
 				const source = selection.source as string;
 				await mkdir(join(source, "skills"), { recursive: true });
 				await writeFile(join(source, "settings.json"), "{}");
-				await writeFile(join(home, "valid"), "valid");
-				await symlink(join(home, "missing"), join(source, "skills", "bad"));
-				await symlink(join(home, "valid"), join(source, "skills", "valid"));
+				const valid = join(home, "valid");
+				if (process.platform === "win32") await mkdir(valid);
+				else await writeFile(valid, "valid");
+				await symlink(join(home, "missing"), join(source, "skills", "bad"), danglingLinkType);
+				await symlink(valid, join(source, "skills", "valid"), danglingLinkType);
 				const preview = await inspectLocalStorage(selection);
 				const mutate = () => {
-					if (change === "restore") writeFileSync(join(home, "missing"), "restored");
+					if (change === "restore") {
+						if (process.platform === "win32") mkdirSync(join(home, "missing"));
+						else writeFileSync(join(home, "missing"), "restored");
+					}
 					if (change === "retarget") {
 						rmSync(join(source, "skills", "bad"));
-						symlinkSync(join(home, "other-missing"), join(source, "skills", "bad"));
+						symlinkSync(join(home, "other-missing"), join(source, "skills", "bad"), danglingLinkType);
 					}
 					if (change === "new-broken")
-						symlinkSync(join(home, "other-missing"), join(source, "skills", "new"));
-					if (change === "valid-broken") rmSync(join(home, "valid"));
+						symlinkSync(join(home, "other-missing"), join(source, "skills", "new"), danglingLinkType);
+					if (change === "valid-broken" || change === "valid-type-change") {
+						if (process.platform === "win32") rmdirSync(valid);
+						else rmSync(valid);
+					}
 					if (change === "valid-type-change") {
-						rmSync(join(home, "valid"));
-						mkdirSync(join(home, "valid"));
+						if (process.platform === "win32") writeFileSync(valid, "now a file");
+						else mkdirSync(valid);
 					}
 					if (change === "settings") writeFileSync(join(source, "settings.json"), '{"skills":[]}');
 				};
@@ -543,14 +555,12 @@ describe("links and resource settings", () => {
 					},
 				}).catch((error: unknown) => error);
 				expect(failure).toBeInstanceOf(StorageInitializationError);
-				if (process.platform === "win32" && change === "valid-type-change") {
-					// A Windows file symlink cannot resolve a directory: preserve the native permission failure.
-					expect((failure as StorageInitializationError).cause).toHaveProperty("code", "EPERM");
-				} else expect((failure as Error).message).toContain("Source changed");
+				expect((failure as Error).message).toContain("Source changed");
 				await expect(lstat(selection.target)).rejects.toHaveProperty("code", "ENOENT");
 				await rm(source, { recursive: true, force: true });
 				await rm(join(home, "valid"), { recursive: true, force: true });
-				await rm(join(home, "missing"), { force: true });
+				if (change === "restore" && process.platform === "win32") await rmdir(join(home, "missing"));
+				else await rm(join(home, "missing"), { force: true });
 			}
 		},
 	);
@@ -558,7 +568,7 @@ describe("links and resource settings", () => {
 		const source = selection.source as string;
 		const broken = join(source, "skills", "broken");
 		await mkdir(join(source, "skills"), { recursive: true });
-		await symlink(join(home, "missing"), broken);
+		await symlink(join(home, "missing"), broken, danglingLinkType);
 		const original = fsPromises.lstat;
 		let visits = 0;
 		const spy = vi.spyOn(fsPromises, "lstat").mockImplementation(async (path, ...args) => {
@@ -581,7 +591,7 @@ describe("links and resource settings", () => {
 		await mkdir(join(actual, "skills"), { recursive: true });
 		await mkdir(join(home, ".pi"), { recursive: true });
 		await symlink(actual, source, process.platform === "win32" ? "junction" : "dir");
-		await symlink(join(home, "missing"), join(actual, "skills", "bad"));
+		await symlink(join(home, "missing"), join(actual, "skills", "bad"), danglingLinkType);
 		const preview = await inspectLocalStorage(selection);
 		expect(preview.warnings).toEqual([{ path: "skills/bad", reason: "missing-link-target" }]);
 		await initializeLocalStorage(preview, "copy");
@@ -666,27 +676,39 @@ describe("links and resource settings", () => {
 	it.each(["unknown/skills", "sessions/skills"])("does not exempt nested %s", async (path) => {
 		const source = selection.source as string;
 		await mkdir(join(source, path), { recursive: true });
-		await symlink(join(home, "missing"), join(source, path, "bad"));
+		await symlink(join(home, "missing"), join(source, path, "bad"), danglingLinkType);
 		await expect(inspectLocalStorage(selection)).rejects.toThrow();
 	});
 	it("rebases internal links but blocks external core links", async () => {
 		const source = await seed();
-		await symlink(join(source, "extensions", "tool.ts"), join(source, "extensions", "alias.ts"));
+		const linked = process.platform === "win32" ? "tools" : "tool.ts";
+		const alias = process.platform === "win32" ? "alias" : "alias.ts";
+		if (process.platform === "win32") {
+			await mkdir(join(source, "extensions", linked));
+			await writeFile(join(source, "extensions", linked, "tool.ts"), "junction fixture");
+		}
+		await symlink(join(source, "extensions", linked), join(source, "extensions", alias), danglingLinkType);
 		await initializeLocalStorage(await inspectLocalStorage(selection), "copy");
-		expect(await readlink(join(selection.target, "extensions", "alias.ts"))).toBe(
-			join(selection.target, "extensions", "tool.ts"),
-		);
+		const copiedLink = join(selection.target, "extensions", alias);
+		expect((await lstat(copiedLink)).isSymbolicLink()).toBe(true);
+		if (process.platform === "win32") {
+			expect(await fsPromises.realpath(copiedLink)).toBe(join(selection.target, "extensions", linked));
+		} else expect(await readlink(copiedLink)).toBe(join(selection.target, "extensions", linked));
 		await rm(selection.target, { recursive: true });
 		await rm(join(source, "auth.json"));
-		await writeFile(join(home, "external-auth.json"), "{}");
-		await symlink(join(home, "external-auth.json"), join(source, "auth.json"));
+		const external = join(home, "external-auth.json");
+		if (process.platform === "win32") await mkdir(external);
+		else await writeFile(external, "{}");
+		await symlink(external, join(source, "auth.json"), danglingLinkType);
 		await expect(inspectLocalStorage(selection)).rejects.toThrow("Core storage");
 	});
 	it("lists external links and persists skipped broken resource links", async () => {
 		const source = await seed();
-		await writeFile(join(home, "outside.ts"), "fixture");
-		await symlink(join(home, "outside.ts"), join(source, "extensions", "outside.ts"));
-		await symlink(join(home, "missing"), join(source, "extensions", "broken"));
+		const outside = join(home, "outside.ts");
+		if (process.platform === "win32") await mkdir(outside);
+		else await writeFile(outside, "fixture");
+		await symlink(outside, join(source, "extensions", "outside.ts"), danglingLinkType);
+		await symlink(join(home, "missing"), join(source, "extensions", "broken"), danglingLinkType);
 		const inspection = await inspectLocalStorage(selection);
 		expect(inspection.external).toContain(join("extensions", "outside.ts"));
 		expect(inspection.warnings).toEqual([{ path: "extensions/broken", reason: "missing-link-target" }]);
@@ -717,11 +739,11 @@ describe("links and resource settings", () => {
 	it("keeps unknown broken links fatal and refuses changed skipped links", async () => {
 		const source = selection.source as string;
 		await mkdir(join(source, "skills"), { recursive: true });
-		await symlink(join(home, "missing"), join(source, "skills", "broken"));
+		await symlink(join(home, "missing"), join(source, "skills", "broken"), danglingLinkType);
 		const inspection = await inspectLocalStorage(selection);
 		await rm(join(source, "skills", "broken"));
 		await expect(initializeLocalStorage(inspection, "copy")).rejects.toThrow("Source changed");
-		await symlink(join(home, "missing"), join(source, "unknown"));
+		await symlink(join(home, "missing"), join(source, "unknown"), danglingLinkType);
 		await expect(inspectLocalStorage(selection)).rejects.toThrow();
 	});
 	it("rejects malformed or non-import warning records", async () => {
@@ -774,10 +796,21 @@ describe("history references and navigation", () => {
 		const linkedProject = join(home, "linked-project");
 		await symlink(source, linkedProject, process.platform === "win32" ? "junction" : "dir");
 		expect(() => paths.assertCwd(linkedProject)).toThrow("move the project");
-		const outside = join(home, "outside.jsonl");
-		await writeFile(outside, "outside");
-		await symlink(outside, join(selection.target, "sessions", "escape.jsonl"));
-		expect(() => paths.resolveFile(join(selection.target, "sessions", "escape.jsonl"))).toThrow("escapes");
+		const escapePath = join(selection.target, "sessions", "escape.jsonl");
+		if (process.platform === "win32") {
+			const outside = join(home, "outside");
+			await mkdir(outside);
+			await writeFile(join(outside, "escape.jsonl"), "outside");
+			await symlink(outside, join(selection.target, "sessions", "escape-dir"), dirLinkType);
+			expect(() =>
+				paths.resolveFile(join(selection.target, "sessions", "escape-dir", "escape.jsonl")),
+			).toThrow("escapes");
+		} else {
+			const outside = join(home, "outside.jsonl");
+			await writeFile(outside, "outside");
+			await symlink(outside, escapePath);
+			expect(() => paths.resolveFile(escapePath)).toThrow("escapes");
+		}
 		expect(() =>
 			localSessionPaths({ ...record, kind: "empty", sources: [] }, selection.legacyRoots).resolveFile(
 				join(source, "sessions", "project", "parent.jsonl"),
@@ -896,10 +929,20 @@ describe("failure boundaries", () => {
 	});
 });
 
-it("an internal settings file link is copied and edited without following a not-yet-published target", async () => {
+it("an internal settings file link is copied and edited without following a not-yet-published target", async ({
+	skip,
+}) => {
 	const source = await seed();
 	await rename(join(source, "settings.json"), join(source, "settings-real.json"));
-	await symlink(join(source, "settings-real.json"), join(source, "settings.json"));
+	try {
+		await symlink(join(source, "settings-real.json"), join(source, "settings.json"), "file");
+	} catch (error) {
+		if (process.platform === "win32" && (error as NodeJS.ErrnoException).code === "EPERM") {
+			skip("Runner lacks Windows file-symlink privilege; a directory junction cannot test JSON editing.");
+			return;
+		}
+		throw error;
+	}
 	await initializeLocalStorage(await inspectLocalStorage(selection), "copy");
 	expect(await readFile(join(selection.target, "settings.json"), "utf8")).toContain(
 		selection.target.replaceAll("\\", "\\\\"),
@@ -909,8 +952,9 @@ it("an internal settings file link is copied and edited without following a not-
 it("adoption rejects a core file still linked to shared credentials", async () => {
 	await mkdir(selection.target, { recursive: true, mode: 0o700 });
 	await privateDirectory(selection.target, true);
-	await writeFile(join(home, "shared-auth"), "{}");
-	await symlink(join(home, "shared-auth"), join(selection.target, "auth.json"));
+	if (process.platform === "win32") await mkdir(join(home, "shared-auth"));
+	else await writeFile(join(home, "shared-auth"), "{}");
+	await symlink(join(home, "shared-auth"), join(selection.target, "auth.json"), danglingLinkType);
 	await expect(initializeLocalStorage(await inspectLocalStorage(selection), "adopt")).rejects.toThrow(
 		"Core storage",
 	);
@@ -949,8 +993,9 @@ it("an existing prepared history cannot link across parent/child storage roots",
 	await privateDirectory(selection.target, true);
 	await mkdir(join(selection.target, "sessions-subagents"), { mode: 0o700 });
 	const child = join(selection.target, "sessions-subagents", "child.jsonl");
-	await writeFile(child, "child");
-	await symlink(child, join(selection.target, "sessions", "parent-alias.jsonl"));
+	if (process.platform === "win32") await mkdir(child);
+	else await writeFile(child, "child");
+	await symlink(child, join(selection.target, "sessions", "parent-alias.jsonl"), danglingLinkType);
 	await expect(initializeLocalStorage(await inspectLocalStorage(selection), "adopt")).rejects.toThrow(
 		"crosses",
 	);
@@ -958,8 +1003,9 @@ it("an existing prepared history cannot link across parent/child storage roots",
 it("a linked or null storage receipt cannot be adopted or treated as missing", async () => {
 	await mkdir(selection.target, { recursive: true, mode: 0o700 });
 	await privateDirectory(selection.target, true);
-	await writeFile(join(home, "not-a-receipt"), "null");
-	await symlink(join(home, "not-a-receipt"), join(selection.target, LOCAL_STORAGE_RECORD));
+	if (process.platform === "win32") await mkdir(join(home, "not-a-receipt"));
+	else await writeFile(join(home, "not-a-receipt"), "null");
+	await symlink(join(home, "not-a-receipt"), join(selection.target, LOCAL_STORAGE_RECORD), danglingLinkType);
 	await expect(inspectLocalStorage(selection)).rejects.toThrow("record file");
 	await rm(join(selection.target, LOCAL_STORAGE_RECORD));
 	await writeFile(join(selection.target, LOCAL_STORAGE_RECORD), "null");
