@@ -32,8 +32,8 @@ function readDocxCoreXml(buf: Buffer): string {
 	throw new Error("docProps/core.xml missing");
 }
 
-describe("makeWenyouExtension 10 工具注册与画布事件闭环", () => {
-	it("注册全部 10 个核心文游工具、无静态门禁/无 kind 标签/无 headline 截断并联动发射画布事件", async () => {
+describe("makeWenyouExtension 11 工具注册与画布事件闭环", () => {
+	it("注册全部 11 个核心文游工具、无静态门禁/无 kind 标签/无 headline 截断并联动发射画布事件", async () => {
 		const root = await mkdtemp(join(tmpdir(), "wenyou-ext-"));
 		tempDirs.push(root);
 		const events: WenyouCanvasEvent[] = [];
@@ -65,6 +65,7 @@ describe("makeWenyouExtension 10 工具注册与画布事件闭环", () => {
 			"wenyou_pull_qq",
 			"wenyou_read_memory",
 			"wenyou_world_state",
+			"wenyou_write_canon_markdown",
 			"wenyou_write_policy_docx",
 		]);
 
@@ -83,6 +84,18 @@ describe("makeWenyouExtension 10 工具注册与画布事件闭环", () => {
 		await tools
 			.get("wenyou_init_campaign")!
 			.execute("c1", { worldTitle: "扩展测试世界" }, undefined, undefined, ctx);
+
+		const canonPath = "04-编年史与条约/纪事.md";
+		await tools
+			.get("wenyou_write_canon_markdown")!
+			.execute(
+				"canon",
+				{ relPath: canonPath, content: "史官 QQ号：900000017；人口490000。" },
+				undefined,
+				undefined,
+				ctx,
+			);
+		expect(await readFile(join(root, canonPath), "utf8")).toBe("史官 QQ号：〔已隐藏〕；人口490000。");
 
 		// 准备测试地图用于 wenyou_open_maps
 		await writeFile(join(root, "05-沙盘与图集", "t1-map.svg"), "<svg/>", "utf8");

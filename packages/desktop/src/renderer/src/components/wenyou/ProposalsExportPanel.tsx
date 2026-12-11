@@ -72,7 +72,99 @@ function isPreviewableCanonPath(relPath: string): boolean {
 	return relPath.startsWith("01-设定与国力实册/") || relPath.startsWith("04-编年史与条约/");
 }
 
-function EntityStateRow({ entity }: { entity: WorldEntityState }) {
+type WorldValueEdit = Omit<
+	Parameters<ReturnType<typeof getExecutionApi>["wenyouCorrectWorldValue"]>[0],
+	"cwd" | "version" | "value"
+>;
+type SaveWorldValue = (edit: WorldValueEdit, value: string) => Promise<void>;
+
+function EditableWorldValue({
+	label,
+	value,
+	edit,
+	save,
+	children,
+}: {
+	label: string;
+	value: string | number;
+	edit: WorldValueEdit;
+	save: SaveWorldValue;
+	children: React.ReactNode;
+}) {
+	const [draft, setDraft] = useState<string | null>(null);
+	const saveAtEditStart = useRef(save);
+	const [saving, setSaving] = useState(false);
+	const [error, setError] = useState("");
+	if (draft === null)
+		return (
+			<span className="inline-flex flex-wrap items-center gap-1.5">
+				{children}
+				<button
+					type="button"
+					className="rounded border border-border px-1.5 py-0.5 text-ui-10 text-accent"
+					aria-label={`修改${label}`}
+					onClick={() => {
+						saveAtEditStart.current = save;
+						setError("");
+						setDraft(String(value));
+					}}
+				>
+					修改
+				</button>
+			</span>
+		);
+	return (
+		<form
+			className="inline-flex flex-wrap items-center gap-1.5"
+			onSubmit={async (event) => {
+				event.preventDefault();
+				setSaving(true);
+				setError("");
+				try {
+					await saveAtEditStart.current(edit, draft);
+					setDraft(null);
+				} catch (reason) {
+					setError(reason instanceof Error ? reason.message : String(reason));
+				} finally {
+					setSaving(false);
+				}
+			}}
+		>
+			<input
+				aria-label={label}
+				type="text"
+				inputMode={edit.kind === "era" ? "text" : "decimal"}
+				value={draft}
+				required
+				disabled={saving}
+				onChange={(event) => setDraft(event.target.value)}
+				className="w-28 rounded border border-border bg-surface px-1.5 py-0.5 text-ui-12 text-ink"
+			/>
+			<button
+				type="submit"
+				disabled={saving || !draft.trim() || draft.trim() === String(value)}
+				className="text-ui-11 text-accent"
+			>
+				保存
+			</button>
+			<button
+				type="button"
+				disabled={saving}
+				onClick={() => setDraft(null)}
+				className="text-ui-11 text-ink-dim"
+			>
+				取消
+			</button>
+			{error && (
+				<span role="alert" className="text-ui-11 text-rose-600">
+					{error}
+				</span>
+			)}
+		</form>
+	);
+}
+
+function EntityStateRow({ entity, save }: { entity: WorldEntityState; save: SaveWorldValue }) {
 	const metricEntries = Object.entries(entity.metrics);
 	return (
 		<div className="px-3.5 py-2.5">
@@ -100,7 +192,14 @@ function EntityStateRow({ entity }: { entity: WorldEntityState }) {
 							key={key}
 							className="inline-flex items-center rounded-md bg-hover px-2 py-0.5 font-mono text-ui-11 text-ink-2"
 						>
-							{formatEntityMetricText(key, metric)}
+							<EditableWorldValue
+								label={`${entity.name}的${metric.label || key}`}
+								value={metric.value}
+								edit={{ kind: "metric", id: entity.id, metric: key }}
+								save={save}
+							>
+								{formatEntityMetricText(key, metric)}
+							</EditableWorldValue>
 						</span>
 					))}
 				</div>
@@ -177,6 +276,7 @@ export function ProposalsExportPanel() {
 	const lintingWorld = useWenyouCanvasStore((s) => s.lintingWorld);
 	const worldLintError = useWenyouCanvasStore((s) => s.worldLintError);
 	const runWorldLint = useWenyouCanvasStore((s) => s.runWorldLint);
+	const refreshOverview = useWenyouCanvasStore((s) => s.refreshOverview);
 
 	const [subView, setSubView] = useState<Tab4SubView>("docs");
 	const [previewDocPath, setPreviewDocPath] = useState<string | null>(null);
@@ -189,6 +289,18 @@ export function ProposalsExportPanel() {
 
 	const canonDocs = overview?.canonDocs ?? [];
 	const worldState = overview?.worldState ?? null;
+	const saveWorldValue: SaveWorldValue = async (edit, value) => {
+		if (!cwd || !worldState || cwdRef.current !== cwd) throw new Error("工作区已切换，请重新打开面板。");
+		await getExecutionApi(cwd).wenyouCorrectWorldValue({
+			cwd,
+			version: worldState.updatedAt,
+			...edit,
+			value,
+		});
+		if (cwdRef.current === cwd) {
+			await refreshOverview(cwd, { silent: true });
+		}
+	};
 	const entities = worldState ? Object.values(worldState.entities) : [];
 	const clocks = worldState?.clocks ?? [];
 	const forbiddenTerms = worldState?.constraints?.forbiddenTerms ?? [];
@@ -383,10 +495,26 @@ export function ProposalsExportPanel() {
 								<div className="space-y-0.5">
 									<div className="flex flex-wrap items-center gap-2">
 										<span className="text-ui-14 font-semibold text-ink">
-											{worldState.calendar.currentEra}
+											<EditableWorldValue
+												key={cwd}
+												label="当前纪年"
+												value={worldState.calendar.currentEra}
+												edit={{ kind: "era" }}
+												save={saveWorldValue}
+											>
+												{worldState.calendar.currentEra}
+											</EditableWorldValue>
 										</span>
 										<span className="rounded-full bg-hover px-2 py-0.5 font-mono text-ui-11 text-ink-dim">
-											第 {worldState.calendar.currentTurn} 回合
+											<EditableWorldValue
+												key={cwd}
+												label="当前回合"
+												value={worldState.calendar.currentTurn}
+												edit={{ kind: "turn" }}
+												save={saveWorldValue}
+											>
+												第 {worldState.calendar.currentTurn} 回合
+											</EditableWorldValue>
 										</span>
 										{worldState.calendar.baseYear !== undefined && (
 											<span className="font-mono text-ui-11 text-ink-faint">
@@ -428,7 +556,7 @@ export function ProposalsExportPanel() {
 											const pct =
 												clock.max > 0 ? Math.min(100, Math.max(0, (clock.current / clock.max) * 100)) : 0;
 											return (
-												<div key={clock.id} className="space-y-1.5 px-3.5 py-2.5">
+												<div key={`${cwd}:${clock.id}`} className="space-y-1.5 px-3.5 py-2.5">
 													<div className="flex items-center justify-between gap-2 text-ui-12">
 														<span className="font-medium text-ink">
 															{clock.visibility === "secret" && (
@@ -439,7 +567,14 @@ export function ProposalsExportPanel() {
 															{clock.title}
 														</span>
 														<span className="font-mono text-ui-11 text-ink-dim">
-															{clock.current} / {clock.max}
+															<EditableWorldValue
+																label={`${clock.title}进度`}
+																value={clock.current}
+																edit={{ kind: "clock", id: clock.id }}
+																save={saveWorldValue}
+															>
+																{clock.current} / {clock.max}
+															</EditableWorldValue>
 														</span>
 													</div>
 													<div className="h-1.5 w-full overflow-hidden rounded-full bg-hover">
@@ -464,7 +599,7 @@ export function ProposalsExportPanel() {
 								) : (
 									<div className="divide-y divide-border rounded-xl border border-border bg-surface">
 										{entities.map((entity) => (
-											<EntityStateRow key={entity.id} entity={entity} />
+											<EntityStateRow key={`${cwd}:${entity.id}`} entity={entity} save={saveWorldValue} />
 										))}
 									</div>
 								)}

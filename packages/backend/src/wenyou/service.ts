@@ -81,7 +81,9 @@ import {
 	prepareManifestEraWrite,
 	serializeWorldState,
 	type UpsertWorldStatePatch,
+	correctWorldValue as correctWorldValueFile,
 	upsertWorldState as upsertWorldStateFile,
+	type WorldValueCorrection,
 } from "./world-state";
 import {
 	commitWorldFiles,
@@ -147,6 +149,23 @@ export const DEFAULT_PULL_EXPOSURE_LIMIT = 80;
 function normalizeWorkspaceKey(cwd: string): string {
 	const resolved = resolve(cwd);
 	return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+/** 出处编号保留；只清理已知账号与明确标成 QQ 的号码，避免误删人口等史实数字。 */
+export function createQqDocumentRedactor(records: readonly EvidenceMessageRecord[]) {
+	const numericIds = new Set(records.map((record) => record.senderId).filter(Boolean));
+	const sources = new Set(records.map((record) => record.sourceId));
+	const label =
+		/((?:QQ\s*(?:ID|UIN|号(?:码)?|账号|帐号|群号)?|群号码?|腾讯QQ)\s*[：:=]?\s*[（(]?[\t ]*)([1-9][0-9]{4,11})(?![0-9])/gi;
+	return (text: string): string =>
+		text.replace(/\[([^\]\r\n]+)\]|[^[]+|\[/g, (part, source: string | undefined) => {
+			if (source && sources.has(source)) return part;
+			return part
+				.replace(label, "$1〔已隐藏〕")
+				.replace(/(?<![0-9])[1-9][0-9]{4,11}(?![0-9])/g, (number) =>
+					numericIds.has(number) ? "〔QQ号已隐藏〕" : number,
+				);
+		});
 }
 
 function slugSafe(raw: string): string {
@@ -1040,6 +1059,7 @@ export class WenyouService {
 	}> {
 		return this.withWorkspaceLock(input.cwd, async () => {
 			const archive = await loadEvidenceRecords(input.cwd);
+			const redact = createQqDocumentRedactor(archive);
 			const scope = await this.readScenarioScope(input.cwd);
 			const allEvidence = scope ? scopeScenarioEvidence(archive, scope) : archive;
 			if (scope) {
@@ -1058,7 +1078,7 @@ export class WenyouService {
 			const seq = String(nextNum).padStart(3, "0");
 			const id = `briefing-${seq}`;
 			const now = new Date().toISOString();
-			const headline = input.headline.trim();
+			const headline = redact(input.headline.trim());
 
 			const cursors = refreshCursorStats(allEvidence, await loadCursors(input.cwd));
 
@@ -1150,20 +1170,29 @@ export class WenyouService {
 					cursor.unreportedCount = Math.max(0, ids.length - 1 - prevIdx);
 				}
 			}
-			const slug = slugSafe(input.title);
+			const title = redact(input.title.trim());
+			const slug = slugSafe(title);
 			const jsonRel = `02-局势简报与台账/briefings/${id}-${slug}.json`;
 			const mdRel = `02-局势简报与台账/briefings/${id}-${slug}.md`;
 
 			const briefing: SituationBriefing = {
 				id,
-				title: input.title.trim(),
-				turnLabel: input.turnLabel.trim(),
+				title,
+				turnLabel: redact(input.turnLabel.trim()),
 				createdAt: now,
 				headline,
-				progressItems: input.progressItems,
-				diplomacySummary: input.diplomacySummary.trim(),
-				intelChecks: input.intelChecks,
-				strategicJudgment: input.strategicJudgment.trim(),
+				progressItems: input.progressItems.map((item) => ({
+					...item,
+					title: redact(item.title),
+					detail: redact(item.detail),
+				})),
+				diplomacySummary: redact(input.diplomacySummary.trim()),
+				intelChecks: input.intelChecks.map((item) => ({
+					...item,
+					claim: redact(item.claim),
+					verdict: redact(item.verdict),
+				})),
+				strategicJudgment: redact(input.strategicJudgment.trim()),
 				coveredSourceIds: [...referenced],
 				...(coveredRanges.length > 0 ? { coveredRanges } : {}),
 				markdownPath: mdRel,
@@ -1238,6 +1267,14 @@ export class WenyouService {
 				remainingUnreportedCount,
 				...(lintSummary ? { lintSummary } : {}),
 			};
+		});
+	}
+
+	async correctWorldValue(cwd: string, edit: WorldValueCorrection): Promise<WorldStateDocument> {
+		return this.withWorkspaceLock(cwd, async () => {
+			const state = await correctWorldValueFile(cwd, edit);
+			this.emitCanvas({ kind: "workspace_changed", cwd, reason: "world_state_updated" });
+			return state;
 		});
 	}
 
@@ -1443,6 +1480,22 @@ export class WenyouService {
 		);
 	}
 
+	async writeCanonMarkdown(cwd: string, relPath: string, content: string): Promise<string> {
+		return this.withWorkspaceLock(cwd, async () => {
+			const allowed = /^(?:01-设定与国力实册|04-编年史与条约)\/.+\.md$/i;
+			const normalized = normalizeVaultPath(relPath);
+			if (!allowed.test(normalized) || isPrivateVaultPath(normalized)) throw new Error("请选择设定或编年史目录中的 Markdown 文件。");
+			const redact = createQqDocumentRedactor(/[0-9]{5}/.test(content + normalized) ? await loadEvidenceRecords(cwd) : []);
+			const output = redact(normalized).replaceAll("〔QQ号已隐藏〕", "匿名");
+			const target = await assertRealTargetInsideWorkspace(cwd, output);
+			if (!allowed.test(target.realRelPath) || isPrivateVaultPath(target.realRelPath)) throw new Error("档案路径越界。");
+			await mkdir(dirname(target.absPath), { recursive: true });
+			await writeFile(target.absPath, redact(content), { encoding: "utf8", flag: "wx" });
+			this.emitCanvas({ kind: "workspace_changed", cwd, reason: "world_state_updated" });
+			return target.realRelPath;
+		});
+	}
+
 	async writePolicyDocx(input: {
 		cwd: string;
 		title: string;
@@ -1453,7 +1506,11 @@ export class WenyouService {
 		author?: string;
 		sessionId?: string;
 	}): Promise<WenyouWritePolicyResult> {
-		const trimmedTitle = input.title.trim();
+		const prose = [input.title, input.content, input.actor, input.turnLabel, input.author].join(" ");
+		const redact = createQqDocumentRedactor(
+			/[0-9]{5}/.test(prose) ? await loadEvidenceRecords(input.cwd) : [],
+		);
+		const trimmedTitle = redact(input.title.trim());
 		if (!trimmedTitle) {
 			return { ok: false, error: "国策标题不能为空" };
 		}
@@ -1489,8 +1546,8 @@ export class WenyouService {
 				throw new Error("国策输出路径越界或落入受限目录，已拒绝写入");
 			}
 			const createdAt = new Date().toISOString();
-			const trimmedActor = input.actor?.trim();
-			const trimmedTurnLabel = input.turnLabel?.trim();
+			const trimmedActor = input.actor ? redact(input.actor.trim()) : undefined;
+			const trimmedTurnLabel = input.turnLabel ? redact(input.turnLabel.trim()) : undefined;
 
 			const fmLines = [
 				"---",
@@ -1502,7 +1559,7 @@ export class WenyouService {
 				`createdAt: ${JSON.stringify(createdAt)}`,
 				"---",
 			];
-			const cleanBody = parseMarkdownWithFrontmatter(input.content).body.trim();
+			const cleanBody = redact(parseMarkdownWithFrontmatter(input.content).body.trim());
 			const subtitleParts = [trimmedActor, trimmedTurnLabel].filter(Boolean);
 
 			let docxBuf: Buffer;
@@ -1512,7 +1569,7 @@ export class WenyouService {
 					bodyMarkdown: cleanBody,
 					subtitle: subtitleParts.length ? subtitleParts.join(" · ") : undefined,
 					createdAt,
-					author: input.author,
+					author: input.author ? redact(input.author) : undefined,
 				});
 			} catch (err) {
 				return { ok: false, error: err instanceof Error ? err.message : String(err) };

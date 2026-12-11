@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const execMocks = vi.hoisted(() => ({
 	wenyouReadCanonDoc: vi.fn(),
 	wenyouLintWorld: vi.fn(),
+	wenyouCorrectWorldValue: vi.fn(),
 }));
 
 vi.mock("../../environment-api", () => ({
@@ -34,6 +35,7 @@ afterEach(() => {
 	container = null;
 	execMocks.wenyouReadCanonDoc.mockReset();
 	execMocks.wenyouLintWorld.mockReset();
+	execMocks.wenyouCorrectWorldValue.mockReset();
 	useWenyouCanvasStore.setState({
 		cwd: null,
 		overview: null,
@@ -96,6 +98,70 @@ describe("ProposalsExportPanel 核心状态与 World Lint 交互渲染", () => {
 		expect(prompt).toContain("[禁用概念残留] 01-设定与国力实册/总览.md:12");
 		expect(prompt).toContain("期望 1200万元，实测 1500万元");
 		expect(prompt).toContain("wenyou_lint_world");
+	});
+
+	it("右侧核心状态可打开编辑、取消并保存，取消不会发请求", async () => {
+		const cwd = "/mock-campaign";
+		const version = "2026-12-05T00:00:00.000Z";
+		useWenyouCanvasStore.setState({
+			cwd,
+			overview: {
+				cwd,
+				initialized: true,
+				worldTitle: "测试世界",
+				worldId: "test",
+				cursors: [],
+				totalEvidenceCount: 0,
+				unreportedCount: 0,
+				briefings: [],
+				rollingLedger: [],
+				policies: [],
+				maps: [],
+				canonDocs: [],
+				worldState: {
+					schemaVersion: 1,
+					updatedAt: version,
+					calendar: { currentEra: "景平", currentTurn: 6 },
+					clocks: [],
+					entities: {},
+				},
+			},
+		});
+		const refresh = vi.spyOn(useWenyouCanvasStore.getState(), "refreshOverview").mockResolvedValue();
+		try {
+			const panel = mountPanel();
+			const click = (label: string) => {
+				const btn = Array.from(panel.querySelectorAll("button")).find(
+					(b) => (b.getAttribute("aria-label") ?? b.textContent?.trim()) === label,
+				);
+				expect(btn).toBeDefined();
+				act(() => btn!.click());
+			};
+			click("核心状态");
+			click("修改当前回合");
+			click("取消");
+			expect(execMocks.wenyouCorrectWorldValue).not.toHaveBeenCalled();
+			click("修改当前回合");
+			const input = panel.querySelector<HTMLInputElement>('input[aria-label="当前回合"]')!;
+			const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+			act(() => {
+				nativeSetter!.call(input, "7");
+				input.dispatchEvent(new Event("input", { bubbles: true }));
+			});
+			execMocks.wenyouCorrectWorldValue.mockResolvedValue({});
+			await act(async () => {
+				input.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+			});
+			expect(execMocks.wenyouCorrectWorldValue).toHaveBeenCalledWith({
+				cwd,
+				version,
+				kind: "turn",
+				value: "7",
+			});
+			expect(refresh).toHaveBeenCalledWith(cwd, { silent: true });
+		} finally {
+			refresh.mockRestore();
+		}
 	});
 
 	it("支持在「设定档案」「核心状态」「世界观体检」三个子视图间切换并展示硬数值与体检问题", () => {

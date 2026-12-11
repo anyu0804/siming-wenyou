@@ -1,3 +1,7 @@
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { WenyouService } from "../src/wenyou/service";
 import { inflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { buildPolicyDocx, computeCrc32 } from "../src/wenyou/docx-builder";
@@ -27,6 +31,24 @@ function unzipEntries(buf: Buffer): Map<string, string> {
 }
 
 describe("纯 Node 原生 .docx 生成器", () => {
+	it("正式国策 Word 包的正文、标题和元数据不携带明确标注的 QQ 号", async () => {
+		const cwd = await mkdtemp(join(tmpdir(), "wenyou-docx-privacy-"));
+		try {
+			const result = await new WenyouService().writePolicyDocx({
+				cwd,
+				title: "测试 QQ号：900000007",
+				author: "QQ ID=900000008",
+				content: "人口490000，QQ 账号：(900000009)。",
+			});
+			if (!result.artifact?.docxPath) throw new Error(result.error ?? "没有 Word 文件");
+			const entries = unzipEntries(await readFile(join(cwd, result.artifact.docxPath)));
+			expect(result.artifact.docxPath).not.toContain("900000007");
+			expect([...entries.values()].join("")).not.toMatch(/90000000[789]/);
+			expect(entries.get("word/document.xml")).toContain("人口490000");
+		} finally {
+			await rm(cwd, { recursive: true, force: true });
+		}
+	});
 	it("默认生成合法 OOXML ZIP 包，creator/lastModifiedBy 留空并遵守中文排版规范", () => {
 		const buf = buildPolicyDocx({
 			title: "景平六年春北周整军理财疏",

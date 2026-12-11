@@ -941,6 +941,22 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 				}),
 			);
 
+			pi.registerTool(
+				defineTool({
+					name: "wenyou_write_canon_markdown",
+					label: "生成设定或编年史",
+					annotations: { readOnlyHint: false },
+					description:
+						"新建设定、实册、编年史 Markdown，自动移除 QQ 账号并保留出处。仅限 01-设定与国力实册 和 04-编年史与条约，不覆盖旧文件。",
+					promptSnippet: "生成新设定、实册、编年史文件时使用 wenyou_write_canon_markdown，勿用通用 write。",
+					parameters: Type.Object({ relPath: Type.String(), content: Type.String() }),
+					execute: async (_id, params, _sig, _upd, ctx) => {
+						const path = await service.writeCanonMarkdown(ctx.cwd || cwd, params.relPath, params.content);
+						return { content: [{ type: "text", text: `已生成：${path}` }], details: { path } };
+					},
+				}),
+			);
+
 			// 6. wenyou_write_policy_docx
 			pi.registerTool(
 				defineTool({

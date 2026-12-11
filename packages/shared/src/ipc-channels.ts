@@ -1342,6 +1342,28 @@ export const WENYOU_CHANNELS = {
 	)<{ cwd: string }, WorldStateDocument | null>({
 		cwd: input.id,
 	}),
+	wenyouCorrectWorldValue: ch(
+		"wenyou:correctWorldValue",
+		"environment",
+		"mutation",
+	)<
+		{
+			cwd: string;
+			version: string;
+			kind: "era" | "turn" | "clock" | "metric";
+			value: string;
+			id?: string;
+			metric?: string;
+		},
+		WorldStateDocument
+	>({
+		cwd: input.id,
+		version: input.id,
+		kind: input.oneOf("era", "turn", "clock", "metric"),
+		value: input.text,
+		id: input.optional(input.id),
+		metric: input.optional(input.id),
+	}),
 	wenyouLintWorld: ch(
 		"wenyou:lintWorld",
 		"environment",

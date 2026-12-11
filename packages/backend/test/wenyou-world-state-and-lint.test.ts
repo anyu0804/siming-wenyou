@@ -23,6 +23,46 @@ afterEach(async () => {
 	await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
+it("手动纠错只修改选定字段，并拒绝过期和越界的编辑", async () => {
+	const cwd = await makeTempCampaign();
+	const service = new WenyouService();
+	await service.initCampaign(cwd);
+	let { state } = await service.upsertWorldState(cwd, {
+		calendar: { currentEra: "旧纪年", currentTurn: 2 },
+		clocks: [{ id: "war", title: "局势", current: 1, max: 5, note: "保留备注" }],
+		entities: [
+			{
+				id: "country",
+				name: "测试国",
+				kind: "faction",
+				metrics: {
+					grain: { value: 10, max: 100, unit: "石" },
+					population: { value: 80000 },
+				},
+			},
+		],
+	});
+	const apply = (kind: "era" | "turn" | "clock" | "metric", value: string, id?: string, metric?: string) =>
+		service.correctWorldValue(cwd, { version: state.updatedAt, kind, value, id, metric });
+	state = await apply("era", "新纪年");
+	expect(await readFile(join(cwd, "manifest.json"), "utf8")).toContain("新纪年");
+	state = await apply("turn", "3");
+	state = await apply("clock", "4", "war");
+	await expect(apply("clock", "6", "war")).rejects.toThrow(/范围/);
+	state = await apply("metric", "16", "country", "grain");
+	await expect(apply("metric", "101", "country", "grain")).rejects.toThrow(/范围/);
+	await expect(service.correctWorldValue(cwd, { version: "过期", kind: "turn", value: "9" })).rejects.toThrow(
+		/刷新/,
+	);
+	const stored = await new WenyouService().getWorldState(cwd);
+	expect(stored?.calendar).toMatchObject({ currentEra: "新纪年", currentTurn: 3 });
+	expect(stored?.clocks[0]).toMatchObject({ current: 4, max: 5, note: "保留备注" });
+	expect(stored?.entities.country?.metrics).toEqual({
+		grain: { value: 16, max: 100, unit: "石" },
+		population: { value: 80000 },
+	});
+});
+
 describe("parseChineseOrArabicNumber 中文与阿拉伯数字解析", () => {
 	it("准确解析阿拉伯数字、带量级缩写、纯中文数字、廿/卅、元年与逐位年份", () => {
 		expect(parseChineseOrArabicNumber("1936")).toBe(1936);

@@ -405,6 +405,60 @@ export interface UpsertWorldStatePatch {
 	syncManifestEra?: boolean;
 }
 
+export interface WorldValueCorrection {
+	version: string;
+	kind: "era" | "turn" | "clock" | "metric";
+	value: string;
+	id?: string;
+	metric?: string;
+}
+
+export async function correctWorldValue(
+	cwd: string,
+	edit: WorldValueCorrection,
+): Promise<WorldStateDocument> {
+	return withWorldFileLock(cwd, async () => {
+		const state = await loadWorldStateForWrite(cwd);
+		if (!state || state.updatedAt !== edit.version) throw new Error("面板数据已更新，请刷新后重试。");
+		const text = edit.value.trim();
+		if (!text) throw new Error("请输入新值。");
+		const patch: UpsertWorldStatePatch = {};
+		if (edit.kind === "era") {
+			if (text.length > 128 || /[\r\n]/.test(text)) throw new Error("纪年必须是一行且不超过 128 字。");
+			patch.calendar = { currentEra: text };
+			patch.syncManifestEra = true;
+		} else {
+			const value = Number(text);
+			if (!Number.isFinite(value) || Math.abs(value) > Number.MAX_SAFE_INTEGER)
+				throw new Error("请输入有效数字。");
+			if (edit.kind === "turn") {
+				if (!Number.isSafeInteger(value) || value < 0) throw new Error("回合必须是非负整数。");
+				patch.calendar = { currentTurn: value };
+			} else if (edit.kind === "clock") {
+				const clock = state.clocks.find((item) => item.id === edit.id);
+				if (!clock || value < 0 || value > clock.max) throw new Error("时钟进度超出范围，或该时钟已不存在。");
+				patch.clocks = [{ ...clock, current: value }];
+			} else {
+				const entity =
+					edit.id && Object.hasOwn(state.entities, edit.id) ? state.entities[edit.id] : undefined;
+				const metric =
+					edit.metric && entity && Object.hasOwn(entity.metrics, edit.metric)
+						? entity.metrics[edit.metric]
+						: undefined;
+				if (!entity || !edit.metric || !metric) throw new Error("该数值已不存在。");
+				if (
+					(metric.min !== undefined && value < metric.min) ||
+					(metric.max !== undefined && value > metric.max)
+				) {
+					throw new Error("新值超出该指标的范围。");
+				}
+				patch.entities = [{ ...entity, metrics: { [edit.metric]: { ...metric, value } } }];
+			}
+		}
+		return upsertWorldStateLocked(cwd, patch, state.calendar.currentEra, state);
+	});
+}
+
 /** 创建或合并更新 world-state.json（原子落盘，可选同步 manifest.json.currentEra） */
 export async function upsertWorldState(
 	cwd: string,
@@ -419,8 +473,9 @@ async function upsertWorldStateLocked(
 	cwd: string,
 	patch: UpsertWorldStatePatch,
 	fallbackEra: string,
+	loadedState?: WorldStateDocument,
 ): Promise<WorldStateDocument> {
-	const existing = await loadWorldStateForWrite(cwd);
+	const existing = loadedState ?? (await loadWorldStateForWrite(cwd));
 	const now = new Date().toISOString();
 	const base: WorldStateDocument = existing
 		? structuredClone(existing)
