@@ -505,10 +505,11 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 					)}
 
 					<div className="space-y-2 border-t border-border pt-4 text-ui-12">
-						<label className="flex items-center gap-2">
-							<input type="checkbox" checked={splitScenario} onChange={(event) => setSplitScenario(event.target.checked)} />
+						<button type="button" aria-pressed={splitScenario} disabled={submitting}
+							onClick={() => setSplitScenario(!splitScenario)}
+							className={'rounded-lg border px-3 py-1.5 ' + (splitScenario ? 'border-ink bg-hover' : 'border-border')}>
 							同一个群开过多个剧本
-						</label>
+						</button>
 						{splitScenario && (
 							<div className="space-y-2">
 								<p className="text-ink-dim">原文照常入库。整理只用开本后有「【剧本名】」标签的发言，以及你确认的出处；没归属的发言仍可搜索。</p>
