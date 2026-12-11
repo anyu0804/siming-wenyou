@@ -1119,15 +1119,23 @@ export const STORAGE_STARTUP_CHANNELS = {
 } as const;
 
 /** 文游工作区执行域通道（environment 作用域，本机与远端同构） */
+import type { WenyouScenarioScope } from "./wenyou";
+
 export const WENYOU_CHANNELS = {
 	wenyouInitCampaign: ch(
 		"wenyou:initCampaign",
 		"environment",
 		"mutation",
-	)<{ cwd: string; worldTitle?: string; currentEra?: string }, WenyouWorkspaceOverview>({
+	)<{ cwd: string; worldTitle?: string; currentEra?: string; scenarioScope?: WenyouScenarioScope }, WenyouWorkspaceOverview>({
 		cwd: input.id,
 		worldTitle: input.optional(input.text),
 		currentEra: input.optional(input.text),
+		scenarioScope: input.optional(input.object({
+			label: input.text,
+			openingSourceId: input.text,
+			closingSourceId: input.optional(input.text),
+			assignedSourceIds: input.optional(input.array(input.text)),
+		})),
 	}),
 	wenyouGetOverview: ch(
 		"wenyou:getOverview",

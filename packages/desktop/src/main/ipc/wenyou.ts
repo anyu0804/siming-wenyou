@@ -153,7 +153,7 @@ export async function trashMapAssetDialogInWorkspace({
 /** 文游领域 IPC：执行域全部委派 createExecutionHandlers，本机原生域处理导出对话框与目录定位 */
 export function registerWenyouIpc(backend: PiBackend): void {
 	let selectedChatExport: {
-		id: string; path: string; file: Stats;
+		id: string; files: Array<{ path: string; file: Stats }>;
 		world?: { cwd: string; real: string; stat: Stats };
 	} | null = null;
 	const executionHandlers = createExecutionHandlers(backend);
@@ -225,30 +225,36 @@ export function registerWenyouIpc(backend: PiBackend): void {
 			const options: Electron.OpenDialogOptions = {
 				title: "选择已导出的 QQ 群聊记录",
 				filters: [{ name: "聊天导出文件", extensions: ["txt", "json", "jsonl"] }],
-				properties: ["openFile"],
+				properties: ["openFile", "multiSelections"],
 			};
 			const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
-			const path = result.filePaths[0];
-			if (result.canceled || !path) return null;
-			const name = basename(path);
-			if (!/\.(txt|jsonl?)$/i.test(name) || /^key[_-]?map\.json$/i.test(name)) {
-				throw new Error("请选择 QQ 导出的聊天记录（.txt / .json / .jsonl）");
+			if (result.canceled || result.filePaths.length === 0) return null;
+			const files: Array<{ path: string; file: Stats }> = [];
+			const previews: string[] = [];
+			const names = new Set<string>();
+			for (const path of new Set(result.filePaths)) {
+				const name = basename(path);
+				if (!/\.(txt|jsonl?)$/i.test(name) || /^key[_-]?map\.json$/i.test(name)) throw new Error("请选择 QQ 聊天记录文件（.txt / .json / .jsonl）");
+				if (names.has(name.toLowerCase())) throw new Error("所选文件有重名，请改名后再选");
+				names.add(name.toLowerCase());
+				const input = await open(path, "r");
+				try {
+					const meta = await input.stat();
+					if (!meta.isFile() || !meta.size) throw new Error("所选文件没有聊天内容");
+					if (meta.size > CHAT_EXPORT_LIMIT_BYTES) throw new Error("有文件大于 64 MB，请分段导出后再选");
+					const bytes = Buffer.alloc(8192);
+					const { bytesRead } = await input.read(bytes, 0, bytes.length, 0);
+					const preview = decodeChatTextBuffer(bytes.subarray(0, bytesRead)).trim().slice(0, 1200);
+					if (!preview || preview.includes("\0")) throw new Error("所选文件不是可读的群聊文本");
+					files.push({ path, file: meta });
+					previews.push(result.filePaths.length === 1 ? preview : name + "\n" + preview.slice(0, 300));
+				} finally {
+					await input.close();
+				}
 			}
-			const file = await open(path, "r");
-			try {
-				const meta = await file.stat();
-				if (!meta.isFile() || !meta.size) throw new Error("所选文件没有聊天内容");
-				if (meta.size > CHAT_EXPORT_LIMIT_BYTES) throw new Error("文件大于 64 MB，请在 QQ 按日期分段导出，再选择所需文件。");
-				const bytes = Buffer.alloc(8192);
-				const { bytesRead } = await file.read(bytes, 0, bytes.length, 0);
-				const preview = decodeChatTextBuffer(bytes.subarray(0, bytesRead)).trim().slice(0, 1200);
-				if (!preview || preview.includes("\0")) throw new Error("所选文件不是可读的群聊文本");
-				const id = randomUUID();
-				selectedChatExport = { id, path, file: meta };
-				return { id, name, preview };
-			} finally {
-				await file.close();
-			}
+			const id = randomUUID();
+			selectedChatExport = { id, files };
+			return { id, name: files.length === 1 ? basename(files[0]!.path) : files.length + " 个聊天记录文件", preview: previews.join("\n\n") };
 		},
 
 		wenyouStageChatExport: async ({ cwd, id }) => {
@@ -264,28 +270,35 @@ export function registerWenyouIpc(backend: PiBackend): void {
 				worldStat.ino !== source.world.stat.ino || relative(realRoot, directory) !== dirName) {
 				throw new Error("世界目录已变化，未导入文件");
 			}
-			const input = await open(source.path, "r");
-			const sameFile = async () => {
-				const current = await input.stat();
-				return current.isFile() && current.dev === source.file.dev && current.ino === source.file.ino &&
-					current.size === source.file.size && current.mtimeMs === source.file.mtimeMs &&
-					current.ctimeMs === source.file.ctimeMs;
-			};
-			const target = join(directory, basename(source.path));
+			const staged: string[] = [];
 			try {
-				if (!(await sameFile())) throw new Error("文件在预览后发生变化，请重新选择");
-				const output = await open(target, "wx");
-				try {
-					await pipeline(input.createReadStream({ autoClose: false, start: 0, end: source.file.size - 1 }), output.createWriteStream());
-					if (!(await sameFile())) throw new Error("文件在导入时发生变化，请重新选择");
-				} catch (error) {
-					await output.close();
-					await unlink(target);
-					throw error;
+				for (const item of source.files) {
+					const input = await open(item.path, "r");
+					try {
+						const sameFile = async () => {
+							const current = await input.stat();
+							return current.isFile() && current.dev === item.file.dev && current.ino === item.file.ino &&
+								current.size === item.file.size && current.mtimeMs === item.file.mtimeMs &&
+								current.ctimeMs === item.file.ctimeMs;
+						};
+						if (!(await sameFile())) throw new Error("文件在预览后发生变化，请重新选择");
+						const target = join(directory, basename(item.path));
+						const output = await open(target, "wx");
+						staged.push(target);
+						try {
+							await pipeline(input.createReadStream({ autoClose: false, start: 0, end: item.file.size - 1 }), output.createWriteStream());
+							if (!(await sameFile())) throw new Error("文件在导入时发生变化，请重新选择");
+						} finally {
+							await output.close();
+						}
+					} finally {
+						await input.close();
+					}
 				}
 				if (selectedChatExport === source) selectedChatExport = null;
-			} finally {
-				await input.close();
+			} catch (error) {
+				await Promise.all(staged.map((target) => unlink(target)));
+				throw error;
 			}
 		},
 

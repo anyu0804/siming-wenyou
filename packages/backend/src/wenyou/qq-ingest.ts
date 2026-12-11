@@ -1137,8 +1137,10 @@ export async function lookupSourceContext(
 	cwd: string,
 	sourceId: string,
 	windowSize = DEFAULT_SOURCE_CONTEXT_WINDOW,
+	filter?: (records: EvidenceMessageRecord[]) => EvidenceMessageRecord[],
 ): Promise<SourceContextWindow | null> {
-	const all = await loadEvidenceRecords(cwd);
+	const raw = await loadEvidenceRecords(cwd);
+	const all = filter ? filter(raw) : raw;
 	const hit = all.find((rec) => rec.sourceId === sourceId);
 	if (!hit) return null;
 	const sameGroup = all.filter((rec) => rec.groupId === hit.groupId);
@@ -1181,8 +1183,10 @@ export interface SearchEvidenceResult {
 export async function searchEvidenceWithStats(
 	cwd: string,
 	query: SearchEvidenceQuery,
+	filter?: (records: EvidenceMessageRecord[]) => EvidenceMessageRecord[],
 ): Promise<SearchEvidenceResult> {
-	const all = await loadEvidenceRecords(cwd);
+	const raw = await loadEvidenceRecords(cwd);
+	const all = filter ? filter(raw) : raw;
 	const kw = query.keyword?.trim().toLowerCase();
 	const senderKw = query.sender?.trim().toLowerCase();
 	const sinceNorm = normalizeDateBound(query.since, "since");

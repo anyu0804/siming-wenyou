@@ -13,6 +13,8 @@ import {
 	WenyouService,
 } from "../src/wenyou";
 
+import { detectSenderRoles } from "../src/wenyou/chat-digest";
+
 const tempDirs: string[] = [];
 
 afterEach(async () => {
@@ -32,6 +34,61 @@ function makeRecord(overrides: Partial<EvidenceMessageRecord> & { sourceId: stri
 }
 
 describe("文游史料预提纯漏斗、0 Token 全景搜索与防漏吞游标", () => {
+	it("同日同群同主持分本：保留全部原文，仅本剧本进入模型与局势书", async () => {
+		const cwd = await mkdtemp(join(tmpdir(), "wenyou-script-scope-"));
+		tempDirs.push(cwd);
+		const service = new WenyouService();
+		await service.initCampaign(cwd, { scenarioScope: { label: "龙墓", openingSourceId: "s2", closingSourceId: "s6", assignedSourceIds: ["s4"] } });
+		const messages = [
+			["s1", "【白港】开本。方舟船坞。"],
+			["s2", "【龙墓】开本。艾欧委托。"],
+			["s3", "【白港】裁定：只剩两艘船。"],
+			["s4", "主持补充：委托前往旧墓。"],
+			["s5", "无归属传闻：靠逃生舱穿越。"],
+			["s6", "【龙墓】结本。获得一枚龙蛋。"],
+			["s7", "【龙墓】另一本同名续开。"],
+		].map(([sourceId,text], i) => ({
+			sourceId: sourceId!, text: text!, groupId: "same-group", groupName: "测试主群", sender: "主持",
+			timestamp: "2026-12-10 20:00:0" + i,
+		}));
+		const imported = await ingestExternalMessages(cwd, messages);
+		expect(imported.totalEvidenceCount).toBe(7);
+		const digest = await service.buildBootstrapDigest(cwd, {mode: "heavy"});
+		expect(digest.rawMessageCount).toBe(3);
+		expect(digest.digestText).toContain("一枚龙蛋");
+		expect(digest.digestText).toContain("委托前往旧墓");
+		expect(digest.digestText).not.toMatch(/白港|逃生舱|另一本同名/);
+		expect((await service.lookupSource(cwd,"s2",20,true))?.messages.map((m) => m.sourceId)).toEqual(["s2","s4","s6"]);
+		expect(await service.lookupSource(cwd,"s3",20,true)).toBeNull();
+		expect((await service.lookupSource(cwd,"s3"))?.targetSourceId).toBe("s3");
+		expect((await service.searchSourcesWithStats(cwd,{ keyword:"白港" }, true)).totalMatched).toBe(0);
+		const brief = {cwd, title:"龙墓", turnLabel:"一期", headline:"获得龙蛋", progressItems:[],
+			diplomacySummary:"", intelChecks:[], strategicJudgment:""};
+		await expect(service.publishBriefing({...brief, coveredSourceIds:["s3"]})).rejects.toThrow("未写入局势书");
+		await expect(service.publishBriefing({...brief})).rejects.toThrow("未写入局势书");
+		expect(await service.listBriefings(cwd)).toHaveLength(0);
+		const published = await service.publishBriefing({...brief, coveredSourceIds:["s2","s4","s6"]});
+		expect(published.advancedGroups).toEqual(["same-group"]);
+		expect(published.remainingUnreportedCount).toBe(0);
+		expect(await service.listBriefings(cwd)).toHaveLength(1);
+	});
+
+	it("玩家反复写裁定标签也不能获得主持权重，跨年发言日期不是游戏纪年", () => {
+		const records = [
+			makeRecord({ sourceId: "p1", sender: "普通玩家甲", timestamp: "2024-12-31 23:58:00", text: "【裁定】玩家假设：蓝国下轮可以谈停战。" }),
+			makeRecord({ sourceId: "p2", sender: "普通玩家甲", timestamp: "2025-01-01 00:01:00", text: "【裁定】玩家自拟结算，尚未提交主持。" }),
+			makeRecord({ sourceId: "p3", sender: "普通玩家甲", timestamp: "2025-01-01 00:15:00", text: "哈哈哈" }),
+			makeRecord({ sourceId: "h1", sender: "司历GM", timestamp: "2025-01-01 00:20:00", text: "本回合结算：两国停战案未通过。" }),
+		];
+		const { gmSenders } = detectSenderRoles(records);
+		expect([...gmSenders]).toEqual(["司历GM"]);
+		expect(isNoiseMessage(records[2]!, { gmSenders })).toBe(true);
+		const digest = buildChatDigest(records).digestText;
+		expect(digest).toContain("行首日期是 QQ 发言时间，不是游戏纪年");
+		expect(digest).toContain("两国停战案未通过");
+		expect(digest).not.toContain("哈哈哈");
+	});
+
 	it("isNoiseMessage 精准过滤水群与占位符，且严格保护数字单位、坐标、动作短词、骰娘、GM 与 180s 上下文回复", () => {
 		// 1. 应判为水群/占位的黑名单
 		const noiseSamples = [

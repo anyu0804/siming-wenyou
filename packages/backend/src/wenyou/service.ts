@@ -29,6 +29,7 @@ import {
 	type WenyouLocalWorldStats,
 	type WenyouPullQqResult,
 	type WenyouSearchScope,
+	type WenyouScenarioScope,
 	type WenyouWorkspaceOverview,
 	type WenyouWritePolicyResult,
 	type WorldLintReport,
@@ -96,6 +97,35 @@ function serializeRollingLedger(entries: readonly RollingLedgerEntry[]): string 
 		tag: entry.category === "unconfirmed_draft" ? "[未定案草案]" : entry.tag || `[${entry.category}]`,
 	}));
 	return `${JSON.stringify({ version: 1, entries: normalized }, null, 2)}\n`;
+}
+
+/** Never infer a scenario from prose, dates, a nickname, or an embedded quotation. */
+function normalizeScenarioScope(scope: WenyouScenarioScope): WenyouScenarioScope {
+	const label = scope.label.trim();
+	const openingSourceId = scope.openingSourceId.trim();
+	const closingSourceId = scope.closingSourceId?.trim();
+	const assignedSourceIds = scope.assignedSourceIds?.map((id) => id.trim()).filter(Boolean);
+	if (!label || /[【】\r\n]/.test(label) || !openingSourceId) {
+		throw new Error("请填写剧本名和开本消息的出处编号");
+	}
+	return { label, openingSourceId, ...(closingSourceId ? { closingSourceId } : {}), ...(assignedSourceIds?.length ? { assignedSourceIds } : {}) };
+}
+
+export function scopeScenarioEvidence(
+	records: readonly EvidenceMessageRecord[],
+	scope: WenyouScenarioScope,
+): EvidenceMessageRecord[] {
+	const start = records.findIndex((rec) => rec.sourceId === scope.openingSourceId);
+	if (start < 0) return [];
+	const groupId = records[start]!.groupId;
+	const end = scope.closingSourceId
+		? records.findIndex((rec) => rec.sourceId === scope.closingSourceId && rec.groupId === groupId)
+		: records.length - 1;
+	if (end < start) return [];
+	const assigned = new Set([scope.openingSourceId, ...(scope.closingSourceId ? [scope.closingSourceId] : []), ...(scope.assignedSourceIds ?? [])]);
+	const tag = "【" + scope.label + "】";
+	return records.slice(start, end + 1).filter((rec) => rec.groupId === groupId &&
+		(assigned.has(rec.sourceId) || rec.text.trimStart().startsWith(tag)));
 }
 
 const MAP_IMAGE_EXTS = new Set([
@@ -282,7 +312,7 @@ export class WenyouService {
 
 	async initCampaign(
 		cwd: string,
-		options?: { worldTitle?: string; currentEra?: string; sessionId?: string },
+		options?: { worldTitle?: string; currentEra?: string; sessionId?: string; scenarioScope?: WenyouScenarioScope },
 	): Promise<WenyouWorkspaceOverview> {
 		for (const dir of WENYOU_STANDARD_DIRS) {
 			await mkdir(join(cwd, dir), { recursive: true });
@@ -292,6 +322,10 @@ export class WenyouService {
 		const manifestPath = join(cwd, "manifest.json");
 		const worldTitle = options?.worldTitle?.trim() || basename(cwd) || "新建推演战役";
 		const currentEra = options?.currentEra?.trim() || "第一回合";
+		const scenarioScope = options?.scenarioScope && normalizeScenarioScope(options.scenarioScope);
+		if (scenarioScope && existsSync(manifestPath)) {
+			throw new Error("请在新世界启用分本整理，旧世界档案不会被覆盖");
+		}
 		if (!existsSync(manifestPath)) {
 			const manifest = {
 				schemaVersion: 1,
@@ -303,6 +337,10 @@ export class WenyouService {
 				bindings: [],
 			};
 			await atomicWriteUtf8(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+		}
+
+		if (scenarioScope) {
+			await atomicWriteUtf8(join(cwd, ".wenyou", "scenario-scope.json"), JSON.stringify(scenarioScope) + "\n");
 		}
 
 		const ledgerPath = join(cwd, "02-局势简报与台账", "rolling-ledger.json");
@@ -345,6 +383,24 @@ export class WenyouService {
 		} catch {
 			return null;
 		}
+	}
+
+	private async readScenarioScope(cwd: string): Promise<WenyouScenarioScope | undefined> {
+		const path = join(cwd, ".wenyou", "scenario-scope.json");
+		if (!existsSync(path)) return undefined;
+		return normalizeScenarioScope(JSON.parse(await readFile(path, "utf8")) as WenyouScenarioScope);
+	}
+
+	async scenarioEvidence(
+		cwd: string,
+		records: readonly EvidenceMessageRecord[],
+		completeArchive = true,
+	): Promise<EvidenceMessageRecord[]> {
+		const scope = await this.readScenarioScope(cwd);
+		if (!scope) return [...records];
+		if (completeArchive) return scopeScenarioEvidence(records, scope);
+		const ids = new Set(scopeScenarioEvidence(await loadEvidenceRecords(cwd), scope).map((record) => record.sourceId));
+		return records.filter((record) => ids.has(record.sourceId));
 	}
 
 	async isCampaignWorkspace(cwd: string): Promise<boolean> {
@@ -525,7 +581,10 @@ export class WenyouService {
 		const cursors = refreshCursorStats(allEvidence, rawCursors);
 		const hasDateFilter = Boolean(options?.since?.trim() || options?.until?.trim());
 		const unreported = computeUnreportedMessages(allEvidence, cursors);
-		const sourceRecords = hasDateFilter ? allEvidence : unreported.length > 0 ? unreported : allEvidence;
+		const scoped = await this.scenarioEvidence(cwd, allEvidence);
+		const pending = new Set(unreported.map((record) => record.sourceId));
+		const scopedPending = scoped.filter((record) => pending.has(record.sourceId));
+		const sourceRecords = hasDateFilter || !scopedPending.length ? scoped : scopedPending;
 		const built = buildChatDigest(sourceRecords, {
 			mode: options?.mode,
 			since: options?.since,
@@ -614,7 +673,10 @@ export class WenyouService {
 			const cursors = refreshCursorStats(allEvidence, rawCursors);
 			const hasDateFilter = Boolean(options?.since?.trim() || options?.until?.trim());
 			const unreported = computeUnreportedMessages(allEvidence, cursors);
-			const sourceRecords = hasDateFilter ? allEvidence : unreported.length > 0 ? unreported : allEvidence;
+			const scoped = await this.scenarioEvidence(cwd, allEvidence);
+		const pending = new Set(unreported.map((record) => record.sourceId));
+		const scopedPending = scoped.filter((record) => pending.has(record.sourceId));
+		const sourceRecords = hasDateFilter || !scopedPending.length ? scoped : scopedPending;
 			const built = buildChatDigest(sourceRecords, {
 				mode: options?.mode,
 				since: options?.since,
@@ -635,7 +697,7 @@ export class WenyouService {
 	): Promise<WenyouBootstrapDigestResult> {
 		return this.withWorkspaceLock(cwd, async () => {
 			const [rawCursors, meta] = await Promise.all([loadCursors(cwd), this.resolveGroupMetadataMaps(cwd)]);
-			const built = buildChatDigest(messages, {
+			const built = buildChatDigest(await this.scenarioEvidence(cwd, messages, false), {
 				mode: options?.mode,
 				since: options?.since,
 				until: options?.until,
@@ -706,8 +768,10 @@ export class WenyouService {
 		cwd: string,
 		sourceId: string,
 		windowSize = DEFAULT_SOURCE_CONTEXT_WINDOW,
+		forModel = false,
 	): Promise<SourceContextWindow | null> {
-		return lookupSourceContext(cwd, sourceId, windowSize);
+		const scope = forModel ? await this.readScenarioScope(cwd) : undefined;
+		return lookupSourceContext(cwd, sourceId, windowSize, scope ? (records) => scopeScenarioEvidence(records, scope) : undefined);
 	}
 
 	async searchSources(
@@ -744,7 +808,9 @@ export class WenyouService {
 			order?: "latest" | "earliest";
 			limit?: number;
 		},
+		forModel = false,
 	): Promise<SearchEvidenceResult> {
+		const scope = forModel ? await this.readScenarioScope(cwd) : undefined;
 		return searchEvidenceWithStats(cwd, {
 			keyword: query.keyword,
 			sender: query.sender,
@@ -753,7 +819,7 @@ export class WenyouService {
 			until: query.until,
 			order: query.order,
 			limit: query.limit,
-		});
+		}, scope ? (records) => scopeScenarioEvidence(records, scope) : undefined);
 	}
 
 	async listBriefings(cwd: string): Promise<SituationBriefing[]> {
@@ -973,6 +1039,19 @@ export class WenyouService {
 		lintSummary?: WorldLintSummary;
 	}> {
 		return this.withWorkspaceLock(input.cwd, async () => {
+			const archive = await loadEvidenceRecords(input.cwd);
+			const scope = await this.readScenarioScope(input.cwd);
+			const allEvidence = scope ? scopeScenarioEvidence(archive, scope) : archive;
+			if (scope) {
+				const allowed = new Set(allEvidence.map((record) => record.sourceId));
+				const referencedItems = [...input.progressItems, ...input.intelChecks, ...(input.ledgerUpdates ?? [])];
+				const cited = [...(input.coveredSourceIds ?? []), ...(input.advanceUpTo ?? []).map((entry) => entry.upToSourceId),
+					...referencedItems.flatMap((item) => item.sourceRefs ?? [])];
+				if (!allowed.size || !cited.length || referencedItems.some((item) => !item.sourceRefs?.length) ||
+					cited.some((id) => !allowed.has(id))) {
+					throw new Error("暂无本剧本出处，或引用了其他剧本的原文；未写入局势书");
+				}
+			}
 			const briefingsDir = join(input.cwd, "02-局势简报与台账", "briefings");
 			await mkdir(briefingsDir, { recursive: true });
 			const nextNum = await this.nextBriefingSeqNumber(briefingsDir);
@@ -981,7 +1060,6 @@ export class WenyouService {
 			const now = new Date().toISOString();
 			const headline = input.headline.trim();
 
-			const allEvidence = await loadEvidenceRecords(input.cwd);
 			const cursors = refreshCursorStats(allEvidence, await loadCursors(input.cwd));
 
 			const windowKey = this.pullWindowKey(input.cwd, input.sessionId);

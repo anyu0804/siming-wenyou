@@ -1,3 +1,4 @@
+import type { WenyouScenarioScope } from "@percho/shared";
 import {
 	type CampaignNtqqGroupBinding,
 	type GroupRole,
@@ -276,6 +277,7 @@ export interface BootstrapCampaignWorldInput {
 	bindings: CampaignNtqqGroupBinding[];
 	ntqqReady?: boolean;
 	chatExportId?: string;
+	scenarioScope?: WenyouScenarioScope;
 	/** 首次同步单群拉取历史条数上限（默认 500，最高 20,000） */
 	syncLimit?: number;
 	/** 群消息抽取起始日期（YYYY-MM-DD）；留空表示不限日期 */
@@ -313,7 +315,7 @@ export async function bootstrapCampaignWorld(
 
 	const bootstrapMode: WenyouBootstrapMode =
 		input.bootstrapMode ?? (input.autoStartAgent === false ? "zero_token" : "light");
-	const since = input.since?.trim() || undefined;
+	const since = input.scenarioScope ? undefined : input.since?.trim() || undefined;
 
 	const mainGroup = input.bindings.find((b) => b.role === "main") ?? input.bindings[0];
 	const inferredTitle = input.worldTitle?.trim() || mainGroup?.groupName?.trim() || "";
@@ -335,6 +337,7 @@ export async function bootstrapCampaignWorld(
 		cwd,
 		...(worldTitle ? { worldTitle } : {}),
 		currentEra: input.currentEra?.trim() || "起始建档",
+		...(input.scenarioScope ? { scenarioScope: input.scenarioScope } : {}),
 	});
 	const finalTitle = overview.worldTitle || worldTitle || "新建文游世界";
 
@@ -516,11 +519,11 @@ export async function bootstrapCampaignWorld(
 		input.bindings.length > 0 &&
 		(!syncWarning || Boolean(since));
 
-	if (shouldAbortEmptyDigest && digest?.emptyReason) {
+	if ((input.scenarioScope && !digest?.digestId) || (shouldAbortEmptyDigest && digest?.emptyReason)) {
 		canvas.openSearch("");
 		pushExtensionToast(
 			"warning",
-			`${digest.emptyReason}${since ? `（自 ${since} 起）` : ""}，暂未唤起司命消耗 Token；可在右侧调整日期或手动补抓`,
+			`${digest?.emptyReason || "找不到指定的开本消息，请核对出处编号"}，未启动模型`,
 			"司命",
 		);
 		return { cwd, worldTitle: finalTitle, syncResult, syncWarning, agentTriggered: "skipped" };

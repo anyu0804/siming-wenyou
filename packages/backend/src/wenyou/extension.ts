@@ -583,14 +583,15 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 						}
 
 						const cap = params.maxMessages ?? DEFAULT_PULL_EXPOSURE_LIMIT;
-						const slice = res.unreportedMessages.slice(0, cap);
+						const eligible = await service.scenarioEvidence(workDir, res.unreportedMessages, false);
+						const slice = eligible.slice(0, cap);
 						service.recordExposedPullWindow(workDir, slice, activeSessionId);
 						const msgLines = slice.map((m) =>
 							m.timestamp
 								? `[${m.sourceId}] (${m.groupName}) ${m.timestamp} ${m.sender}: ${m.text}`
 								: `[${m.sourceId}] (${m.groupName}) ${m.sender}: ${m.text}`,
 						);
-						const remainingHidden = Math.max(0, res.unreportedMessages.length - slice.length);
+						const remainingHidden = Math.max(0, eligible.length - slice.length);
 						const summary = [
 							`增量采集完成：新入库 ${res.newlyIngested} 条${res.ntqqSyncedCount ? `（其中本机 NTQQ 直读 ${res.ntqqSyncedCount} 条）` : ""}，跳过重复 ${res.skippedDuplicates} 条，总证据 ${res.totalEvidenceCount} 条，待汇报 ${res.unreportedMessages.length} 条。`,
 							...(res.ntqqWarning ? [`[本机 NTQQ 提示] ${res.ntqqWarning}`] : []),
@@ -600,7 +601,7 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 								? cursorLines
 								: ["（暂无群聊记录，可在右侧「局势书与台账」绑定本机 QQ 群或将聊天记录放入 00-群聊收集/）"]),
 							"",
-							`未汇报新消息（展示 ${slice.length}/${res.unreportedMessages.length} 条）：`,
+							`未汇报新消息（展示 ${slice.length}/${eligible.length} 条）：`,
 							...(msgLines.length ? msgLines : ["（无新增未汇报消息）"]),
 							...(remainingHidden > 0
 								? [
@@ -637,7 +638,7 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 						const workDir = ctx.cwd || cwd;
 						if (params.sourceId) {
 							const reqWindow = params.window ?? 30;
-							const win = await service.lookupSource(workDir, params.sourceId, reqWindow);
+							const win = await service.lookupSource(workDir, params.sourceId, reqWindow, true);
 							if (!win) {
 								return {
 									content: [{ type: "text", text: `未在 L0 证据库中找到 sourceId=${params.sourceId}` }],
@@ -697,7 +698,7 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 							until: params.until,
 							order: params.order ?? "latest",
 							limit: params.limit ?? 50,
-						});
+						}, true);
 						const lines = searchRes.records.map((m) =>
 							m.timestamp
 								? `[${m.sourceId}] (${m.groupName}) ${m.timestamp} ${m.sender}: ${m.text}`

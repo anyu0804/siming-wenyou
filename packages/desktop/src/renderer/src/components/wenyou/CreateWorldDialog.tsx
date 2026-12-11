@@ -44,7 +44,7 @@ const BOOTSTRAP_MODE_OPTIONS: ReadonlyArray<{
 	{
 		value: "heavy",
 		title: "重量全开",
-		desc: "保留日期范围内完整对话流单轮精读（适合 1M 大窗口模型）",
+		desc: "适合短时间段精读。长记录会压缩，不会把所有原文交给模型。",
 	},
 	{
 		value: "zero_token",
@@ -80,6 +80,12 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 	const [customParentDir, setCustomParentDir] = useState<string | null>(null);
 
 	const [source, setSource] = useState<"local" | "file">("local");
+	const [phoneGuide, setPhoneGuide] = useState(false);
+	const [splitScenario, setSplitScenario] = useState(false);
+	const [scenarioLabel, setScenarioLabel] = useState("");
+	const [scenarioOpen, setScenarioOpen] = useState("");
+	const [scenarioClose, setScenarioClose] = useState("");
+	const [scenarioAssigned, setScenarioAssigned] = useState("");
 	const [chatExport, setChatExport] = useState<{ id: string; name: string; preview: string } | null>(null);
 	const [pickingExport, setPickingExport] = useState(false);
 	const [snapshot, setSnapshot] = useState<NtqqStatusSnapshot | null>(null);
@@ -311,6 +317,10 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 		const chosenExport = source === "file" ? chatExport : null;
 		if (source === "file" && !chosenExport) return;
 		const activeMode = chosenExport ? "zero_token" : (modeOverride ?? bootstrapMode);
+		if (splitScenario && (!scenarioLabel.trim() || !scenarioOpen.trim())) {
+			setError("同群多剧本需要指定剧本名和开本消息出处编号");
+			return;
+		}
 		setSubmitting(true);
 		setError(null);
 		try {
@@ -333,6 +343,12 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 				worldTitle: worldTitle.trim() || undefined,
 				bindings: chosenExport ? [] : finalBindings,
 				...(chosenExport ? { chatExportId: chosenExport.id } : {}),
+				...(splitScenario ? { scenarioScope: {
+					label: scenarioLabel.trim(),
+					openingSourceId: scenarioOpen.trim(),
+					...(scenarioClose.trim() ? { closingSourceId: scenarioClose.trim() } : {}),
+					assignedSourceIds: scenarioAssigned.split(/[\s,，]+/).filter(Boolean),
+				} } : {}),
 				ntqqReady: snapshot?.status.ready === true,
 				syncLimit,
 				...(!chosenExport && resolvedSince ? { since: resolvedSince } : {}),
@@ -440,27 +456,41 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 							{([["local", "从本机 QQ 同步"], ["file", "选择已导出的文件"]] as const).map(([value, label]) => (
 								<button key={value} type="button" aria-pressed={source === value}
 									disabled={submitting || pickingExport}
-									onClick={() => { setSource(value); setError(null); }}
+									onClick={() => { setSource(value); setPhoneGuide(false); setError(null); }}
 									className={`rounded-lg border px-3 py-1.5 text-ui-12 ${source === value ? "border-ink bg-hover" : "border-border"}`}>
 									{label}
 								</button>
 							))}
 						</div>
-						<details className="text-ui-12 text-ink-dim">
-							<summary className="cursor-pointer py-1 font-medium text-ink-2">记录只在手机上？查看备份步骤</summary>
-							<ol className="ml-5 mt-1 list-decimal space-y-1.5 leading-relaxed">
-								<li>手机和电脑登录同一个 QQ，连同一个 Wi-Fi。</li>
-								<li>在手机 QQ 从头像进入设置，在「通用」里找聊天记录管理。选择备份到电脑，按 QQ 提示勾选需要的群；菜单名称以你的 QQ 版本为准。</li>
-								<li>备份后，到电脑 QQ 打开该群，搜一条确定只有手机里才有的旧消息。搜得到，再回司命选「从本机 QQ 同步」。</li>
-							</ol>
-							<p className="mt-2 leading-relaxed">
-								搜不到就先留好手机原记录和备份。司命不能直接打开 QQ 的备份包；如果你已有可读的 .txt、.json 或 .jsonl 群聊文件，走「选择已导出的文件」。
-							</p>
-						</details>
+						<button type="button" aria-expanded={phoneGuide} disabled={submitting || pickingExport}
+							onClick={() => { setPhoneGuide(!phoneGuide); setSource("local"); setError(null); }}
+							className="rounded-lg border border-border px-3 py-1.5 text-ui-12 hover:bg-hover">
+							记录只在手机上？
+						</button>
+						{phoneGuide && (
+							<div className="space-y-2 text-ui-12 text-ink-dim">
+								<ol className="ml-5 list-decimal space-y-1.5 leading-relaxed">
+									<li>手机和电脑登录同一个 QQ，连同一个 Wi-Fi。</li>
+									<li>手机 QQ 打开「设置 → 通用 → 聊天记录管理」，找「备份/迁移到电脑」。按 QQ 提示一次选所需的群，不用复制或转发消息。</li>
+									<li>在电脑 QQ 搜一条手机上的旧消息。搜得到，刷新下面的群列表，再一次勾选多个群。</li>
+								</ol>
+								<p>电脑 QQ 搜不到旧消息时，请保留手机原记录和备份。司命目前打不开 QQ 原生备份包。</p>
+								<button type="button" disabled={!ready || loadingInit || loadingGroups || submitting}
+									onClick={() => {
+										modeTouchedRef.current = true;
+										setModeTouched(true);
+										setBootstrapMode("zero_token");
+										handleRefreshGroups();
+									}}
+									className="rounded-lg border border-border px-3 py-1.5 hover:bg-hover">
+									电脑 QQ 能找到旧消息，刷新群列表
+								</button>
+							</div>
+						)}
 					</div>
 					{source === "file" && (
 						<div className="space-y-2 text-ui-12">
-							<p className="text-ink-dim">支持 .txt / .json / .jsonl，单个文件不超过 64 MB。确认后导入整份文件，记录留在本机，不调用模型。</p>
+							<p className="text-ink-dim">可一次多选 .txt / .json / .jsonl 文件，每个不超过 64 MB。确认后整批导入，记录留在本机，不调用模型。</p>
 							<button type="button" disabled={pickingExport || submitting} onClick={() => void pickChatExport()}
 								className="rounded-lg border border-border px-3 py-1.5 hover:bg-hover">
 								{pickingExport ? "正在读取…" : chatExport ? "更换文件" : "选择聊天记录文件"}
@@ -473,6 +503,22 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 							)}
 						</div>
 					)}
+
+					<div className="space-y-2 border-t border-border pt-4 text-ui-12">
+						<label className="flex items-center gap-2">
+							<input type="checkbox" checked={splitScenario} onChange={(event) => setSplitScenario(event.target.checked)} />
+							同一个群开过多个剧本
+						</label>
+						{splitScenario && (
+							<div className="space-y-2">
+								<p className="text-ink-dim">原文照常入库。整理只用开本后有「【剧本名】」标签的发言，以及你确认的出处；没归属的发言仍可搜索。</p>
+								<label className="block">剧本名<input className="ml-2 rounded border border-border px-2 py-1" value={scenarioLabel} onChange={(event) => setScenarioLabel(event.target.value)} /></label>
+								<label className="block">开本消息出处编号<input className="ml-2 rounded border border-border px-2 py-1" value={scenarioOpen} onChange={(event) => setScenarioOpen(event.target.value)} /></label>
+								<label className="block">结本消息出处编号（可不填）<input className="ml-2 rounded border border-border px-2 py-1" value={scenarioClose} onChange={(event) => setScenarioClose(event.target.value)} /></label>
+								<label className="block">确认属于本剧本的其他出处（每行一个）<textarea className="mt-1 block w-full rounded border border-border px-2 py-1" rows={2} value={scenarioAssigned} onChange={(event) => setScenarioAssigned(event.target.value)} /></label>
+							</div>
+						)}
+					</div>
 
 					{/* 主要群聊绑定区 */}
 					{source === "local" && <>
@@ -675,7 +721,7 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 
 						{ready && (
 							<div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-ui-11 text-ink-dim">
-								<span>每群首批同步条数（默认 500 条，本地同步只读 QQ 0 Token）</span>
+								<span>每群首批同步条数（默认 500 条，最多 20,000 条，不代表完整历史）</span>
 								<select
 									aria-label="首轮每群拉取历史条数"
 									value={syncLimit}
@@ -684,7 +730,7 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 								>
 									{WENYOU_SYNC_LIMIT_OPTIONS.map((opt) => (
 										<option key={opt.value} value={opt.value}>
-											{opt.label}
+											{opt.value === 20000 ? "20,000 条" : opt.label}
 										</option>
 									))}
 								</select>

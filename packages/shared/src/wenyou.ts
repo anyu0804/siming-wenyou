@@ -864,6 +864,14 @@ export interface NtqqGroupSummary {
 	groupName: string;
 }
 
+/** User-confirmed scope for a world sharing a QQ group with other campaigns. */
+export interface WenyouScenarioScope {
+	label: string;
+	openingSourceId: string;
+	closingSourceId?: string;
+	assignedSourceIds?: string[];
+}
+
 export interface CampaignNtqqGroupBinding {
 	groupId: string;
 	groupName?: string;

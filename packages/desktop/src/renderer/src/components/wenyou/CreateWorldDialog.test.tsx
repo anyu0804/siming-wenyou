@@ -320,13 +320,17 @@ afterEach(async () => {
 describe("CreateWorldDialog", () => {
 	it("导入入口可展开手机备份指引，明确先在电脑 QQ 验证旧消息", async () => {
 		await act(async () => root.render(<CreateWorldDialog />));
-		const details = document.querySelector("details");
-		expect(details?.open).toBe(false);
-		expect(details?.querySelector("summary")?.textContent).toContain("记录只在手机上");
-		await act(async () => (details?.querySelector("summary") as HTMLElement).click());
-		expect(details?.open).toBe(true);
-		expect(details?.textContent).toContain("只有手机里才有的旧消息");
-		expect(details?.textContent).toContain("司命不能直接打开 QQ 的备份包");
+		const button = (label: string) => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === label)!;
+		const open = button("记录只在手机上？");
+		expect(open.getAttribute("aria-expanded")).toBe("false");
+		await act(async () => open.click());
+		expect(open.getAttribute("aria-expanded")).toBe("true");
+		expect(document.body.textContent).toContain("搜一条手机上的旧消息");
+		expect(document.body.textContent).toContain("司命目前打不开 QQ 原生备份包");
+		const refresh = button("电脑 QQ 能找到旧消息，刷新群列表");
+		await act(async () => refresh.click());
+		expect(piMocks.wenyouNtqqListGroups).toHaveBeenLastCalledWith({ force: true });
+		expect(document.body.textContent).toContain("创建并本地同步（0 Token）");
 	});
 
 	it("选择已导出文件可先预览，确认才导入，且不调用本机直读或模型", async () => {
@@ -417,7 +421,7 @@ describe("CreateWorldDialog", () => {
 		const dialog = document.body.querySelector('[role="dialog"]');
 		expect(dialog).not.toBeNull();
 		expect(dialog?.textContent).toContain("示例推演主群");
-		expect(dialog?.textContent).toContain("本地同步只读 QQ 0 Token");
+		expect(dialog?.textContent).toContain("最多 20,000 条，不代表完整历史");
 		expect(dialog?.textContent).toContain("500 条（快扫）");
 		expect(dialog?.textContent).toContain("2,000 条（常规）");
 		expect(dialog?.textContent).not.toContain("2,000 条（推荐）");
@@ -680,7 +684,7 @@ describe("CreateWorldDialog", () => {
 		expect(resolveDateFilterSince("custom", "2026-03-20", now)).toBe("2026-03-20");
 	});
 
-	it("支持在新建世界弹窗中调高首轮单群拉取历史深度至 20,000 条全量", async () => {
+	it("支持在新建世界弹窗中调高首轮单群拉取历史深度至 20,000 条", async () => {
 		await act(async () => {
 			root.render(<CreateWorldDialog />);
 		});

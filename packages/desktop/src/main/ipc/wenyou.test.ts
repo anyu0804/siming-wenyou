@@ -87,6 +87,40 @@ describe("main/ipc/wenyou chat export", () => {
 		expect(result.unreportedMessages[0]).toMatchObject({ text: record.text, groupId: "100000099" });
 		expect(result.unreportedMessages[0]?.sourceId).toBeTruthy();
 	});
+	it("batch imports two groups and rolls back the first if the second changed", async () => {
+		const parentDir = await mkdtemp(join(tmpdir(), "siming-multiple-"));
+		tempDirs.push(parentDir);
+		const names = ["100000101.json", "100000102.json"];
+		const sources = names.map((name) => join(parentDir, name));
+		for (const [i, path] of sources.entries()) {
+			await writeFile(path, JSON.stringify({ groupId: names[i]!.slice(0, -5), messages: [
+				{ sender: "GM", timestamp: "2024-01-01 10:00:00", text: "Example ruling " + i },
+			] }));
+		}
+		electronMocks.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: sources });
+		registerWenyouIpc({} as PiBackend);
+		const handlers = electronMocks.registerInvokeHandlers.mock.lastCall![1] as Pick<
+			PiApi, "wenyouPickChatExport" | "wenyouCreateWorldDir" | "wenyouStageChatExport"
+		>;
+		const picked = (await handlers.wenyouPickChatExport())!;
+		expect(electronMocks.showOpenDialog).toHaveBeenCalledWith(expect.objectContaining({ properties: ["openFile", "multiSelections"] }));
+		expect(picked.preview).toContain(names[0]);
+		expect(picked.preview).toContain(names[1]);
+		const { cwd } = await handlers.wenyouCreateWorldDir({ parentDir, worldTitle: "Batch", chatExportId: picked.id });
+		const inbox = join(cwd, "00-群聊收集");
+		await mkdir(inbox);
+		await writeFile(sources[1]!, (await readFile(sources[1]!, "utf8")) + "\n");
+		await expect(handlers.wenyouStageChatExport({ cwd, id: picked.id })).rejects.toThrow("预览后发生变化");
+		await expect(readFile(join(inbox, names[0]!), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+		const retry = (await handlers.wenyouPickChatExport())!;
+		const second = await handlers.wenyouCreateWorldDir({ parentDir, worldTitle: "Batch retry", chatExportId: retry.id });
+		await mkdir(join(second.cwd, "00-群聊收集"));
+		await handlers.wenyouStageChatExport({ cwd: second.cwd, id: retry.id });
+		const result = await pullQqGroupsIncremental(second.cwd);
+		expect(result.newlyIngested).toBe(2);
+		expect(result.unreportedMessages.map((msg) => msg.groupId)).toEqual(["100000101", "100000102"]);
+	});
+
 	it("拒绝预览后变化的文件和超出上限的导出，不把它们放入世界", async () => {
 		const parentDir = await mkdtemp(join(tmpdir(), "siming-export-changed-"));
 		tempDirs.push(parentDir);

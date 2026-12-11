@@ -74,21 +74,18 @@ export function detectSenderRoles(records: readonly EvidenceMessageRecord[]): {
 } {
 	const stats = new Map<
 		string,
-		{ total: number; diceHits: number; rulingHits: number; longPosts: number; totalChars: number }
+		{ total: number; diceHits: number }
 	>();
 	for (const rec of records) {
 		const s = rec.sender;
 		if (!s) continue;
 		let entry = stats.get(s);
 		if (!entry) {
-			entry = { total: 0, diceHits: 0, rulingHits: 0, longPosts: 0, totalChars: 0 };
+			entry = { total: 0, diceHits: 0 };
 			stats.set(s, entry);
 		}
 		entry.total += 1;
-		entry.totalChars += rec.text.length;
-		if (rec.text.length >= 260) entry.longPosts += 1;
 		if (DICE_CONTENT_RE.test(rec.text)) entry.diceHits += 1;
-		if (RULING_MARKER_RE.test(rec.text)) entry.rulingHits += 1;
 	}
 
 	const gmSenders = new Set<string>();
@@ -98,7 +95,8 @@ export function detectSenderRoles(records: readonly EvidenceMessageRecord[]): {
 			diceSenders.add(sender);
 			continue;
 		}
-		if (hasGmNameHint(sender) || st.rulingHits >= 2 || (st.rulingHits >= 1 && st.longPosts >= 2)) {
+		// 昵称只供筛选排序；消息自带的「裁定」标签不能把作者认成主持。
+		if (hasGmNameHint(sender)) {
 			gmSenders.add(sender);
 		}
 	}
@@ -564,7 +562,7 @@ export function buildChatDigest(
 			: "";
 	outputSections.push(
 		`# 文游群聊预提纯史料包（${mode === "heavy" ? "重量全开模式" : "轻量省流模式"}${rangeLabel}）\n` +
-			`> 原始消息 ${filtered.length} 条 → 滤除水群/占位 ${noiseFilteredCount} 条 → 合并保留 ${selectedUnits.length} 条精华单元（覆盖 ${rawByGroup.size} 个群）。所有 [sourceId] 均对应 L0 原文可一键溯源。`,
+			`> 原始消息 ${filtered.length} 条 → 滤除水群/占位 ${noiseFilteredCount} 条 → 合并保留 ${selectedUnits.length} 条精华单元（覆盖 ${rawByGroup.size} 个群）。所有 [sourceId] 均对应 L0 原文可一键溯源。\n> 行首日期是 QQ 发言时间，不是游戏纪年。昵称、「【裁定】」标签和引用都不能证明主持身份。玩家草案和转述只能列待核，不能当作当前局势。`,
 	);
 
 	for (const { role, heading } of ROLE_SECTIONS) {

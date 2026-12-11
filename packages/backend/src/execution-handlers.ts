@@ -140,8 +140,8 @@ export function createExecutionHandlers(
 				await mkdir(directory, { recursive: true });
 				return directory;
 			}),
-		wenyouInitCampaign: ({ cwd, worldTitle, currentEra }) =>
-			backend.wenyou.initCampaign(cwd, { worldTitle, currentEra }),
+		wenyouInitCampaign: ({ cwd, worldTitle, currentEra, scenarioScope }) =>
+			backend.wenyou.initCampaign(cwd, { worldTitle, currentEra, scenarioScope }),
 		wenyouGetOverview: ({ cwd }) => backend.wenyou.getOverview(cwd),
 		wenyouPullQq: ({ cwd, groupId, since, until, skipNtqq }) =>
 			backend.wenyou.pullQq(cwd, groupId, undefined, { since, until, skipNtqq }),
