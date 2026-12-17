@@ -164,3 +164,95 @@ export interface LanWriteResult {
 
 /** sanitize 后图片数据的哨兵值（base64 被剥除）；客户端据此渲染占位而非尝试加载。 */
 export const LAN_IMAGE_PLACEHOLDER = "lan-image-stripped";
+
+/**
+ * 手机端文游工作台投影（T3）：世界摘要项。
+ * `cwd` 只放脱敏后的目录基名——手机端永不接触本机绝对路径与用户名。
+ */
+export interface LanWenyouWorldBrief {
+	worldKey: string;
+	cwd: string;
+	worldTitle: string;
+	currentEra?: string;
+	unreportedCount: number;
+	pendingRulingCount: number;
+	briefingCount: number;
+	policyCount: number;
+	mapCount: number;
+}
+
+/** 待裁定事项（由局势书 pending_roll/blocked/未定案草案或 pending-rulings.json 聚合）。 */
+export interface LanWenyouPendingRuling {
+	id: string;
+	originLabel: string;
+	title: string;
+	detail: string;
+	faction?: string;
+	turnLabel?: string;
+	sourceRefs: string[];
+	createdAt: string;
+	status: "pending" | "resolved" | "dismissed";
+	resolutionNote?: string;
+}
+
+/** 手机端文游工作台只读总览（GET /api/wenyou/overview）。 */
+export interface LanWenyouOverview {
+	worldKey: string;
+	worldTitle: string;
+	worldId: string;
+	currentEra?: string;
+	totalEvidenceCount: number;
+	unreportedCount: number;
+	cursors: Array<{
+		groupId: string;
+		groupName: string;
+		role: string;
+		totalIngested: number;
+		unreportedCount: number;
+	}>;
+	pendingRulings: LanWenyouPendingRuling[];
+	briefings: Array<{
+		id: string;
+		title: string;
+		turnLabel: string;
+		createdAt: string;
+		headline: string;
+		progressItems: Array<{ title: string; detail: string; status: string; sourceRefs: string[] }>;
+		diplomacySummary: string;
+		intelChecks: Array<{ claim: string; reliability: string; verdict: string; sourceRefs: string[] }>;
+		strategicJudgment: string;
+	}>;
+	rollingLedger: Array<{
+		id: string;
+		category: string;
+		tag: string;
+		faction?: string;
+		summary: string;
+		updatedAt: string;
+		sourceRefs: string[];
+	}>;
+	policies: Array<{
+		id: string;
+		serialNo: string;
+		title: string;
+		actor?: string;
+		turnLabel?: string;
+		createdAt: string;
+		content: string;
+	}>;
+	canonDocs: Array<{ relPath: string; title: string; kind: "setting" | "chronicle"; excerpt?: string }>;
+	maps: Array<{ id: string; name: string; relPath: string; yearLabel?: string; theater?: string; mobileUrl: string }>;
+	/** 结构化世界真相源（clock 已过滤 visibility=secret 的暗线，避免敏感暗线外泄）。 */
+	worldState?: {
+		currentEra: string;
+		currentTurn: number;
+		clocks: Array<{ id: string; title: string; current: number; max: number; note?: string }>;
+		entities: Array<{
+			id: string;
+			kind: string;
+			name: string;
+			status?: string;
+			metrics: Array<{ key: string; label: string; value: number; unit?: string }>;
+		}>;
+	};
+}

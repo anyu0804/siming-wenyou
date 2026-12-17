@@ -29,6 +29,48 @@ import {
 } from "../src/wenyou/ntqq-sync";
 
 const ASSETS_DIR = resolve(import.meta.dirname, "../../desktop/resources/ntqq-vfs");
+it("预览只读一个联系人；同编号、不同联系人及超出时段的内容不返回", async () => {
+	const work = makeTempDir("wenyou-ntqq-private-");
+	const dbDir = join(work, "nt_db");
+	const dataDir = join(work, "data");
+	mkdirSync(dbDir); mkdirSync(dataDir);
+	const { plainMsg } = createPlainSqliteFixtures(work, []);
+	const fixture = spawnSync(PYTHON_BIN, ["-B", "-c", `
+import sqlite3,sys
+c=sqlite3.connect(sys.argv[1])
+c.execute('CREATE TABLE c2c_msg_table ("40027" INTEGER, "40030" INTEGER, "40020" TEXT, "40021" TEXT, "40050" INTEGER, "40800" BLOB)')
+c.executemany('INSERT INTO nt_uid_mapping_table VALUES (?,?)', [('one','10001'),('other','10002')])
+for peer,source,target,ts,blob in [
+ (10001,'one','one',1000,sys.argv[2]),
+ (10001,'self','one',1001,sys.argv[3]),
+ (10001,'self','other',1001,sys.argv[4]),
+ (10002,'other','other',1002,sys.argv[4]),
+ (10001,'self','one',1003,sys.argv[4]),
+]:
+ c.execute('INSERT INTO c2c_msg_table VALUES (?,?,?,?,?,?)',(1,peer,source,target,ts,bytes.fromhex(blob)))
+c.commit()
+c.close()
+`, plainMsg, ...["对方消息","我的消息","不可泄露"].map(v => encodeNtqqTextBlob(v).toString("hex"))], { encoding: "utf8" });
+	expect(fixture.status, fixture.stderr).toBe(0);
+	const key = randomBytes(32);
+	const salt = randomBytes(16);
+	const source = join(dbDir,"nt_msg.db");
+	writeFileSync(source, encryptSqliteToNtqq(readFileSync(plainMsg),key,salt));
+	const keyMapPath = join(dataDir,"key_map.json");
+	writeFileSync(keyMapPath, JSON.stringify({[salt.toString("hex")]:key.toString("hex")}));
+	writeFileSync(join(dataDir,"config.json"), JSON.stringify({ dbDir, keyMapPath, pythonPath: PYTHON_BIN }));
+	const service = new NtqqSyncService({dataDir, assetsDir:ASSETS_DIR});
+	const before = readFileSync(source);
+	await expect(service.previewPrivate({peer:"10001",start:1000,end:1002})).resolves.toEqual({
+		messages:[{ts:1000,sender:"peer",text:"对方消息"},{ts:1001,sender:"self",text:"我的消息"}],
+		truncated:false,
+	});
+	await expect(service.previewPrivate({peer:"10003",start:1000,end:1002})).resolves.toEqual({messages:[],truncated:false});
+	await expect(service.previewPrivate({peer:"10001",start:1,end:604802})).rejects.toThrow("不超过七天");
+	expect(readFileSync(source)).toEqual(before);
+	expect(existsSync(join(dataDir,"plain"))).toBe(false);
+});
+
 const EXT_HEADER = 1024;
 const PAGE_SIZE = 4096;
 const SALT_SIZE = 16;

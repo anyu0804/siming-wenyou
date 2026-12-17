@@ -7,7 +7,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const settings = vi.hoisted(() => ({
 	channelWatchEnabled: true as boolean | null,
 	setChannelWatchEnabled: vi.fn(),
-	modelPrefs: { hiddenModels: {}, subagentModels: {} } as (ModelPrefs & { wenyouWeightMode?: "light" | "heavy" }) | null,
+	modelPrefs: { hiddenModels: {}, subagentModels: {} } as
+		| (ModelPrefs & { wenyouWeightMode?: "light" | "heavy" })
+		| null,
 	setWenyouWeightMode: vi.fn(),
 	setOpen: vi.fn(),
 }));
@@ -23,6 +25,7 @@ vi.mock("../onboarding/NtqqConfigSection", () => ({
 }));
 
 import { useI18nStore } from "../../i18n";
+import { useHoverPreviewStore } from "../../stores/wenyou-hover-preview";
 import { GeneralPanel } from "./GeneralPanel";
 
 let host: HTMLDivElement;
@@ -39,6 +42,9 @@ beforeEach(() => {
 });
 afterEach(async () => {
 	await act(() => root.unmount());
+	useHoverPreviewStore.setState(useHoverPreviewStore.getInitialState());
+	localStorage.removeItem("wenyou.hoverPreview.enabled");
+	localStorage.removeItem("wenyou.hoverPreview.delayMs");
 	host.remove();
 	vi.unstubAllGlobals();
 });
@@ -51,7 +57,7 @@ it("不显示 Code Mode 开关与语言切换器，保留文游运行档位、�
 	expect(host.textContent).toContain("新开或重开会话生效");
 	expect(host.querySelector('[data-testid="ntqq-config"]')).not.toBeNull();
 	const switches = host.querySelectorAll<HTMLButtonElement>('[role="switch"]');
-	expect(switches).toHaveLength(1);
+	expect(switches).toHaveLength(2);
 	expect(switches[0]?.getAttribute("aria-checked")).toBe("true");
 	await act(async () => switches[0]?.click());
 	expect(settings.setChannelWatchEnabled).toHaveBeenCalledWith(false);
@@ -75,4 +81,30 @@ it("频道唤醒未加载时开关保持禁用", async () => {
 	await act(async () => root.render(<GeneralPanel />));
 	const sw = host.querySelector<HTMLButtonElement>('[role="switch"]');
 	expect(sw?.disabled).toBe(true);
+});
+
+it("悬停原话预览默认 1.5s，支持五档蓄力和独立开关，并记住选择", async () => {
+	await act(async () => root.render(<GeneralPanel />));
+	const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="悬停原话预览"]')!;
+	const delays = host.querySelector<HTMLFieldSetElement>('fieldset[aria-label="蓄力时长"]')!;
+	expect(toggle.getAttribute("aria-checked")).toBe("true");
+	expect(delays.querySelector('[aria-pressed="true"]')?.textContent).toBe("1.5s");
+	expect(host.textContent).toContain("0 Token");
+	const buttons = Array.from(delays.querySelectorAll("button"));
+	expect(buttons.map((button) => button.textContent)).toEqual(["1s", "1.5s", "2s", "2.5s", "3s"]);
+	for (const button of buttons) {
+		await act(async () => button.click());
+		const ms = Number.parseFloat(button.textContent!) * 1000;
+		expect(button.getAttribute("aria-pressed")).toBe("true");
+		expect(useHoverPreviewStore.getState().hoverPreviewDelayMs).toBe(ms);
+		expect(localStorage.getItem("wenyou.hoverPreview.delayMs")).toBe(String(ms));
+	}
+	await act(async () => toggle.click());
+	expect(delays.disabled).toBe(true);
+	expect(useHoverPreviewStore.getState().hoverPreviewEnabled).toBe(false);
+	expect(localStorage.getItem("wenyou.hoverPreview.enabled")).toBe("false");
+	await act(async () => toggle.click());
+	expect(delays.disabled).toBe(false);
+	expect(delays.querySelector('[aria-pressed="true"]')?.textContent).toBe("3s");
+	expect(settings.setChannelWatchEnabled).not.toHaveBeenCalled();
 });

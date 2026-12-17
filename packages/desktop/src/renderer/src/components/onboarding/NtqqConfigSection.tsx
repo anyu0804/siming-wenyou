@@ -30,6 +30,65 @@ function stripInvokePrefix(err: unknown): string {
 	return raw.replace(/^Error invoking remote method '[^']*':\s*(?:Error:\s*)?/, "");
 }
 
+function NtqqPrivatePreview() {
+	const [peer, setPeer] = useState("");
+	const [start, setStart] = useState("");
+	const [end, setEnd] = useState("");
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState("");
+	const [result, setResult] = useState<{
+		messages: Array<{ ts: number; sender: "peer" | "self"; text: string }>;
+		truncated: boolean;
+	} | null>(null);
+	async function preview() {
+		setResult(null);
+		setError("");
+		setBusy(true);
+		try {
+			setResult(await getPi().wenyouNtqqPreviewPrivate({
+				peer: peer.trim(),
+				start: Math.floor(new Date(start).getTime() / 1000),
+				end: Math.floor(new Date(end).getTime() / 1000),
+			}));
+		} catch (err) {
+			setError(stripInvokePrefix(err));
+		} finally {
+			setBusy(false);
+		}
+	}
+	const inputClass = "rounded-md border border-border bg-surface px-2 py-1 text-ui-12 text-ink";
+	return (
+		<form className="space-y-2 rounded-lg border border-border p-3" onSubmit={(e) => { e.preventDefault(); void preview(); }}>
+			<p className="text-ui-12 text-ink">每次只看一位联系人、最多七天。不入库，不发送给模型。</p>
+			<div className="flex flex-wrap items-end gap-2">
+				<label className="grid gap-1 text-ui-11">对方 QQ 号
+					<input className={inputClass} inputMode="numeric" value={peer} onChange={(e) => setPeer(e.target.value)} required />
+				</label>
+				<label className="grid gap-1 text-ui-11">从（本机时间）
+					<input className={inputClass} type="datetime-local" value={start} onChange={(e) => setStart(e.target.value)} required />
+				</label>
+				<label className="grid gap-1 text-ui-11">到（本机时间）
+					<input className={inputClass} type="datetime-local" value={end} onChange={(e) => setEnd(e.target.value)} required />
+				</label>
+				<button className={inputClass} type="submit" disabled={busy}>{busy ? "查询中…" : "查看"}</button>
+			</div>
+			{error && <p role="alert" className="text-ui-12 text-err">{error}</p>}
+			{result && (
+				<div className="max-h-60 overflow-y-auto text-ui-12">
+					{!result.messages.length && <p>这段时间没有查到消息。</p>}
+					{result.truncated && <p>只显示最新 60 条。要看更早的内容，请缩短查询范围。</p>}
+					{result.messages.map((message, index) => (
+						<article className="border-b border-border py-1" key={`${message.ts}-${index}`}>
+							<p className="text-ink-faint">{new Date(message.ts * 1000).toLocaleString()} · {message.sender === "peer" ? "对方" : "本人"}</p>
+							<p className="whitespace-pre-wrap break-words">{message.text}</p>
+						</article>
+					))}
+				</div>
+			)}
+		</form>
+	);
+}
+
 export interface NtqqConfigSectionProps {
 	/** 供引导页「完成」按钮同步读取当前未提交的 QQ 号并代为保存 */
 	onDraftQqChange?: (qqUin: string) => void;
@@ -54,6 +113,7 @@ export function NtqqConfigSection({
 	const [loading, setLoading] = useState(true);
 	const [saving, setSaving] = useState(false);
 	const [extracting, setExtracting] = useState(false);
+	const [showPrivatePreview, setShowPrivatePreview] = useState(false);
 	const [feedback, setFeedback] = useState<{ kind: "info" | "error"; text: string } | null>(null);
 
 	const onDraftQqChangeRef = useRef(onDraftQqChange);
@@ -489,6 +549,16 @@ export function NtqqConfigSection({
 				</p>
 			)}
 
+			{showReopenOnboarding && (
+				<div className="space-y-2">
+					<button type="button" aria-expanded={showPrivatePreview}
+						className="rounded-lg border border-border bg-surface px-3 py-1.5 text-ui-12 text-ink-2 hover:bg-hover"
+						onClick={() => setShowPrivatePreview(!showPrivatePreview)}>
+						{showPrivatePreview ? "关闭并清除预览" : "查 QQ 私聊"}
+					</button>
+					{showPrivatePreview && <NtqqPrivatePreview />}
+				</div>
+			)}
 			{showReopenOnboarding && (
 				<div className="flex items-center justify-between gap-4 pt-1">
 					<div className="min-w-0">

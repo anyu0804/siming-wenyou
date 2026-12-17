@@ -1,12 +1,14 @@
 import type { PiBackend } from "@percho/backend";
 import { IpcChannels, LOCAL_ENVIRONMENT } from "@percho/shared";
 import { setEnvironmentUiAuthorization } from "../environment-ui-state";
+import type { DesktopLanService } from "../lan-service";
 import { initializeNativeNotifications, nativeNotifications } from "../native-notifications";
 import { initializeTaskNotifications, observeTaskNotification } from "../task-notifications";
 import { loadUiState } from "../ui-state";
 import { onUpdateState } from "../updater";
 import { registerAppIpc } from "./app";
 import { registerExtensionDialogIpc } from "./extension-dialogs";
+import { registerLanIpc } from "./lan";
 import { registerPackagesIpc } from "./packages";
 import { forward, sendToRenderer } from "./send";
 import { registerSessionsIpc } from "./sessions";
@@ -17,7 +19,7 @@ import { registerWenyouIpc } from "./wenyou";
  * IPC 注册组合入口：按域拆在 ./sessions ./settings ./packages ./app ./extension-dialogs ./wenyou，
  * 这里只做拼装 + backend/updater 事件转发到 renderer。
  */
-export function registerIpc(backend: PiBackend): void {
+export function registerIpc(backend: PiBackend, lanService?: DesktopLanService): void {
 	initializeNativeNotifications();
 	initializeTaskNotifications();
 	nativeNotifications.restoreEnabled(async () => (await loadUiState())?.taskNotificationsEnabled ?? true);
@@ -29,6 +31,8 @@ export function registerIpc(backend: PiBackend): void {
 	registerAppIpc(backend);
 	registerExtensionDialogIpc(backend);
 	registerWenyouIpc(backend);
+	// 跨设备互联（手机端观察页）：服务实例随 before-quit 释放，这里只挂 IPC
+	if (lanService) registerLanIpc(lanService);
 
 	// onEvent 载荷是 (sessionId, event) → 信封封装，不透明传，单行保留
 	backend.onEvent((sessionId, event, sequence) => {

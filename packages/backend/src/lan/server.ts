@@ -1,5 +1,8 @@
 import { timingSafeEqual } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { extname } from "node:path";
 import type {
 	LanPendingPermission,
 	LanSessionBrief,
@@ -9,6 +12,8 @@ import type {
 	LanStatus,
 	LanTranscriptHistory,
 	LanTranscriptProjection,
+	LanWenyouOverview,
+	LanWenyouWorldBrief,
 	LoadedSessionSummary,
 	PermissionRequest,
 	SessionCatalogPage,
@@ -18,6 +23,7 @@ import type {
 	SessionEvent,
 	SessionMessage,
 	SessionMeta,
+	SourceContextWindow,
 } from "@percho/shared";
 import { LanAuditLog } from "./audit";
 import type { LanConfigService } from "./config";
@@ -73,6 +79,58 @@ function bearerToken(req: IncomingMessage): string | null {
 function matchTranscriptRoute(pathname: string): string | null {
 	const match = /^\/api\/sessions\/([^/]+)\/transcript$/.exec(pathname);
 	return match?.[1] ? decodeURIComponent(match[1]) : null;
+}
+
+/** T3 文游工作台只读路由（全部需要 token）。 */
+const WENYOU_ROUTES = new Set([
+	"/api/wenyou/worlds",
+	"/api/wenyou/overview",
+	"/api/wenyou/canon",
+	"/api/wenyou/source",
+	"/api/wenyou/asset",
+]);
+
+/** canon 只放行定稿两册：01-设定与国力实册/ 与 04-编年史与条约/。 */
+const WENYOU_CANON_PREFIXES = ["01-设定与国力实册/", "04-编年史与条约/"];
+
+/** 地图静态资源白名单（含矢量态势图 .svg，配合强沙箱 CSP 禁用脚本执行）。 */
+const WENYOU_ASSET_TYPES: Record<string, string> = {
+	".png": "image/png",
+	".jpg": "image/jpeg",
+	".jpeg": "image/jpeg",
+	".webp": "image/webp",
+	".gif": "image/gif",
+	".avif": "image/avif",
+	".bmp": "image/bmp",
+	".svg": "image/svg+xml",
+};
+
+/** source 上下文窗口上限（客户端传多大会被钳到这里）。 */
+const SOURCE_WINDOW_MAX = 100;
+
+function normalizeRelPath(relPath: string): string {
+	return relPath.replace(/\\/g, "/").replace(/^\/+/, "");
+}
+
+/** 穿越、盘符绝对路径、受限目录（private/ 与 .wenyou/）一律视为非法。 */
+export function isForbiddenWenyouRelPath(relPath: string): boolean {
+	const raw = relPath.trim();
+	if (!raw || raw.includes("\0")) return true;
+	if (/^[A-Za-z]:/.test(raw) || raw.startsWith("/") || raw.startsWith("\\")) return true;
+	const segments = normalizeRelPath(raw).split("/");
+	if (segments.some((segment) => segment === ".." || segment === "")) return true;
+	return segments.some((segment) => {
+		const lower = segment.toLowerCase();
+		return lower === "private" || lower === ".wenyou";
+	});
+}
+
+/** canon 路径：非非法 + .md + 落在定稿两册之一。 */
+export function isAllowedCanonRelPath(relPath: string): boolean {
+	const normalized = normalizeRelPath(relPath);
+	if (!normalized || isForbiddenWenyouRelPath(normalized)) return false;
+	if (extname(normalized).toLowerCase() !== ".md") return false;
+	return WENYOU_CANON_PREFIXES.some((prefix) => normalized.startsWith(prefix) && normalized.length > prefix.length);
 }
 
 /** 读 JSON body（上限 16KB，超限/解析失败返回错误）。 */
@@ -138,6 +196,18 @@ interface SseClient {
 	blocked: boolean;
 }
 
+/**
+ * 手机端文游工作台只读数据面（T3）：世界枚举 / 总览 / 定稿文档 / 原文回溯 / 地图静态资源。
+ * 全部只读、全部脱敏；`worldKey` 是服务端生成的稳定短键，绝不等于本机绝对路径。
+ */
+export interface LanWenyouProvider {
+	listWorlds(): Promise<LanWenyouWorldBrief[]>;
+	getOverview(worldKey: string): Promise<LanWenyouOverview | null>;
+	readCanonDoc(worldKey: string, relPath: string): Promise<{ relPath: string; content: string } | null>;
+	lookupSource(worldKey: string, sourceId: string, window?: number): Promise<SourceContextWindow | null>;
+	resolveMapAsset(worldKey: string, relPath: string): Promise<{ absPath: string; contentType: string } | null>;
+}
+
 export interface LanObserverServerOptions {
 	pageHtml: string;
 	/** PWA manifest JSON（无鉴权、no-store）。 */
@@ -146,6 +216,8 @@ export interface LanObserverServerOptions {
 	iconPng?: Buffer;
 	/** M2 写操作审计日志路径（userData/lan-audit.jsonl；缺省不记录）。 */
 	auditPath?: string;
+	/** T3：文游工作台只读数据面（缺省时 /api/wenyou/* 一律 404）。 */
+	wenyou?: LanWenyouProvider;
 	/** 心跳间隔（缺省 PING_MS；测试注入短间隔用）。 */
 	pingMs?: number;
 }
@@ -270,6 +342,7 @@ export class LanObserverServer {
 			(path === "/api/snapshot" ||
 				path === "/api/stream" ||
 				path === "/api/sessions" ||
+				(!!this.options.wenyou && WENYOU_ROUTES.has(path)) ||
 				matchTranscriptRoute(path) !== null);
 		const writeRoute = req.method === "POST" ? matchWriteRoute(path) : null;
 		if (!isGetApi && !writeRoute) return this.sendJson(res, 404, { error: "not found" });
@@ -278,6 +351,14 @@ export class LanObserverServer {
 			req.method === "POST" ? (bearerToken(req) ?? url.searchParams.get("t")) : url.searchParams.get("t");
 		if (!(await this.authorized(token))) {
 			return this.sendJson(res, 401, { error: "invalid token" });
+		}
+		// T3 文游工作台只读面（尚在 token 闸门之后：未鉴权一律 401）
+		if (WENYOU_ROUTES.has(path)) {
+			try {
+				return await this.handleWenyou(req, res, url, path);
+			} catch {
+				return this.sendJson(res, 500, { error: "wenyou unavailable" });
+			}
 		}
 		if (path === "/api/sessions") {
 			try {
@@ -351,6 +432,95 @@ export class LanObserverServer {
 		}
 		if (writeRoute) return this.handleWrite(req, res, writeRoute);
 		this.sendJson(res, 404, { error: "not found" });
+	}
+
+	/** T3 只读面分发：world 枚举 → 总览 → 定稿文档 → 原文回溯 → 地图静态资源。 */
+	private async handleWenyou(
+		req: IncomingMessage,
+		res: ServerResponse,
+		url: URL,
+		path: string,
+	): Promise<void> {
+		const provider = this.options.wenyou;
+		if (!provider) return this.sendJson(res, 404, { error: "not found" });
+		if (path === "/api/wenyou/worlds") {
+			const worlds = await provider.listWorlds();
+			return this.sendJson(res, 200, { worlds });
+		}
+		const worldKey = (url.searchParams.get("world") ?? "").trim();
+		if (!worldKey) return this.sendJson(res, 400, { error: "missing world" });
+		if (path === "/api/wenyou/overview") {
+			const overview = await provider.getOverview(worldKey);
+			if (!overview) return this.sendJson(res, 404, { error: "world not found" });
+			return this.sendJson(res, 200, overview);
+		}
+		if (path === "/api/wenyou/canon") {
+			const relPath = url.searchParams.get("path") ?? "";
+			if (!isAllowedCanonRelPath(relPath)) {
+				this.audit(req, "wenyou-canon", relPath.slice(0, 120), "denied: path");
+				return this.sendJson(res, 403, { error: "path not allowed" });
+			}
+			const doc = await provider.readCanonDoc(worldKey, normalizeRelPath(relPath));
+			if (!doc) return this.sendJson(res, 404, { error: "doc not found" });
+			return this.sendJson(res, 200, doc);
+		}
+		if (path === "/api/wenyou/source") {
+			const sourceId = (url.searchParams.get("sourceId") ?? "").trim();
+			if (!sourceId) return this.sendJson(res, 400, { error: "missing sourceId" });
+			const requested = Number.parseInt(url.searchParams.get("window") ?? "", 10);
+			const windowSize = Number.isFinite(requested)
+				? Math.min(Math.max(requested, 1), SOURCE_WINDOW_MAX)
+				: undefined;
+			const context = await provider.lookupSource(worldKey, sourceId, windowSize);
+			if (!context) return this.sendJson(res, 404, { error: "source not found" });
+			return this.sendJson(res, 200, context);
+		}
+		return this.serveWenyouAsset(req, res, worldKey, url.searchParams.get("path") ?? "");
+	}
+
+	/** 地图位图流式下发：扩展名白名单 + 受限目录/穿越前置拒绝，provider 再做 realpath 校验。 */
+	private async serveWenyouAsset(
+		req: IncomingMessage,
+		res: ServerResponse,
+		worldKey: string,
+		relPath: string,
+	): Promise<void> {
+		const provider = this.options.wenyou;
+		if (!provider) return this.sendJson(res, 404, { error: "not found" });
+		const normalized = normalizeRelPath(relPath);
+		const contentType = WENYOU_ASSET_TYPES[extname(normalized).toLowerCase()];
+		if (!normalized || isForbiddenWenyouRelPath(normalized) || !contentType) {
+			this.audit(req, "wenyou-asset", normalized.slice(0, 120), "denied: path");
+			return this.sendJson(res, 403, { error: "path not allowed" });
+		}
+		const asset = await provider.resolveMapAsset(worldKey, normalized).catch(() => null);
+		if (!asset) {
+			this.audit(req, "wenyou-asset", normalized.slice(0, 120), "denied: unresolved");
+			return this.sendJson(res, 403, { error: "asset not allowed" });
+		}
+		let size = 0;
+		try {
+			const info = await stat(asset.absPath);
+			if (!info.isFile()) throw new Error("not a file");
+			size = info.size;
+		} catch {
+			return this.sendJson(res, 404, { error: "asset not found" });
+		}
+		const csp =
+			contentType === "image/svg+xml"
+				? "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+				: "default-src 'none'; sandbox";
+		res.writeHead(200, {
+			"Content-Type": contentType,
+			"Content-Length": String(size),
+			"Cache-Control": "no-store",
+			"X-Content-Type-Options": "nosniff",
+			// 沙箱隔离 origin 并禁用脚本执行：SVG 矢量态势图与位图均无法在同源执行脚本
+			"Content-Security-Policy": csp,
+		});
+		const stream = createReadStream(asset.absPath);
+		stream.on("error", () => res.destroy());
+		stream.pipe(res);
 	}
 
 	private async authorized(token: string | null): Promise<boolean> {

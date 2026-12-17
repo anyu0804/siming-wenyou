@@ -152,6 +152,7 @@ export async function trashMapAssetDialogInWorkspace({
 
 /** 文游领域 IPC：执行域全部委派 createExecutionHandlers，本机原生域处理导出对话框与目录定位 */
 export function registerWenyouIpc(backend: PiBackend): void {
+	let privatePreviewInFlight = false;
 	let selectedChatExport: {
 		id: string; files: Array<{ path: string; file: Stats }>;
 		world?: { cwd: string; real: string; stat: Stats };
@@ -336,6 +337,35 @@ export function registerWenyouIpc(backend: PiBackend): void {
 		wenyouNtqqExtractKey: async (args) => backend.wenyou.ntqq.extractKey(args?.qqUin),
 
 		wenyouNtqqListGroups: async (args) => backend.wenyou.ntqq.listGroups(args),
+
+		wenyouNtqqPreviewPrivate: async (args, event) => {
+			if (!event || event.sender.isDestroyed() || event.senderFrame !== event.sender.mainFrame) {
+				throw new Error("只能在司命本机设置中查看私聊");
+			}
+			const window = BrowserWindow.fromWebContents(event.sender);
+			if (!window?.isFocused() || privatePreviewInFlight) return null;
+			const { peer, start, end } = args ?? {};
+			if (typeof peer !== "string" || !/^[1-9][0-9]{4,10}$/.test(peer) ||
+				!Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
+				start <= 0 || end <= start || end - start > 604800 ||
+				end > Math.floor(Date.now() / 1000) + 60) {
+				throw new Error("请选择一个联系人及不超过七天的已过去时间");
+			}
+			privatePreviewInFlight = true;
+			try {
+				const time = (ts: number) => new Date(ts * 1000).toLocaleString();
+				const { response } = await dialog.showMessageBox(window, {
+					type: "question", title: "预览 QQ 私聊",
+					message: "只在这台电脑查看这段私聊？",
+					detail: `联系人 QQ：${peer}\n${time(start)} 至 ${time(end)}\n最多 60 条，不写入世界资料，不发送给模型。`,
+					buttons: ["取消", "查看"], cancelId: 0, defaultId: 0,
+				});
+				if (response !== 1 || event.sender.isDestroyed()) return null;
+				return await backend.wenyou.ntqq.previewPrivate({ peer, start, end });
+			} finally {
+				privatePreviewInFlight = false;
+			}
+		},
 
 		wenyouNtqqGetCampaignBindings: async ({ cwd }) => backend.wenyou.ntqq.getCampaignBindings(cwd),
 

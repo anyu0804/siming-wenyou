@@ -1,7 +1,23 @@
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { parsePolicyParagraphs, renderPolicyInlineRichText, sanitizePolicyFileName } from "./PolicyDeskPanel";
+import {
+	DRAFT_POLICY_PROMPT,
+	parsePolicyParagraphs,
+	renderPolicyInlineRichText,
+	sanitizePolicyFileName,
+} from "./PolicyDeskPanel";
+
+describe("PolicyDeskPanel 默认起草", () => {
+	it("用白话第三人称写玩家行动，并区分场外分期、裁定和计划", () => {
+		expect(DRAFT_POLICY_PROMPT).toContain("现代白话、客观的第三人称");
+		expect(DRAFT_POLICY_PROMPT).toContain("只有玩家明确指定时");
+		expect(DRAFT_POLICY_PROMPT).toContain("区分已裁定事实和拟采取的行动");
+		expect(DRAFT_POLICY_PROMPT).toContain("考古分期");
+		expect(DRAFT_POLICY_PROMPT).toContain("不替玩家新增立场、行动或结果");
+		expect(DRAFT_POLICY_PROMPT).toContain("wenyou_write_policy_docx");
+	});
+});
 
 describe("PolicyDeskPanel 纸面预览分段与富文本", () => {
 	it("按条陈与列表项（一、/1、/1./- /冒号条目）独立分段，不再压成一行", () => {

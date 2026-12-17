@@ -1,10 +1,12 @@
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, get, request as requestRaw } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LanConfigService } from "../src/lan/config";
-import type { LanObserverBackend } from "../src/lan/server";
+import type { LanObserverBackend, LanWenyouProvider } from "../src/lan/server";
 import { LanObserverServer } from "../src/lan/server";
+import { createLanWenyouProvider } from "../src/lan/wenyou-adapter";
+import { WenyouService } from "../src/wenyou/service";
 
 const token = Buffer.from("0123456789ab").toString("base64url");
 const servers: LanObserverServer[] = [];
@@ -54,7 +56,12 @@ function backend(): LanObserverBackend {
 async function start(
 	port = 0,
 	observer: LanObserverBackend = backend(),
-	options: { auditPath?: string; remoteControl?: boolean; pingMs?: number } = {},
+	options: {
+		auditPath?: string;
+		remoteControl?: boolean;
+		pingMs?: number;
+		wenyou?: LanWenyouProvider;
+	} = {},
 ): Promise<LanObserverServer> {
 	const root = join(process.cwd(), ".local/tmp/session-archive-catalog/ticket08");
 	await mkdir(root, { recursive: true });
@@ -73,19 +80,20 @@ async function start(
 		pageHtml: "<h1>observer</h1>",
 		auditPath: options.auditPath,
 		pingMs: options.pingMs,
+		wenyou: options.wenyou,
 	});
 	servers.push(server);
 	await server.start();
 	return server;
 }
 
-function request(url: string): Promise<{ status: number; text: string }> {
+function request(url: string): Promise<{ status: number; text: string; headers: Record<string, string | string[] | undefined> }> {
 	return new Promise((resolve, reject) => {
 		get(url, (res) => {
 			let text = "";
 			res.setEncoding("utf8");
 			res.on("data", (chunk) => (text += chunk));
-			res.on("end", () => resolve({ status: res.statusCode ?? 0, text }));
+			res.on("end", () => resolve({ status: res.statusCode ?? 0, text, headers: res.headers }));
 		}).on("error", reject);
 	});
 }
@@ -607,5 +615,239 @@ describe("LanObserverServer", () => {
 		expect(lines.some((l) => l.result === "denied: not_found")).toBe(true);
 		expect(lines.every((l) => !JSON.stringify(l).includes(token))).toBe(true);
 		expect(lines[0]).toMatchObject({ ip: expect.any(String), t: expect.any(String) });
+	});
+});
+
+/** T3 只读文游面替身：不碰真实工作区，只断言路由 → provider 的参数透传与闸门。 */
+function wenyouStub(assetAbsPath: string): LanWenyouProvider & { windows: Array<number | undefined> } {
+	const windows: Array<number | undefined> = [];
+	return {
+		windows,
+		listWorlds: async () => [
+			{
+				worldKey: "w1",
+				cwd: "world-brief",
+				worldTitle: "景平六年",
+				currentEra: "景平六年春",
+				unreportedCount: 3,
+				pendingRulingCount: 1,
+				briefingCount: 2,
+				policyCount: 4,
+				mapCount: 1,
+			},
+		],
+		getOverview: async (worldKey) => {
+			if (worldKey !== "w1") return null;
+			return {
+				worldKey,
+				worldTitle: "景平六年",
+				worldId: "jingping",
+				currentEra: "景平六年春",
+				totalEvidenceCount: 42,
+				unreportedCount: 3,
+				cursors: [{ groupId: "g1", groupName: "主线群", role: "main", totalIngested: 42, unreportedCount: 3 }],
+				pendingRulings: [
+					{
+						id: "briefing:b1:0",
+						originLabel: "局势书 b1",
+						title: "北线补给",
+						detail: "待掷骰",
+						sourceRefs: ["qq-1"],
+						createdAt: "2024-01-01T00:00:00.000Z",
+						status: "pending" as const,
+					},
+				],
+				briefings: [],
+				rollingLedger: [],
+				policies: [],
+				canonDocs: [],
+				maps: [
+					{ id: "m1", name: "北线态势", relPath: "03-地图与图集/北线.png", mobileUrl: "/api/wenyou/asset" },
+				],
+			};
+		},
+		readCanonDoc: async (worldKey, relPath) =>
+			worldKey === "w1" ? { relPath, content: "# 甲\n正文" } : null,
+		lookupSource: async (worldKey, sourceId, window) => {
+			windows.push(window);
+			if (worldKey !== "w1" || sourceId !== "qq-1") return null;
+			return {
+				targetSourceId: sourceId,
+				groupId: "g1",
+				groupName: "主线群",
+				targetIndex: 0,
+				messages: [],
+				windowSize: window,
+			};
+		},
+		resolveMapAsset: async (worldKey, relPath) => {
+			if (worldKey !== "w1") return null;
+			if (relPath === "03-地图与图集/北线.png") return { absPath: assetAbsPath, contentType: "image/png" };
+			if (relPath === "05-沙盘与图集/河朔态势图.svg") {
+				return { absPath: assetAbsPath, contentType: "image/svg+xml" };
+			}
+			return null;
+		},
+	};
+}
+
+async function tempDir(): Promise<string> {
+	const root = join(process.cwd(), ".local/tmp/lan-wenyou");
+	await mkdir(root, { recursive: true });
+	const dir = await mkdtemp(join(root, "percho-lan-wenyou-"));
+	dirs.push(dir);
+	return dir;
+}
+
+describe("LanObserverServer 文游工作台只读面", () => {
+	it("对全部 /api/wenyou/* 强制 token 鉴权，未配置 provider 时 404", async () => {
+		const dir = await tempDir();
+		const png = join(dir, "map.png");
+		await writeFile(png, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+		const server = await start(0, backend(), { wenyou: wenyouStub(png) });
+		const base = `http://127.0.0.1:${server.status().port}`;
+		const paths = [
+			"/api/wenyou/worlds",
+			"/api/wenyou/overview?world=w1",
+			`/api/wenyou/canon?world=w1&path=${encodeURIComponent("01-设定与国力实册/甲.md")}`,
+			"/api/wenyou/source?world=w1&sourceId=qq-1",
+			`/api/wenyou/asset?world=w1&path=${encodeURIComponent("03-地图与图集/北线.png")}`,
+		];
+		for (const path of paths) {
+			expect((await request(`${base}${path}`)).status).toBe(401);
+			expect((await request(`${base}${path}${path.includes("?") ? "&" : "?"}t=wrong`)).status).toBe(401);
+		}
+		const bare = await start(0, backend());
+		expect((await request(`http://127.0.0.1:${bare.status().port}/api/wenyou/worlds?t=${token}`)).status).toBe(
+			404,
+		);
+	});
+
+	it("鉴权后返回世界/总览/定稿/原文与地图位图，且不泄漏本机绝对路径", async () => {
+		const dir = await tempDir();
+		const png = join(dir, "map.png");
+		await writeFile(png, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+		const provider = wenyouStub(png);
+		const server = await start(0, backend(), { wenyou: provider });
+		const base = `http://127.0.0.1:${server.status().port}`;
+		const auth = `t=${token}`;
+
+		const worlds = await request(`${base}/api/wenyou/worlds?${auth}`);
+		expect(worlds.status).toBe(200);
+		expect(JSON.parse(worlds.text).worlds[0]).toMatchObject({ worldKey: "w1", pendingRulingCount: 1 });
+
+		const overview = await request(`${base}/api/wenyou/overview?world=w1&${auth}`);
+		expect(overview.status).toBe(200);
+		expect(JSON.parse(overview.text)).toMatchObject({ worldKey: "w1", worldId: "jingping", totalEvidenceCount: 42 });
+		expect(overview.text).not.toContain(dir);
+		expect(overview.text).not.toContain("Users");
+
+		expect((await request(`${base}/api/wenyou/overview?world=ghost&${auth}`)).status).toBe(404);
+		expect((await request(`${base}/api/wenyou/overview?${auth}`)).status).toBe(400);
+
+		const canon = await request(
+			`${base}/api/wenyou/canon?world=w1&path=${encodeURIComponent("04-编年史与条约/乙.md")}&${auth}`,
+		);
+		expect(canon.status).toBe(200);
+		expect(JSON.parse(canon.text)).toMatchObject({ relPath: "04-编年史与条约/乙.md" });
+		expect((await request(`${base}/api/wenyou/canon?world=ghost&path=${encodeURIComponent("01-设定与国力实册/甲.md")}&${auth}`)).status).toBe(404);
+
+		const source = await request(`${base}/api/wenyou/source?world=w1&sourceId=qq-1&window=999&${auth}`);
+		expect(source.status).toBe(200);
+		expect(provider.windows).toEqual([100]);
+		expect((await request(`${base}/api/wenyou/source?world=w1&${auth}`)).status).toBe(400);
+		expect((await request(`${base}/api/wenyou/source?world=w1&sourceId=qq-404&${auth}`)).status).toBe(404);
+
+		const asset = await request(
+			`${base}/api/wenyou/asset?world=w1&path=${encodeURIComponent("03-地图与图集/北线.png")}&${auth}`,
+		);
+		expect(asset.status).toBe(200);
+		expect(asset.text.length).toBeGreaterThan(0);
+
+		const svgAsset = await request(
+			`${base}/api/wenyou/asset?world=w1&path=${encodeURIComponent("05-沙盘与图集/河朔态势图.svg")}&${auth}`,
+		);
+		expect(svgAsset.status).toBe(200);
+		expect(svgAsset.headers["content-type"]).toBe("image/svg+xml");
+		expect(svgAsset.headers["x-content-type-options"]).toBe("nosniff");
+		expect(String(svgAsset.headers["content-security-policy"])).toContain("sandbox");
+		expect(String(svgAsset.headers["content-security-policy"])).toContain("default-src 'none'");
+	});
+
+	it("对 private/、.wenyou/、路径穿越与非图片扩展名一律 403", async () => {
+		const dir = await tempDir();
+		const png = join(dir, "map.png");
+		await writeFile(png, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+		const server = await start(0, backend(), { wenyou: wenyouStub(png) });
+		const base = `http://127.0.0.1:${server.status().port}`;
+		const auth = `t=${token}`;
+		const assetPaths = [
+			"private/secret.png",
+			".wenyou/cache.png",
+			"03-地图与图集/../private/secret.png",
+			"03-地图与图集/../../../etc/passwd.png",
+			"03-地图与图集/index.html",
+			"03-地图与图集/script.js",
+			"03-地图与图集/北线.png.exe",
+			"C:/Windows/system32/x.png",
+			"03-地图与图集/未登记.png",
+			"05-沙盘与图集/未登记.svg",
+		];
+		for (const path of assetPaths) {
+			const response = await request(`${base}/api/wenyou/asset?world=w1&path=${encodeURIComponent(path)}&${auth}`);
+			expect(response.status, path).toBe(403);
+		}
+		const canonPaths = [
+			"02-局势简报与台账/briefings/a.md",
+			"private/a.md",
+			".wenyou/a.md",
+			"01-设定与国力实册/../private/a.md",
+			"01-设定与国力实册/a.txt",
+		];
+		for (const path of canonPaths) {
+			const response = await request(`${base}/api/wenyou/canon?world=w1&path=${encodeURIComponent(path)}&${auth}`);
+			expect(response.status, path).toBe(403);
+		}
+	});
+
+	it("createLanWenyouProvider 与 WenyouService 联调：桌面端标为已裁定后手机端不重复且不复活", async () => {
+		const dir = await tempDir();
+		const wenyou = new WenyouService(() => {});
+		await wenyou.initCampaign(dir, { worldTitle: "联调世界", currentEra: "景平七年春" });
+		await wenyou.publishBriefing({
+			cwd: dir,
+			title: "河朔初报",
+			turnLabel: "景平七年春",
+			headline: "北岸对峙",
+			progressItems: [
+				{ title: "渡口夜袭检定", detail: "待掷骰", status: "pending_roll", sourceRefs: ["qq-1"] },
+			],
+			diplomacySummary: "诸侯观望",
+			intelChecks: [],
+			strategicJudgment: "先守后攻",
+		});
+		const before = await wenyou.getOverview(dir);
+		const target = before.pendingRulings?.find((r) => r.title === "渡口夜袭检定");
+		expect(target?.status).toBe("pending");
+		await wenyou.updatePendingRuling(dir, { id: target!.id, status: "resolved", note: "已掷骰通过" });
+
+		const fakeBackend = {
+			...backend(),
+			getLoadedSessions: () => [{ meta: { sessionId: "s1", cwd: dir, name: "test", active: true } } as never],
+			querySessionCatalog: async () => ({ sessions: [], revision: "1", complete: true, errors: 0 }),
+			wenyou,
+		};
+		const provider = createLanWenyouProvider({ backend: fakeBackend as never, extraWorldRoots: async () => [] });
+		const worlds = await provider.listWorlds();
+		expect(worlds).toHaveLength(1);
+		expect(worlds[0]?.pendingRulingCount).toBe(0);
+
+		const lanOverview = await provider.getOverview(worlds[0]!.worldKey);
+		expect(lanOverview?.pendingRulings).toHaveLength(1);
+		expect(lanOverview?.pendingRulings[0]).toMatchObject({
+			id: target!.id,
+			status: "resolved",
+			resolutionNote: "已掷骰通过",
+		});
 	});
 });

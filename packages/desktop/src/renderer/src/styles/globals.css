@@ -2727,6 +2727,15 @@ body > div.markstream-react.ms-tooltip[role="tooltip"]:not(.tooltip-element) {
 }
 
 /* ---- Wenyou Pro 右侧并排可拖拽「文游动态画布」 ---- */
+@keyframes source-charge {
+	from {
+		transform: scaleX(0);
+	}
+	to {
+		transform: scaleX(1);
+	}
+}
+
 .wenyou-canvas {
 	flex: none;
 	width: var(--wenyou-canvas-width, 560px);

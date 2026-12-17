@@ -11,6 +11,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getExecutionApi } from "../../environment-api";
 import { pushExtensionToast } from "../../stores/toasts";
 import { fillWenyouPrompt, useWenyouCanvasStore } from "../../stores/wenyou-canvas";
+import { SourceHoverTrigger } from "./SourceHoverPreview";
 
 type Tab4SubView = "docs" | "state" | "lint";
 
@@ -167,7 +168,7 @@ function EditableWorldValue({
 function EntityStateRow({ entity, save }: { entity: WorldEntityState; save: SaveWorldValue }) {
 	const metricEntries = Object.entries(entity.metrics);
 	return (
-		<div className="px-3.5 py-2.5">
+		<SourceHoverTrigger sourceIds={entity.sourceRefs} fallbackQuery={entity.name} className="px-3.5 py-2.5">
 			<div className="flex flex-wrap items-center justify-between gap-2">
 				<div className="flex min-w-0 flex-wrap items-center gap-1.5">
 					<span className="text-ui-13 font-medium text-ink">{entity.name}</span>
@@ -207,7 +208,7 @@ function EntityStateRow({ entity, save }: { entity: WorldEntityState; save: Save
 				<p className="mt-1 text-ui-11 text-ink-faint">暂无登记指标</p>
 			)}
 			{entity.notes && <p className="mt-1 text-ui-11 text-ink-dim">{entity.notes}</p>}
-		</div>
+		</SourceHoverTrigger>
 	);
 }
 
@@ -556,7 +557,12 @@ export function ProposalsExportPanel() {
 											const pct =
 												clock.max > 0 ? Math.min(100, Math.max(0, (clock.current / clock.max) * 100)) : 0;
 											return (
-												<div key={`${cwd}:${clock.id}`} className="space-y-1.5 px-3.5 py-2.5">
+												<SourceHoverTrigger
+													key={`${cwd}:${clock.id}`}
+													sourceIds={clock.sourceRefs}
+													fallbackQuery={clock.title}
+													className="space-y-1.5 px-3.5 py-2.5"
+												>
 													<div className="flex items-center justify-between gap-2 text-ui-12">
 														<span className="font-medium text-ink">
 															{clock.visibility === "secret" && (
@@ -584,7 +590,7 @@ export function ProposalsExportPanel() {
 														/>
 													</div>
 													{clock.note && <p className="text-ui-11 text-ink-faint">{clock.note}</p>}
-												</div>
+												</SourceHoverTrigger>
 											);
 										})}
 									</div>

@@ -879,6 +879,13 @@ export const en: Messages = {
 			"While a task is running, shows an enlarged status animation at the center of the conversation area (above the text, with a translucent scrim dimming whatever is behind it). Only controls the centered animation — the small orb before the Working/Thinking row always stays.",
 		lan: {
 			title: "Cross-device",
+			localAddresses: "Local network addresses",
+			tailscaleAddresses: "Tailscale addresses",
+			remoteUnavailable: "Cross-device access is available in the local environment only.",
+			connectHint:
+				"Scan the code on the same Wi-Fi. Away from home, add your computer and phone to the same Tailscale network to connect directly.",
+			restartNote:
+				"Security first: the server stays off after a restart — enable it again when needed, which rotates the token and invalidates old links.",
 			hint: "View live agent progress from your phone on a trusted local network. Off by default; the access token rotates every time it is enabled.",
 			port: "Listening port: {port}",
 			clients: "{count} connected device(s)",

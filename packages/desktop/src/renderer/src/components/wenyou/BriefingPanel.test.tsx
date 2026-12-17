@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import type { WenyouWorkspaceOverview } from "@percho/shared";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -18,6 +19,21 @@ let root: Root | null = null;
 let container: HTMLDivElement | null = null;
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+function resetStore(): void {
+	useWenyouCanvasStore.setState({
+		cwd: null,
+		overview: null,
+		briefingSubView: "briefing",
+		pendingRulingsOpen: false,
+		pendingRulingsComposeOpen: false,
+	});
+}
+
+function findButtonByText(text: string): HTMLButtonElement | null {
+	const buttons = Array.from(document.querySelectorAll("button"));
+	return buttons.find((btn) => (btn.textContent ?? "").trim() === text) ?? null;
+}
+
 afterEach(() => {
 	if (root) {
 		act(() => root!.unmount());
@@ -25,11 +41,7 @@ afterEach(() => {
 	}
 	container?.remove();
 	container = null;
-	useWenyouCanvasStore.setState({
-		cwd: null,
-		overview: null,
-		briefingSubView: "briefing",
-	});
+	resetStore();
 });
 
 describe("BriefingPanel [sourceId] 溯源胶囊识别与台账数值明细", () => {
@@ -158,5 +170,127 @@ describe("BriefingPanel [sourceId] 溯源胶囊识别与台账数值明细", () 
 		expect(text).toContain("张督军 · 影响力");
 		expect(text).toContain("(+38)");
 		expect(text).toContain("[限幅]");
+	});
+});
+
+describe("BriefingPanel 待裁定醒目公告条", () => {
+	function renderPanel(): void {
+		container = document.createElement("div");
+		document.body.appendChild(container);
+		root = createRoot(container);
+		act(() => {
+			root!.render(createElement(BriefingPanel));
+		});
+	}
+
+	function makeOverview(pendingRulings: WenyouWorkspaceOverview["pendingRulings"]): void {
+		useWenyouCanvasStore.setState({
+			cwd: "/mock-campaign",
+			briefingSubView: "briefing",
+			overview: {
+				cwd: "/mock-campaign",
+				initialized: true,
+				worldTitle: "民国推演",
+				worldId: "roc",
+				currentEra: "民国25年秋",
+				cursors: [],
+				totalEvidenceCount: 0,
+				unreportedCount: 0,
+				briefings: [],
+				rollingLedger: [],
+				pendingRulings,
+				policies: [],
+				maps: [],
+				canonDocs: [],
+			},
+		});
+	}
+
+	it("pending > 0 时醒目渲染琥珀公告条与最新标题预览，点击打开待裁定信箱", () => {
+		makeOverview([
+			{
+				id: "briefing-progress:briefing-001:1",
+				origin: "briefing_progress",
+				originLabel: "待掷骰",
+				title: "南岸攻势侦察检定",
+				detail: "等待掷骰",
+				turnLabel: "民国25年秋",
+				sourceRefs: ["dice-r1"],
+				createdAt: "2026-12-01T00:00:00.000Z",
+				status: "pending",
+			},
+			{
+				id: "briefing-intel:briefing-001:0",
+				origin: "briefing_intel",
+				originLabel: "未定案草案",
+				title: "西凉密使到访",
+				detail: "仅小群转述",
+				sourceRefs: [],
+				createdAt: "2026-11-01T00:00:00.000Z",
+				status: "pending",
+			},
+			{
+				id: "ledger:ledger-aaa11111",
+				origin: "ledger_draft",
+				originLabel: "台账草案",
+				title: "夜袭方案",
+				detail: "夜袭方案",
+				sourceRefs: [],
+				createdAt: "2026-10-01T00:00:00.000Z",
+				status: "resolved",
+				resolutionNote: "已裁定",
+				resolvedAt: "2026-11-02T00:00:00.000Z",
+			},
+		]);
+		renderPanel();
+
+		const text = container!.textContent ?? "";
+		expect(text).toContain("有 2 条待裁定事项待确认");
+		// 最新 1 条 pending 预览（createdAt 降序第一条）
+		expect(text).toContain("南岸攻势侦察检定");
+		// 已裁定历史不计入公告条
+		expect(text).not.toContain("有 3 条待裁定事项待确认");
+
+		const openButton = findButtonByText("查看待裁定信箱");
+		expect(openButton).not.toBeNull();
+		act(() => {
+			openButton!.click();
+		});
+		expect(useWenyouCanvasStore.getState().pendingRulingsOpen).toBe(true);
+
+		const registerButton = findButtonByText("+ 登记");
+		expect(registerButton).not.toBeNull();
+		act(() => {
+			registerButton!.click();
+		});
+		expect(useWenyouCanvasStore.getState().pendingRulingsComposeOpen).toBe(true);
+	});
+
+	it("pending === 0 时不渲染公告条，仅留轻量入口与已处理数量提示", () => {
+		makeOverview([
+			{
+				id: "ledger:ledger-aaa11111",
+				origin: "ledger_draft",
+				originLabel: "台账草案",
+				title: "夜袭方案",
+				detail: "夜袭方案",
+				sourceRefs: [],
+				createdAt: "2026-10-01T00:00:00.000Z",
+				status: "dismissed",
+				resolvedAt: "2026-11-02T00:00:00.000Z",
+			},
+		]);
+		renderPanel();
+
+		const text = container!.textContent ?? "";
+		expect(text).not.toContain("待裁定事项待确认");
+		expect(text).toContain("待裁定信箱");
+		expect(text).toContain("已处理 1 条");
+
+		const entryButton = findButtonByText("待裁定信箱");
+		act(() => {
+			entryButton!.click();
+		});
+		expect(useWenyouCanvasStore.getState().pendingRulingsOpen).toBe(true);
 	});
 });

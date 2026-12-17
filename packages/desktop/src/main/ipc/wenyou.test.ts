@@ -14,10 +14,11 @@ const electronMocks = vi.hoisted(() => ({
 	trashItem: vi.fn(async () => undefined),
 	sendToRenderer: vi.fn(),
 	registerInvokeHandlers: vi.fn(),
+	fromWebContents: vi.fn(),
 }));
 
 vi.mock("electron", () => ({
-	BrowserWindow: { getAllWindows: () => [] },
+	BrowserWindow: { getAllWindows: () => [], fromWebContents: electronMocks.fromWebContents },
 	dialog: {
 		showSaveDialog: electronMocks.showSaveDialog,
 		showOpenDialog: electronMocks.showOpenDialog,
@@ -53,6 +54,29 @@ afterEach(async () => {
 		const dir = tempDirs.pop();
 		if (dir) await rm(dir, { recursive: true, force: true });
 	}
+});
+
+describe("本机私聊预览", () => {
+	it("拒绝非本机窗口和子框架，取消不会读取，只放行用户本次确认的范围", async () => {
+		const previewPrivate = vi.fn().mockResolvedValue({messages:[],truncated:false});
+		registerWenyouIpc({wenyou:{ntqq:{previewPrivate}}} as unknown as PiBackend);
+		const { wenyouNtqqPreviewPrivate: call } = electronMocks.registerInvokeHandlers.mock.lastCall![1];
+		const end = Math.floor(Date.now() / 1000);
+		const args = {peer:"10001",start:end-3600,end};
+		const mainFrame = {};
+		const sender = {mainFrame,isDestroyed:()=>false};
+		await expect(call(args)).rejects.toThrow("本机");
+		await expect(call(args,{sender,senderFrame:{}})).rejects.toThrow("本机");
+		const event = {sender,senderFrame:mainFrame};
+		expect(previewPrivate).not.toHaveBeenCalled();
+		electronMocks.fromWebContents.mockReturnValue({isFocused:()=>true});
+		electronMocks.showMessageBox.mockResolvedValueOnce({response:0});
+		await expect(call(args,event)).resolves.toBeNull();
+		expect(previewPrivate).not.toHaveBeenCalled();
+		electronMocks.showMessageBox.mockResolvedValueOnce({response:1});
+		await expect(call(args,event)).resolves.toEqual({messages:[],truncated:false});
+		expect(previewPrivate).toHaveBeenCalledExactlyOnceWith(args);
+	});
 });
 
 describe("main/ipc/wenyou chat export", () => {

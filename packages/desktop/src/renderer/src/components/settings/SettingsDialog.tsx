@@ -15,6 +15,7 @@ import { AppearancePanel } from "./AppearancePanel";
 import { ArchivedChatsPanel } from "./ArchivedChatsPanel";
 import { ExtensionsPanel } from "./extensions/ExtensionsPanel";
 import { GeneralPanel } from "./GeneralPanel";
+import { LanPanel } from "./LanPanel";
 import { McpPanel } from "./mcp/McpPanel";
 import { ProvidersPanel } from "./providers/ProvidersPanel";
 import { SkillsPanel } from "./SkillsPanel";
@@ -27,6 +28,7 @@ const STATIC_CATEGORIES = [
 	"skills",
 	"mcp",
 	"extensions",
+	"lan",
 	"about",
 ] as const satisfies readonly SettingsCategory[];
 
@@ -38,6 +40,7 @@ const CATEGORY_ICONS = {
 	skills: "file",
 	mcp: "plug",
 	extensions: "package",
+	lan: "devices",
 	about: "info",
 } as const;
 
@@ -50,6 +53,7 @@ const PANELS: Partial<Record<SettingsCategory, ComponentType>> = {
 	skills: SkillsPanel,
 	mcp: McpPanel,
 	extensions: ExtensionsPanel,
+	lan: LanPanel,
 	about: AboutPanel,
 };
 

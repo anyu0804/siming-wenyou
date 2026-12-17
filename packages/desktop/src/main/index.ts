@@ -9,6 +9,7 @@ import { app, BrowserWindow, dialog, Menu, nativeTheme, net, protocol, screen, s
 import { releaseChannel } from "./app-identity";
 import { backgroundsDir } from "./background";
 import { registerIpc } from "./ipc";
+import { DesktopLanService, loadLanIcon } from "./lan-service";
 import { acquireSingleInstanceGuard, installMainProcessErrorGuard } from "./process-error-guard";
 import { remoteConnectionManager } from "./remote-connection";
 import { attachRendererWatchdog } from "./renderer-watchdog";
@@ -26,6 +27,7 @@ import { sanitizeWindowBounds } from "./window-bounds";
 
 const log = createLogger("main");
 let backend: PiBackend | undefined;
+let lanService: DesktopLanService | undefined;
 
 // 启动第一时间安装全局异常与原生 ErrorBox 弹窗守卫，阻止主进程异常演变为模态弹窗风暴
 installMainProcessErrorGuard({ dialog, process, log });
@@ -120,7 +122,15 @@ if (hasSingleInstanceLock) {
 			});
 			await backend.init();
 
-			registerIpc(backend);
+			// 跨设备互联：服务默认关闭（配置里 enabled 会被复位为 false），需用户在设置页手动开启
+			lanService = new DesktopLanService({
+				backend,
+				userDataDir: app.getPath("userData"),
+				iconPng: await loadLanIcon(join(__dirname, "../../build/icon.png")),
+			});
+			await lanService.initialize();
+
+			registerIpc(backend, lanService);
 			await initUpdater();
 			scheduleAutoUpdateCheck();
 			storage.launchWorkbench();
@@ -149,6 +159,7 @@ if (hasSingleInstanceLock) {
 		// 先放行 close 拦截：否则 macOS 下 ⌘Q 会被当成「关窗 → 隐藏」而退不掉
 		markQuitting();
 		void remoteConnectionManager.shutdown();
+		void lanService?.dispose();
 		backend?.dispose();
 	});
 }

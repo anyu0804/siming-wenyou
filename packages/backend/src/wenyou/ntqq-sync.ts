@@ -2160,6 +2160,40 @@ export class NtqqSyncService {
 		});
 	}
 
+	async previewPrivate({ peer, start, end }: { peer: string; start: number; end: number }): Promise<{
+		messages: Array<{ ts: number; sender: "peer" | "self"; text: string }>;
+		truncated: boolean;
+	}> {
+		if (!/^[1-9][0-9]{4,10}$/.test(peer) || !Number.isSafeInteger(start) ||
+			!Number.isSafeInteger(end) || start <= 0 || end <= start || end - start > 604800) {
+			throw new Error("请选择一个联系人及不超过七天的查询范围");
+		}
+		return this.enqueue(async () => {
+			const { status } = await this.getStatus();
+			if (!status.msgDbExists || !status.resolvedDbDir || !status.keyMapExists ||
+				!status.resolvedKeyMapPath || !status.pythonPath || !status.assetsDir ||
+				!status.assetsReady || status.keyMatchedForCurrentDb === false) {
+				throw new Error("请先在 QQ 设置里确认本机账号和已配置的可用密钥");
+			}
+			const run = await runCommandWithTimeout(status.pythonPath, [
+				"-I", "-B", join(status.assetsDir, "wenyou_ntqq_bridge.py"), "preview-private",
+				"--src-msg", join(status.resolvedDbDir, "nt_msg.db"),
+				"--key-map", status.resolvedKeyMapPath,
+				"--peer", peer, "--start", String(start), "--end", String(end),
+			], { cwd: status.assetsDir, timeoutMs: 25000 });
+			if (run.exitCode !== 0) throw new Error("读不到这段私聊，请确认账号和密钥，或缩短时间范围");
+			const result = parseBridgePayload<{
+				ok: boolean;
+				messages: Array<{ ts: number; sender: "peer" | "self"; text: string }>;
+				truncated: boolean;
+			}>(run.stdout);
+			if (!result.ok || !Array.isArray(result.messages) || result.messages.length > 60) {
+				throw new Error("私聊预览返回了意外的数据");
+			}
+			return { messages: result.messages, truncated: result.truncated === true };
+		});
+	}
+
 	private campaignBindingsPath(cwd: string): string {
 		return join(cwd, ".wenyou", "ntqq-groups.json");
 	}

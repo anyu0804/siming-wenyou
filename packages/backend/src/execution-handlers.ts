@@ -178,5 +178,9 @@ export function createExecutionHandlers(
 		wenyouGetWorldState: ({ cwd }) => backend.wenyou.getWorldState(cwd),
 		wenyouCorrectWorldValue: ({ cwd, ...edit }) => backend.wenyou.correctWorldValue(cwd, edit),
 		wenyouLintWorld: ({ cwd, scope }) => backend.wenyou.lintWorld(cwd, { scope }),
+		wenyouAddPendingRuling: ({ cwd, title, detail, faction, turnLabel, sourceRefs }) =>
+			backend.wenyou.addPendingRuling(cwd, { title, detail, faction, turnLabel, sourceRefs }),
+		wenyouUpdatePendingRuling: ({ cwd, id, status, note }) =>
+			backend.wenyou.updatePendingRuling(cwd, { id, status, note }),
 	};
 }

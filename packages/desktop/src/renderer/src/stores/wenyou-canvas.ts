@@ -1,5 +1,7 @@
 import {
 	BUILTIN_PIXI_SANDBOX_URL,
+	type PendingRulingItem,
+	type PendingRulingStatus,
 	type SourceContextWindow,
 	WENYOU_SANDBOX_PROTOCOL,
 	type WenyouCanvasEvent,
@@ -9,7 +11,11 @@ import {
 	type WorldLintScope,
 } from "@percho/shared";
 import { create } from "zustand";
-import { sameDirectoryPath, sanitizePixiSandboxUrl } from "../components/wenyou/wenyou-helpers";
+import {
+	normalizeDirForCompare,
+	sameDirectoryPath,
+	sanitizePixiSandboxUrl,
+} from "../components/wenyou/wenyou-helpers";
 import { getExecutionApi } from "../environment-api";
 import { COMPOSER_FOCUS_EVENT, newSessionDraftKey, useDraftStore, withDraftText } from "./drafts";
 import { useSessionsStore } from "./sessions";
@@ -129,6 +135,37 @@ let initCampaignRequestSeq = 0;
 let pullQqRequestSeq = 0;
 let worldLintRequestSeq = 0;
 
+/** 各工作区已见过的待裁定条目 ID 基线（首次加载只记基线不弹 Toast；后续增量出现新 pending 才提醒） */
+const seenPendingIdsByCwd = new Map<string, Set<string>>();
+
+/** 仅供单测清理模块级待裁定基线使用 */
+export function __resetSeenPendingRulingsForTest(): void {
+	seenPendingIdsByCwd.clear();
+}
+
+function seenPendingKey(cwd: string): string {
+	return normalizeDirForCompare(cwd);
+}
+
+/** 首次/增量待裁定基线维护：返回本轮新出现且从未见过的 pending 条目（仅非首次加载时） */
+function trackPendingRulingBaseline(
+	cwd: string,
+	pendingRulings: readonly PendingRulingItem[],
+): PendingRulingItem[] {
+	const key = seenPendingKey(cwd);
+	let seen = seenPendingIdsByCwd.get(key);
+	if (!seen) {
+		seen = new Set(pendingRulings.filter((r) => r.status === "pending").map((r) => r.id));
+		seenPendingIdsByCwd.set(key, seen);
+		return [];
+	}
+	const newlyAdded = pendingRulings.filter((r) => r.status === "pending" && !seen.has(r.id));
+	for (const item of pendingRulings) {
+		if (item.status === "pending") seen.add(item.id);
+	}
+	return newlyAdded;
+}
+
 interface WenyouCanvasState {
 	open: boolean;
 	maximized: boolean;
@@ -170,6 +207,10 @@ interface WenyouCanvasState {
 	searchModeOpen: boolean;
 	searchInitialQuery: string;
 
+	// 待裁定信箱抽屉
+	pendingRulingsOpen: boolean;
+	pendingRulingsComposeOpen: boolean;
+
 	// 基础控制
 	setOpen: (open: boolean) => void;
 	toggleOpen: () => void;
@@ -181,6 +222,18 @@ interface WenyouCanvasState {
 	setActiveTab: (tab: WenyouCanvasTab) => void;
 	openSearch: (query?: string) => void;
 	closeSearch: () => void;
+
+	// 待裁定信箱
+	openPendingRulings: (opts?: { compose?: boolean }) => void;
+	closePendingRulings: () => void;
+	addPendingRuling: (input: {
+		title: string;
+		detail?: string;
+		faction?: string;
+		turnLabel?: string;
+		sourceRefs?: string[];
+	}) => Promise<PendingRulingItem | null>;
+	updatePendingRuling: (input: { id: string; status: PendingRulingStatus; note?: string }) => Promise<void>;
 
 	// 工作区与数据拉取
 	syncActiveCwd: (cwd: string | null) => Promise<void>;
@@ -247,6 +300,9 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 	searchModeOpen: false,
 	searchInitialQuery: "",
 
+	pendingRulingsOpen: false,
+	pendingRulingsComposeOpen: false,
+
 	setOpen: (open) => {
 		set({ open, ...(open ? { unreadCount: 0 } : {}) });
 		if (open && get().cwd) {
@@ -291,6 +347,75 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 
 	closeSearch: () => set({ searchModeOpen: false }),
 
+	openPendingRulings: (opts) => {
+		set({
+			open: true,
+			unreadCount: 0,
+			pendingRulingsOpen: true,
+			pendingRulingsComposeOpen: Boolean(opts?.compose),
+			searchModeOpen: false,
+		});
+	},
+
+	closePendingRulings: () => set({ pendingRulingsOpen: false, pendingRulingsComposeOpen: false }),
+
+	addPendingRuling: async (input) => {
+		const cwd = get().cwd;
+		const title = input.title.trim();
+		if (!cwd) {
+			pushExtensionToast("warning", "当前未打开文游工作区，无法登记待裁定事项", "待裁定提醒");
+			return null;
+		}
+		if (!title) {
+			pushExtensionToast("warning", "待裁定标题不能为空", "待裁定提醒");
+			return null;
+		}
+		try {
+			const item = await getExecutionApi(cwd).wenyouAddPendingRuling({
+				cwd,
+				title,
+				...(input.detail?.trim() ? { detail: input.detail.trim() } : {}),
+				...(input.faction?.trim() ? { faction: input.faction.trim() } : {}),
+				...(input.turnLabel?.trim() ? { turnLabel: input.turnLabel.trim() } : {}),
+				...(input.sourceRefs?.length ? { sourceRefs: input.sourceRefs } : {}),
+			});
+			// 用户手动登记的条目直接记入 seen 基线，避免紧接着的刷新误报「外部新增」
+			seenPendingIdsByCwd.get(seenPendingKey(cwd))?.add(item.id);
+			pushExtensionToast("info", `已登记待裁定事项：${item.title}`, "待裁定提醒");
+			await get().refreshOverview(cwd, { silent: true });
+			return item;
+		} catch (error) {
+			pushExtensionToast(
+				"error",
+				`登记待裁定事项失败：${error instanceof Error ? error.message : String(error)}`,
+				"待裁定提醒",
+			);
+			return null;
+		}
+	},
+
+	updatePendingRuling: async (input) => {
+		const cwd = get().cwd;
+		if (!cwd || !input.id.trim()) return;
+		try {
+			const pendingRulings = await getExecutionApi(cwd).wenyouUpdatePendingRuling({
+				cwd,
+				id: input.id,
+				status: input.status,
+				...(input.note !== undefined && input.note.trim() ? { note: input.note.trim() } : {}),
+			});
+			set((state) =>
+				state.overview ? { overview: { ...state.overview, pendingRulings } } : {},
+			);
+		} catch (error) {
+			pushExtensionToast(
+				"error",
+				`更新待裁定事项失败：${error instanceof Error ? error.message : String(error)}`,
+				"待裁定提醒",
+			);
+		}
+	},
+
 	syncActiveCwd: async (cwd) => {
 		const prevCwd = get().cwd;
 		if (sameDirectoryPath(prevCwd, cwd) && (cwd === null || get().overview !== null)) {
@@ -302,6 +427,7 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 		initCampaignRequestSeq += 1;
 		pullQqRequestSeq += 1;
 		worldLintRequestSeq += 1;
+		if (cwd) seenPendingIdsByCwd.delete(seenPendingKey(cwd));
 		set({
 			cwd,
 			overview: null,
@@ -320,6 +446,8 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 			worldLintError: null,
 			searchModeOpen: false,
 			searchInitialQuery: "",
+			pendingRulingsOpen: false,
+			pendingRulingsComposeOpen: false,
 		});
 		if (cwd) {
 			await get().refreshOverview(cwd, { silent: true });
@@ -337,6 +465,19 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 		try {
 			const overview = await getExecutionApi(cwd).wenyouGetOverview({ cwd });
 			if (seq !== overviewRequestSeq || !sameDirectoryPath(get().cwd, cwd)) return;
+			const newlyPending = trackPendingRulingBaseline(cwd, overview.pendingRulings ?? []);
+			if (newlyPending.length > 0) {
+				const first = [...newlyPending].sort((a, b) =>
+					(b.createdAt || "").localeCompare(a.createdAt || ""),
+				)[0]!;
+				pushExtensionToast(
+					"warning",
+					newlyPending.length === 1
+						? `新增待裁定事项：${first.title}`
+						: `新增 ${newlyPending.length} 条待裁定事项：${first.title} 等`,
+					"待裁定提醒",
+				);
+			}
 			set((state) => {
 				const selectedBriefingId =
 					state.selectedBriefingId && overview.briefings.some((b) => b.id === state.selectedBriefingId)

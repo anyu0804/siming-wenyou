@@ -163,8 +163,12 @@ export function renderPolicyInlineRichText(text: string): ReactNode[] {
 	return nodes.length > 0 ? nodes : [text];
 }
 
-const DRAFT_POLICY_PROMPT =
-	"请读取最新局势书与 01-设定与国力实册/，为我起草本轮国策并通过 wenyou_write_policy_docx 生成宋体排版 Word (.docx) 文档，采用自然段叙述。";
+export const DRAFT_POLICY_PROMPT = [
+	"请读取最新局势书与 01-设定与国力实册/，为我起草本轮玩家行动。",
+	"默认用现代白话、客观的第三人称写自然段或简短条目，以阵营或机构为主语；只有玩家明确指定时，才用文言、奏疏体或第一人称。",
+	"区分已裁定事实和拟采取的行动，不把回合号、考古分期或地图编号写成角色已知的设定，不替玩家新增立场、行动或结果。",
+	"定稿后通过 wenyou_write_policy_docx 生成宋体排版 Word (.docx) 文档。",
+].join("");
 
 /** Tab 2 — 国策书案 (.docx) 只读纸面预览面板 */
 export function PolicyDeskPanel() {

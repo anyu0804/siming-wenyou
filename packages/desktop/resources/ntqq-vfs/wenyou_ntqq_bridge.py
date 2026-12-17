@@ -24,7 +24,7 @@ _ASSETS_DIR = os.path.dirname(os.path.abspath(__file__))
 if _ASSETS_DIR not in sys.path:
     sys.path.insert(0, _ASSETS_DIR)
 
-from ntqq_vfs import load_key_map  # noqa: E402
+from ntqq_vfs import load_key_map, run_with_consistency_retry  # noqa: E402
 import wenyou_read  # noqa: E402
 from wenyou_vfs_sync import sync_group_db, sync_msg_db  # noqa: E402
 
@@ -246,6 +246,46 @@ def cmd_pull_messages(args: argparse.Namespace) -> int:
     return 0
 
 
+def read_private_rows(conn: sqlite3.Connection, peer: int, start: int, end: int):
+    uid_rows = conn.execute(
+        'SELECT DISTINCT "48902" FROM nt_uid_mapping_table WHERE "1002"=? LIMIT 2',
+        (peer,),
+    ).fetchall()
+    if not uid_rows:
+        return []
+    if len(uid_rows) != 1 or not uid_rows[0][0]:
+        raise ValueError("联系人编号不唯一")
+    return conn.execute(
+        'SELECT "40050", "40020"="40021", "40800" FROM c2c_msg_table '
+        'WHERE "40030"=? AND "40021"=? AND "40050">=? AND "40050"<=? '
+        'ORDER BY "40050" DESC, rowid DESC LIMIT 61',
+        (peer, uid_rows[0][0], start, end),
+    ).fetchall()
+
+
+def cmd_preview_private(args: argparse.Namespace) -> int:
+    if not (10000 <= args.peer <= 99999999999 and 0 < args.start < args.end
+            and args.end - args.start <= 7 * 86400):
+        raise ValueError("请选择一个联系人及不超过七天的查询范围")
+    rows, _ = run_with_consistency_retry(
+        args.src_msg, load_key_map(args.key_map),
+        lambda conn, _: read_private_rows(conn, args.peer, args.start, args.end),
+        max_attempts=3,
+    )
+    messages = []
+    for ts, incoming, blob in reversed(rows[:60]):
+        parts = wenyou_read.parse_blob(blob.hex()) if isinstance(blob, bytes) else []
+        body = "\n".join(p["text"] for p in parts if p.get("text")).strip()
+        messages.append({
+            "ts": int(ts), "sender": "peer" if incoming else "self",
+            "text": (body or "[非文本消息]")[:2000],
+        })
+    print("__NTQQ_BRIDGE__" + json.dumps({
+        "ok": True, "messages": messages, "truncated": len(rows) > 60,
+    }, ensure_ascii=False))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Siming (司命) read-only NTQQ VFS bridge")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -272,6 +312,14 @@ def main(argv: list[str] | None = None) -> int:
     p_pull.add_argument("--backend", default="")
     p_pull.add_argument("--force", action="store_true")
     p_pull.set_defaults(fn=cmd_pull_messages)
+
+    p_private = sub.add_parser("preview-private")
+    p_private.add_argument("--src-msg", required=True)
+    p_private.add_argument("--key-map", required=True)
+    p_private.add_argument("--peer", required=True, type=int)
+    p_private.add_argument("--start", required=True, type=int)
+    p_private.add_argument("--end", required=True, type=int)
+    p_private.set_defaults(fn=cmd_preview_private)
 
     args = parser.parse_args(argv)
     return int(args.fn(args))

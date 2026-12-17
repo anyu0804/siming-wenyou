@@ -99,6 +99,8 @@ import type {
 	NtqqGroupSummary,
 	NtqqStatusSnapshot,
 	NtqqSyncCampaignResult,
+	PendingRulingItem,
+	PendingRulingStatus,
 	PolicyArtifact,
 	SandboxProbeResult,
 	SituationBriefing,
@@ -1372,6 +1374,40 @@ export const WENYOU_CHANNELS = {
 		cwd: input.id,
 		scope: input.optional(input.oneOf("all", "settings", "chronicles", "briefings", "policies")),
 	}),
+	/** 手动登记一条待裁定事项（写入 02-局势简报与台账/pending-rulings.json） */
+	wenyouAddPendingRuling: ch(
+		"wenyou:addPendingRuling",
+		"environment",
+		"mutation",
+	)<
+		{
+			cwd: string;
+			title: string;
+			detail?: string;
+			faction?: string;
+			turnLabel?: string;
+			sourceRefs?: string[];
+		},
+		PendingRulingItem
+	>({
+		cwd: input.id,
+		title: input.id,
+		detail: input.optional(input.text),
+		faction: input.optional(input.text),
+		turnLabel: input.optional(input.text),
+		sourceRefs: input.optional(input.array(input.text)),
+	}),
+	/** 更新待裁定事项状态（已裁定/忽略/恢复待裁定），返回最新完整聚合列表 */
+	wenyouUpdatePendingRuling: ch(
+		"wenyou:updatePendingRuling",
+		"environment",
+		"mutation",
+	)<{ cwd: string; id: string; status: PendingRulingStatus; note?: string }, PendingRulingItem[]>({
+		cwd: input.id,
+		id: input.id,
+		status: input.oneOf("pending", "resolved", "dismissed"),
+		note: input.optional(input.text),
+	}),
 } as const;
 
 /** 文游桌面本机原生通道（desktop 作用域：导出另存为对话框 / 系统资源管理器定位 / 本机 NTQQ 只读解库） */
@@ -1406,6 +1442,10 @@ export const WENYOU_DESKTOP_CHANNELS = {
 	wenyouNtqqListGroups: ch("wenyou:ntqqListGroups", "desktop", "read")<
 		{ force?: boolean } | undefined,
 		{ groups: NtqqGroupSummary[]; elapsedMs: number }
+	>(),
+	wenyouNtqqPreviewPrivate: ch("wenyou:ntqqPreviewPrivate", "desktop", "read")<
+		{ peer: string; start: number; end: number },
+		{ messages: Array<{ ts: number; sender: "peer" | "self"; text: string }>; truncated: boolean } | null
 	>(),
 	wenyouNtqqGetCampaignBindings: ch("wenyou:ntqqGetCampaignBindings", "desktop", "read")<
 		{ cwd: string },

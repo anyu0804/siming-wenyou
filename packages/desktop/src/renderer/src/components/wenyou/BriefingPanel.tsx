@@ -4,6 +4,7 @@ import { getPi } from "../../api";
 import { fillWenyouPrompt, useWenyouCanvasStore } from "../../stores/wenyou-canvas";
 import { SearchIcon } from "../icons";
 import { NtqqGroupBindDialog } from "./NtqqGroupBindDialog";
+import { SourceHoverTrigger } from "./SourceHoverPreview";
 import { formatShortTime, isRemoteCwd, unwrapCwdPath } from "./wenyou-helpers";
 
 const PROGRESS_STATUS_META: Record<BriefingProgressItem["status"], { label: string; className: string }> = {
@@ -57,29 +58,35 @@ const LEDGER_CATEGORY_LABEL: Record<RollingLedgerCategory, string> = {
 	unconfirmed_draft: "未定案草案",
 };
 
+// 证据检索按连续字串匹配，长摘要优先取首个短语，避免要求群聊逐字复述整段简报。
+function briefingKeyword(text: string) {
+	const phrases = text.replace(/\[[^\]]+\]/g, " ").split(/[，。！？、；：,;:\n]/);
+	return (phrases.map((part) => part.trim()).find((part) => part.length >= 2) || text.trim()).slice(0, 12);
+}
+
 /** 渲染内联可点击的 [sourceId] 溯源胶囊 */
 function SourceRefPills({
 	refs,
 	highlightQuote,
 	onOpen,
 }: {
-	refs: string[];
+	refs?: string[];
 	highlightQuote?: string;
 	onOpen: (sourceId: string, highlightQuote?: string) => void;
 }) {
-	if (!refs.length) return null;
+	if (!refs?.length) return null;
 	return (
 		<div className="mt-1.5 flex flex-wrap items-center gap-1.5">
 			{refs.map((ref) => (
-				<button
+				<SourceHoverTrigger
 					key={ref}
-					type="button"
+					sourceIds={[ref]}
+					highlightQuote={highlightQuote}
 					onClick={() => onOpen(ref, highlightQuote)}
 					className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-accent/30 bg-accent/8 px-2 py-0.5 font-mono text-ui-11 text-accent transition-colors hover:border-accent hover:bg-accent/15"
-					title={`点击回查 ${ref} 的原始群聊上下文（支持扩展长程回溯）`}
 				>
 					<span>[{ref}]</span>
-				</button>
+				</SourceHoverTrigger>
 			))}
 		</div>
 	);
@@ -155,14 +162,14 @@ function TextWithSourceLinks({
 			{segments.map((seg) => {
 				if (seg.kind === "text") return <Fragment key={`t-${seg.offset}`}>{seg.text}</Fragment>;
 				return (
-					<button
+					<SourceHoverTrigger
 						key={`s-${seg.id}-${seg.offset}`}
-						type="button"
+						sourceIds={[seg.id]}
 						onClick={() => onOpen(seg.id)}
 						className="mx-0.5 inline-flex cursor-pointer items-center rounded border border-accent/30 bg-accent/8 px-1.5 py-0.5 font-mono text-ui-11 text-accent transition-colors hover:border-accent hover:bg-accent/15"
 					>
 						{seg.raw}
-					</button>
+					</SourceHoverTrigger>
 				);
 			})}
 		</>
@@ -182,6 +189,7 @@ export function BriefingPanel() {
 	const pullQqIncremental = useWenyouCanvasStore((s) => s.pullQqIncremental);
 	const openSourceContext = useWenyouCanvasStore((s) => s.openSourceContext);
 	const openSearch = useWenyouCanvasStore((s) => s.openSearch);
+	const openPendingRulings = useWenyouCanvasStore((s) => s.openPendingRulings);
 
 	const [ledgerFilter, setLedgerFilter] = useState<RollingLedgerCategory | "all">("all");
 	const [bindDialogOpen, setBindDialogOpen] = useState(false);
@@ -213,6 +221,10 @@ export function BriefingPanel() {
 	const currentBriefing = briefings.find((b) => b.id === selectedBriefingId) ?? briefings[0] ?? null;
 	const ledger = overview?.rollingLedger ?? [];
 	const cursors = overview?.cursors ?? [];
+	const pendingRulings = overview?.pendingRulings ?? [];
+	const pendingRulingCount = pendingRulings.filter((r) => r.status === "pending").length;
+	const latestPendingRuling = pendingRulings.find((r) => r.status === "pending") ?? null;
+	const handledRulingCount = pendingRulings.length - pendingRulingCount;
 
 	const knownSourceIds = useMemo(() => {
 		const ids = new Set<string>();
@@ -343,6 +355,55 @@ export function BriefingPanel() {
 				</div>
 			)}
 
+			{/* 待裁定醒目公告条：pending > 0 时琥珀置顶；否则仅留轻量入口（单层结构） */}
+			{pendingRulingCount > 0 ? (
+				<div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-amber-500/45 bg-amber-500/12 px-4 py-2">
+					<div className="flex min-w-0 items-center gap-2">
+						<span
+							aria-hidden="true"
+							className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-amber-500/50 bg-amber-500/20 text-ui-11 font-bold text-amber-700 dark:text-amber-300"
+						>
+							!
+						</span>
+						<p
+							className="min-w-0 truncate text-ui-12 font-medium text-amber-800 dark:text-amber-200"
+							title={latestPendingRuling?.title}
+						>
+							有 {pendingRulingCount} 条待裁定事项待确认
+							{latestPendingRuling ? `：${latestPendingRuling.title}` : ""}
+						</p>
+					</div>
+					<div className="flex shrink-0 items-center gap-1.5">
+						<button
+							type="button"
+							onClick={() => openPendingRulings({ compose: true })}
+							className="rounded-lg border border-amber-500/45 px-2.5 py-1 text-ui-12 text-amber-800 transition-colors hover:bg-amber-500/20 dark:text-amber-200"
+						>
+							+ 登记
+						</button>
+						<button
+							type="button"
+							onClick={() => openPendingRulings()}
+							className="rounded-lg bg-amber-600 px-2.5 py-1 text-ui-12 font-medium text-white transition-opacity hover:opacity-90"
+						>
+							查看待裁定信箱
+						</button>
+					</div>
+				</div>
+			) : (
+				<div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-1 text-ui-11">
+					<button
+						type="button"
+						onClick={() => openPendingRulings()}
+						title="查看待裁定信箱：已裁定记录与手动登记"
+						className="text-ink-dim transition-colors hover:text-ink"
+					>
+						待裁定信箱
+					</button>
+					{handledRulingCount > 0 && <span className="text-ink-faint">已处理 {handledRulingCount} 条</span>}
+				</div>
+			)}
+
 			{/* 主体滚动区 */}
 			<div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
 				{subView === "briefing" ? (
@@ -398,7 +459,13 @@ export function BriefingPanel() {
 											const statusMeta =
 												PROGRESS_STATUS_META[item.status] ?? PROGRESS_STATUS_META.in_progress;
 											return (
-												<div key={`${item.title}-${idx}`} className="relative">
+												<SourceHoverTrigger
+													key={`${item.title}-${idx}`}
+													sourceIds={item.sourceRefs}
+													fallbackQuery={briefingKeyword(item.title || item.detail)}
+													highlightQuote={item.detail}
+													className="relative"
+												>
 													<div className="flex flex-wrap items-center gap-2">
 														<span className="text-ui-13 font-medium text-ink">{item.title}</span>
 														<span
@@ -419,7 +486,7 @@ export function BriefingPanel() {
 														highlightQuote={item.detail}
 														onOpen={(id, q) => void openSourceContext(id, q)}
 													/>
-												</div>
+												</SourceHoverTrigger>
 											);
 										})}
 									</div>
@@ -459,7 +526,13 @@ export function BriefingPanel() {
 										{currentBriefing.intelChecks.map((check, idx) => {
 											const meta = RELIABILITY_META[check.reliability] ?? RELIABILITY_META.unconfirmed_draft;
 											return (
-												<div key={`${check.claim}-${idx}`} className="px-3.5 py-3">
+												<SourceHoverTrigger
+													key={`${check.claim}-${idx}`}
+													sourceIds={check.sourceRefs}
+													fallbackQuery={briefingKeyword(check.claim || check.verdict)}
+													highlightQuote={check.claim}
+													className="px-3.5 py-3"
+												>
 													<div className="flex flex-wrap items-start justify-between gap-2">
 														<span className="select-text text-ui-13 font-medium text-ink">{check.claim}</span>
 														<span
@@ -480,7 +553,7 @@ export function BriefingPanel() {
 														highlightQuote={check.claim}
 														onOpen={(id, q) => void openSourceContext(id, q)}
 													/>
-												</div>
+												</SourceHoverTrigger>
 											);
 										})}
 									</div>
@@ -595,7 +668,13 @@ export function BriefingPanel() {
 								{filteredLedger.map((entry) => {
 									const isDraft = entry.category === "unconfirmed_draft" || entry.tag.includes("未定案草案");
 									return (
-										<div key={entry.id} className="px-3.5 py-3">
+										<SourceHoverTrigger
+											key={entry.id}
+											sourceIds={entry.sourceRefs}
+											fallbackQuery={briefingKeyword(entry.summary)}
+											highlightQuote={entry.summary}
+											className="px-3.5 py-3"
+										>
 											<div className="flex flex-wrap items-center justify-between gap-2">
 												<div className="flex flex-wrap items-center gap-1.5">
 													<span
@@ -665,7 +744,7 @@ export function BriefingPanel() {
 												highlightQuote={entry.summary}
 												onOpen={(id, q) => void openSourceContext(id, q)}
 											/>
-										</div>
+										</SourceHoverTrigger>
 									);
 								})}
 							</div>

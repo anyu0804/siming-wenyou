@@ -17,6 +17,7 @@ import {
 import { CloseIcon, SearchIcon } from "../icons";
 import { AtlasComparePanel } from "./AtlasComparePanel";
 import { BriefingPanel } from "./BriefingPanel";
+import { PendingRulingsDrawer } from "./PendingRulingsDrawer";
 import { PolicyDeskPanel } from "./PolicyDeskPanel";
 import { ProposalsExportPanel } from "./ProposalsExportPanel";
 import { SourceContextDrawer } from "./SourceContextDrawer";
@@ -295,6 +296,11 @@ export function WenyouCanvas() {
 	const [containerWidth, setContainerWidth] = useState(1280);
 	const asideRef = useRef<HTMLElement | null>(null);
 
+	const pendingRulingCount = useMemo(
+		() => (overview?.pendingRulings ?? []).filter((r) => r.status === "pending").length,
+		[overview],
+	);
+
 	useEffect(() => {
 		if (!open || !cwd || !overview?.initialized) return;
 		const onKeyDown = (event: KeyboardEvent) => {
@@ -315,9 +321,19 @@ export function WenyouCanvas() {
 				else live.openSearch("");
 				return;
 			}
-			if (event.key === "Escape" && live.searchModeOpen && !live.sourceDrawer.open) {
-				event.preventDefault();
-				live.closeSearch();
+			if (event.key === "Escape") {
+				// 层级协调：先关原文核查抽屉 → 再关待裁定信箱 → 再退全景搜索
+				if (live.sourceDrawer.open) {
+					event.preventDefault();
+					live.closeSourceContext();
+				} else if (live.pendingRulingsOpen) {
+					event.preventDefault();
+					live.closePendingRulings();
+				} else if (live.searchModeOpen) {
+					event.preventDefault();
+					live.closeSearch();
+				}
+				return;
 			}
 		};
 		window.addEventListener("keydown", onKeyDown);
@@ -456,6 +472,15 @@ export function WenyouCanvas() {
 							}`}
 						>
 							<span>{tab.label}</span>
+							{tab.id === "briefing" && pendingRulingCount > 0 && (
+								<span
+									title={`有 ${pendingRulingCount} 条待裁定事项待确认`}
+									aria-label={`待裁定 ${pendingRulingCount}`}
+									className="rounded-full border border-amber-500/45 bg-amber-500/15 px-1.5 font-mono text-ui-10 font-semibold text-amber-700 dark:text-amber-300"
+								>
+									待裁定 {pendingRulingCount}
+								</span>
+							)}
 							{badge ? (
 								<span className="rounded-full bg-accent/15 px-1.5 font-mono text-ui-10 font-semibold text-accent">
 									{badge}
@@ -510,6 +535,8 @@ export function WenyouCanvas() {
 						{activeTab === "archive-export" && <ProposalsExportPanel />}
 					</>
 				)}
+				{/* 待裁定信箱（z-10）压在主体之上，原文核查抽屉（z-20）稳叠其上 */}
+				<PendingRulingsDrawer />
 				<SourceContextDrawer />
 			</div>
 		</aside>

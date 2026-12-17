@@ -15,7 +15,17 @@ export {
 	type SessionProjection,
 	seedProjection as seedLanProjection,
 } from "./lan/projector";
-export { type LanObserverBackend, LanObserverServer, type LanObserverServerOptions } from "./lan/server";
+export {
+	type LanObserverBackend,
+	LanObserverServer,
+	type LanObserverServerOptions,
+	type LanWenyouProvider,
+} from "./lan/server";
+export {
+	createLanWenyouProvider,
+	type LanWenyouProviderOptions,
+	worldKeyOf as lanWenyouWorldKey,
+} from "./lan/wenyou-adapter";
 export { createLogger, initLogging, type Logger } from "./log";
 export { fetchPackageCatalog, parseCatalogHtml } from "./packages/catalog";
 export { cleanPathText, resolveExistingPath, resolvePathTarget } from "./path-target";

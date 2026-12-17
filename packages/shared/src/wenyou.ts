@@ -909,6 +909,28 @@ export interface WenyouWritePolicyResult {
 	error?: string;
 }
 
+export type PendingRulingOrigin = "briefing_progress" | "briefing_intel" | "ledger_draft" | "manual";
+
+export type PendingRulingStatus = "pending" | "resolved" | "dismissed";
+
+/** 待裁定信箱条目：自动聚合局势书/台账待定项 + 手动登记，附人工裁定结果覆盖 */
+export interface PendingRulingItem {
+	/** 确定性稳定 ID（如 `briefing-progress:briefing-001:2` / `manual:1a2b3c4d5e6f`） */
+	id: string;
+	origin: PendingRulingOrigin;
+	/** 来源徽标：待掷骰 / 受阻 / 未定案草案 / 台账草案 / 手动登记 */
+	originLabel: string;
+	title: string;
+	detail: string;
+	faction?: string;
+	turnLabel?: string;
+	sourceRefs: string[];
+	createdAt: string;
+	status: PendingRulingStatus;
+	resolutionNote?: string;
+	resolvedAt?: string;
+}
+
 export interface WenyouWorkspaceOverview {
 	cwd: string;
 	initialized: boolean;
@@ -920,6 +942,8 @@ export interface WenyouWorkspaceOverview {
 	unreportedCount: number;
 	briefings: SituationBriefing[];
 	rollingLedger: RollingLedgerEntry[];
+	/** 待裁定信箱聚合列表（后端 getOverview 总是返回真实数组；可选仅为兼容旧测试 fixture） */
+	pendingRulings?: PendingRulingItem[];
 	policies: PolicyArtifact[];
 	maps: MapAssetItem[];
 	canonDocs: WenyouCanonDocSummary[];

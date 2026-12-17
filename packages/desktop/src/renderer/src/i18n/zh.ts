@@ -851,6 +851,12 @@ export const zh = {
 			"任务运行时在对话区域中央显示放大的状态动画（盖在文字之上，半透明遮罩压暗身后文字——工作时专心看动画即可）。只控制中央动画，Working/Thinking 状态行前的小动画始终显示。",
 		lan: {
 			title: "跨设备互联",
+			localAddresses: "局域网地址",
+			tailscaleAddresses: "Tailscale 地址",
+			remoteUnavailable: "跨设备互联只在本机环境可用。",
+			connectHint:
+				"同一 Wi-Fi 下直接扫码打开；出门在外时，把电脑和手机加入同一个 Tailscale 私有网络即可直连访问。",
+			restartNote: "安全优先：应用重启后默认关闭，需要时再手动开启，届时旧链接与二维码自动失效。",
 			hint: "在可信局域网内，用手机实时查看 agent 的运行进度。默认关闭；每次开启会轮换访问令牌。",
 			port: "监听端口：{port}",
 			clients: "已连接 {count} 台设备",
