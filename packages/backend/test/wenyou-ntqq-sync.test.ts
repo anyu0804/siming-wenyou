@@ -224,7 +224,8 @@ c.execute('INSERT INTO nt_uid_mapping_table ("48902", "1002") VALUES (?, ?)', ("
 for r in rows:
     c40030 = r["col40030"] if "col40030" in r else r["gid"]
     rid = int(r["rowid"])
-    c40003 = int(r["col40003"]) if "col40003" in r and r["col40003"] is not None else rid
+    seq = r.get("col40003", rid)
+    c40003 = int(seq) if seq is not None else None
     c.execute(
       'INSERT INTO group_msg_table ("40001","40002","40003","40027","40030","40033","40050","40058","40800") VALUES (?,?,?,?,?,?,?,?,?)',
       (rid, 1, c40003, r["gid"], c40030, r["uid"], r["ts"], 0, bytes.fromhex(r["blobHex"]))
@@ -252,6 +253,51 @@ g.close()
 		throw new Error(`Python fixture build failed: ${res.stderr || res.stdout}`);
 	}
 	return { plainMsg, plainGroup };
+}
+
+function backfillFixture() {
+	const work = makeTempDir("wenyou-ntqq-backfill-");
+	const dataDir = join(work, "data");
+	const dbDir = join(work, "nt_db");
+	mkdirSync(dataDir);
+	mkdirSync(dbDir);
+	const salt = randomBytes(16);
+	const key = randomBytes(32);
+	const keyMapPath = join(dataDir, "key_map.json");
+	writeFileSync(keyMapPath, JSON.stringify({ key_map: { [salt.toString("hex")]: key.toString("hex") } }));
+	const service = new WenyouService(undefined, { dataDir, assetsDir: ASSETS_DIR });
+	const source = join(dbDir, "nt_msg.db");
+	const cache = join(dataDir, "plain", `wenyou_msg_${salt.toString("hex").slice(0, 12)}.db`);
+	let revision = 0;
+	function writeSource(rows: Parameters<typeof createPlainSqliteFixtures>[1]) {
+		const dir = join(work, `source-${++revision}`);
+		mkdirSync(dir);
+		const { plainMsg, plainGroup } = createPlainSqliteFixtures(dir, rows);
+		writeFileSync(source, encryptSqliteToNtqq(readFileSync(plainMsg), key, salt));
+		writeFileSync(join(dbDir, "group_info.db"), encryptSqliteToNtqq(readFileSync(plainGroup), key, salt));
+		const stamp = 1764000000 + revision;
+		utimesSync(source, stamp, stamp);
+	}
+	async function campaign(name: string, groups = ["900001"]) {
+		const cwd = join(work, name);
+		mkdirSync(cwd);
+		await service.initCampaign(cwd, { worldTitle: name, currentEra: "T1" });
+		await service.ntqq.saveConfig({ qqUin: "10001", dbDir, keyMapPath });
+		await service.ntqq.saveCampaignBindings(cwd, groups.map((groupId) => ({ groupId, role: "main" })));
+		return cwd;
+	}
+	function runSyncScript(script: string) {
+		const result = spawnSync(PYTHON_BIN, ["-B", "-c", `
+import os, sqlite3, sys
+_, assets, source, cache, key_map = sys.argv
+sys.path.insert(0, assets)
+import wenyou_vfs_sync as sync
+${script}
+`, ASSETS_DIR, source, cache, keyMapPath], { encoding: "utf8" });
+		if (result.status !== 0) throw new Error(result.stderr || result.stdout);
+		return result.stdout.trim();
+	}
+	return { service, campaign, writeSource, runSyncScript };
 }
 
 afterEach(() => {
@@ -923,6 +969,114 @@ finally:
 			await winService.saveConfig({ dbDir });
 			await expect(winService.listGroups()).rejects.toThrow(/请先一键提取本机密钥/);
 		}
+	});
+
+	it("普通增量按战役分页补入旧消息，保留日期边界、已删历史与同秒水位", async () => {
+		const { service, campaign, writeSource } = backfillFixture();
+		const t = 1764005000;
+		const msg = (rowid: number, offset: number) => ({
+			rowid, ts: t + offset, gid: 900001, uid: "u_gm", text: `原文${rowid}`,
+		});
+		writeSource([msg(10, -100), msg(30, 0)]);
+		const a = await campaign("全期");
+		const b = await campaign("限定起点");
+		await service.syncNtqqCampaign(a);
+		await service.syncNtqqCampaign(b, { since: String(t - 200) });
+		writeSource([
+			msg(5, -400), msg(20, -50), msg(25, 0), msg(30, 0), msg(31, 100),
+			{ ...msg(11, -300), col40003: null, col40030: 0 },
+			{ ...msg(12, -200), col40003: 0, col40030: 0 },
+			{ ...msg(13, -150), col40003: 0, col40030: 0, uid: 0 },
+		]);
+		const page = await service.syncNtqqCampaign(a, { limit: 2 });
+		expect(page.newlyIngested).toBe(2);
+		expect(page.groups[0]).toMatchObject({ fetchedRows: 2, truncated: true, lastTs: t, lastRowid: "30" });
+		// 另一战役命中同一个明文缓存，仍须收到自己的补采，不能导入起始日期之前的记录。
+		const fromCache = await service.syncNtqqCampaign(b);
+		expect(fromCache.pagesDecrypted).toBe(0);
+		expect(fromCache.newlyIngested).toBe(4);
+		const ids = async (cwd: string) =>
+			(await service.searchSources(cwd, { order: "earliest", limit: 20 })).map((m) => m.sourceId);
+		expect(await ids(b)).toEqual([12, 10, 20, 25, 30, 31].map((id) => `qq-900001-${id}`));
+		const rest = await service.syncNtqqCampaign(a);
+		expect(rest.newlyIngested).toBe(4);
+		expect(rest.groups[0]).toMatchObject({ truncated: false, lastTs: t + 100, lastRowid: "31" });
+		expect(await ids(a)).toEqual([5, 11, 12, 10, 20, 25, 30, 31].map((id) => `qq-900001-${id}`));
+		expect((await service.syncNtqqCampaign(a)).groups[0]?.fetchedRows).toBe(0);
+	});
+
+	it("源库删旧补旧后总数、最小序号和序号总和都不变，也能补齐缺口并保留原文", async () => {
+		const { service, campaign, writeSource, runSyncScript } = backfillFixture();
+		const msg = (rowid: number) => ({
+			rowid, gid: 900001, ts: 1764000000 + rowid, uid: "u_gm", text: `消息${rowid}`,
+		});
+		writeSource([1, 2, 5, 8].map(msg));
+		const cwd = await campaign("等量替换");
+		await service.syncNtqqCampaign(cwd);
+		writeSource([1, 3, 4, 8].map(msg));
+		const result = await service.syncNtqqCampaign(cwd);
+		expect(result).toMatchObject({ newlyIngested: 2, totalEvidenceCount: 6 });
+		writeSource([1, 3, 4, 8, 9].map(msg));
+		const report = runSyncScript(`
+import json
+result = sync.sync_msg_db(source, cache, sync.load_key_map(key_map), [900001])
+print(json.dumps(result["perGroup"]["900001"]))
+`);
+		expect(JSON.parse(report)).toMatchObject({ backfilledRows: 0, totalRows: 7, fetched: 2 });
+	});
+
+	it("旧版双群缓存签名未变时，先查一群不会跳过另一群的升级补检", async () => {
+		const { service, campaign, writeSource, runSyncScript } = backfillFixture();
+		const msg = (gid: number, rowid: number) => ({
+			rowid, gid, ts: 1764000000 + rowid, uid: "u_gm", text: `消息${rowid}`,
+		});
+		const current = [msg(900001, 30), msg(900002, 60)];
+		writeSource(current);
+		const cwd = await campaign("双群升级", ["900001", "900002"]);
+		await service.syncNtqqCampaign(cwd);
+		const statePath = join(cwd, ".wenyou", "ntqq-sync-state.json");
+		const oldState = Object.fromEntries(
+			current.map(({ gid, rowid, ts }) => [
+				gid,
+				{ lastTs: ts, lastRowid: String(rowid), lastSyncedAt: "2026-12-18" },
+			]),
+		);
+		writeFileSync(statePath, JSON.stringify(oldState));
+		writeSource([...current, msg(900001, 10), msg(900002, 40)]);
+		// 旧版已记录最新快照签名，却跳过了各群水位下的两条消息。
+		runSyncScript(`
+with sqlite3.connect(cache) as db:
+    db.execute("UPDATE wenyou_sync_meta SET last_src_sig=?", (sync.make_src_signature(source)[0],))
+    db.execute("DELETE FROM wenyou_sync_kv WHERE key LIKE 'hist_fp:%' OR key='backfill_epoch'")
+    db.execute("DROP TABLE wenyou_backfill")
+`);
+		for (const groupId of ["900001", "900002"]) {
+			const result = await service.syncNtqqCampaign(cwd, { groupId });
+			expect(result.newlyIngested).toBe(1);
+			expect(result.pagesDecrypted).toBeGreaterThan(0);
+		}
+		const repeat = await service.syncNtqqCampaign(cwd);
+		expect(repeat).toMatchObject({ newlyIngested: 0, totalEvidenceCount: 4, pagesDecrypted: 0 });
+	});
+
+	it("VFS 预采样后源库变化时，按实际打开的快照重算待同步群", async () => {
+		const { service, campaign, writeSource, runSyncScript } = backfillFixture();
+		const first = { rowid: 10, ts: 1764000010, gid: 900001, uid: "u_gm", text: "首条" };
+		writeSource([first]);
+		const cwd = await campaign("并发写入");
+		await service.syncNtqqCampaign(cwd);
+		writeSource([first, { ...first, rowid: 20, ts: 1764000020, text: "并发到达" }]);
+		const report = runSyncScript(`
+import json
+with sqlite3.connect(cache) as db:
+    before = db.execute("SELECT last_src_sig FROM wenyou_sync_meta WHERE gid=900001").fetchone()[0]
+original = sync.make_src_signature
+sync.make_src_signature = lambda path: (before, *original(path)[1:])
+result = sync.sync_msg_db(source, cache, sync.load_key_map(key_map), [900001, 900002])
+print(json.dumps(result))
+`);
+		expect(JSON.parse(report)).toMatchObject({ groups: [900001, 900002], newRows: 1 });
+		expect((await service.syncNtqqCampaign(cwd)).newlyIngested).toBe(1);
 	});
 
 	it("19 位雪花 rowid 全链路无损字符串传输、BigInt 同秒精确排序，且首轮/补抓如实返回 truncated", async () => {

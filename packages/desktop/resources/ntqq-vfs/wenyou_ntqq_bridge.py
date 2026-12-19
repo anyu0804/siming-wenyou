@@ -26,7 +26,7 @@ if _ASSETS_DIR not in sys.path:
 
 from ntqq_vfs import load_key_map, run_with_consistency_retry  # noqa: E402
 import wenyou_read  # noqa: E402
-from wenyou_vfs_sync import sync_group_db, sync_msg_db  # noqa: E402
+from wenyou_vfs_sync import get_kv, sync_group_db, sync_msg_db  # noqa: E402
 
 for _stream in (sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
@@ -77,8 +77,10 @@ def _extract_body_from_entry(entry: dict[str, Any]) -> str:
     return "\n".join(parts).strip()
 
 
-def _parse_group_specs(raw: str) -> list[tuple[int, int, int]]:
-    specs: list[tuple[int, int, int]] = []
+def _parse_group_specs(raw: str) -> list[tuple[int, int, int, str | None, int]]:
+    # Three fields select a time window. Incremental callers append the campaign's
+    # history cursor (empty on upgrade) and its original lower date bound.
+    specs: list[tuple[int, int, int, str | None, int]] = []
     seen: set[int] = set()
     for token in str(raw or "").split(","):
         token = token.strip()
@@ -96,8 +98,36 @@ def _parse_group_specs(raw: str) -> list[tuple[int, int, int]]:
         seen.add(gid)
         since_ts = int(parts[1]) if len(parts) > 1 and parts[1].strip().isdigit() else 0
         since_rowid = int(parts[2]) if len(parts) > 2 and parts[2].strip().isdigit() else 0
-        specs.append((gid, since_ts, since_rowid))
+        backfill_cursor = parts[3] if len(parts) > 3 else None
+        history_since = int(parts[4]) if len(parts) > 4 and parts[4].isdigit() else 0
+        specs.append((gid, since_ts, since_rowid, backfill_cursor, history_since))
     return specs
+
+
+def _read_backfill(conn, gid, since_ts, since_rowid, cursor, history_since, limit):
+    """Page only arrivals behind this campaign's forward cursor, including on VFS cache hits."""
+    epoch = get_kv(conn, "wenyou_sync_kv", "backfill_epoch")
+    latest = conn.execute("SELECT MAX(id) FROM wenyou_backfill WHERE gid=?", (gid,)).fetchone()[0] or 0
+    end = f"{epoch}-{latest}"
+    if cursor is None or not since_ts or not since_rowid or not latest:
+        return [], end, False
+    # A different cache (or pre-upgrade campaign) starts at the first late arrival.
+    prev_epoch, _, position = cursor.partition("-")
+    after = int(position) if prev_epoch == epoch and position.isdigit() else 0
+    if after == latest:
+        return [], end, False
+    group_sql, params = wenyou_read.group_predicate(conn, "group_msg_table", gid)
+    page = conn.execute(
+        'SELECT m."40001", m."40050", m."40027", m."40033", m."40800", b.id '
+        'FROM wenyou_backfill b JOIN group_msg_table m ON m."40001"=b.pk '
+        f'WHERE b.gid=? AND b.id>? AND {group_sql} AND m."40050">=? '
+        'AND (m."40050", m."40001") <= (?, ?) ORDER BY b.id LIMIT ?',
+        (gid, after, *params, history_since, since_ts, since_rowid, limit + 1),
+    ).fetchall()
+    more = len(page) > limit
+    if more:
+        end = f"{epoch}-{page[limit - 1][-1]}"
+    return [r[:-1] for r in page[:limit]], end, more
 
 
 def cmd_list_groups(args: argparse.Namespace) -> int:
@@ -137,7 +167,7 @@ def cmd_pull_messages(args: argparse.Namespace) -> int:
     if not specs:
         raise ValueError("未指定要同步的 QQ 群号")
     key_map = load_key_map(args.key_map)
-    gids = [gid for gid, _, _ in specs]
+    gids = [spec[0] for spec in specs]
 
     msg_res = sync_msg_db(
         src_msg=args.src_msg,
@@ -165,9 +195,12 @@ def cmd_pull_messages(args: argparse.Namespace) -> int:
     per_group: list[dict[str, Any]] = []
     try:
         uid_map = wenyou_read.load_uid_map(conn)
-        for gid, since_ts, since_rowid in specs:
+        for gid, since_ts, since_rowid, cursor, history_since in specs:
             gname = wenyou_read.load_group_name(args.out_group, gid)
-            truncated = False
+            history, next_cursor, more_history = _read_backfill(
+                conn, gid, since_ts, since_rowid, cursor, history_since, limit
+            )
+            remaining = limit - len(history)
             if since_ts > 0:
                 # When since_rowid == 0 (date-start sync), wenyou_read.scan uses strict `ts > since_ts`;
                 # step back 1s so messages at exact `ts == since_ts` are preserved, then guard `ts >= since_ts`.
@@ -176,21 +209,22 @@ def cmd_pull_messages(args: argparse.Namespace) -> int:
                     group=str(gid),
                     since=str(query_since),
                     since_rowid=str(since_rowid),
-                    max=str(limit),
+                    max=str(max(1, remaining)),
                 )
                 rows, _, truncated = wenyou_read.scan(conn, scan_args)
                 if since_rowid == 0:
                     rows = [r for r in rows if int(r[1]) >= since_ts]
                 rows.sort(key=lambda r: (int(r[1]), int(r[0])))
-                if len(rows) > limit:
-                    rows = rows[:limit]
+                if len(rows) > remaining:
+                    rows = rows[:remaining]
                     truncated = True
             else:
                 probe_rows = wenyou_read.tail_query(conn, gid, limit + 1)
                 truncated = len(probe_rows) > limit
                 rows = probe_rows[-limit:] if truncated else probe_rows
 
-            entries = wenyou_read.decode_entries(rows, uid_map, gname)
+            # Only the forward page moves (lastTs, lastRowid). The two pages are disjoint.
+            entries = wenyou_read.decode_entries(history + rows, uid_map, gname)
             exported_count = 0
             for entry in entries:
                 body = _extract_body_from_entry(entry)
@@ -219,11 +253,12 @@ def cmd_pull_messages(args: argparse.Namespace) -> int:
                 {
                     "groupId": str(gid),
                     "groupName": gname,
-                    "fetchedRows": len(rows),
+                    "fetchedRows": len(history) + len(rows),
+                    "backfillCursor": next_cursor,
                     "exportedMessages": exported_count,
                     "lastTs": int(rows[-1][1]) if rows else since_ts,
                     "lastRowid": str(int(rows[-1][0])) if rows else str(int(since_rowid)),
-                    "truncated": bool(truncated),
+                    "truncated": bool(truncated or more_history),
                 }
             )
     finally:

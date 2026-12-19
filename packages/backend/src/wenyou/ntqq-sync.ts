@@ -109,6 +109,8 @@ interface CampaignNtqqSyncWatermark {
 	lastTs: number;
 	lastRowid: string;
 	lastSyncedAt: string;
+	backfillCursor?: string;
+	historySinceTs?: number;
 }
 
 type CampaignNtqqSyncState = Record<string, CampaignNtqqSyncWatermark>;
@@ -2272,6 +2274,14 @@ export class NtqqSyncService {
 					lastTs: Number.isFinite(parsedTs) && parsedTs >= 0 ? Math.trunc(parsedTs) : 0,
 					lastRowid: normalizeDecimalRowid(entry.lastRowid),
 					lastSyncedAt: typeof entry.lastSyncedAt === "string" ? entry.lastSyncedAt : "",
+					backfillCursor:
+						typeof entry.backfillCursor === "string" && /^[A-F0-9]{16}-\d{1,16}$/.test(entry.backfillCursor)
+							? entry.backfillCursor
+							: undefined,
+					historySinceTs:
+						typeof entry.historySinceTs === "number" && Number.isSafeInteger(entry.historySinceTs)
+							? entry.historySinceTs
+							: 0,
 				};
 			}
 			return out;
@@ -2319,14 +2329,17 @@ export class NtqqSyncService {
 				if (floorSinceTs) {
 					if (existingWm && floorSinceTs > existingWm.lastTs) {
 						skippedGapGroups.add(b.groupId);
-						return `${b.groupId}:${floorSinceTs}:0`;
 					}
-					if (!wm || floorSinceTs < wm.lastTs) {
-						// 首次带日期同步，或用户显式选择了早于当前水位的起始日期：按 floorSinceTs 起点重扫，入库层幂等去重
-						return `${b.groupId}:${floorSinceTs}:0`;
-					}
+					// 指定日期只读选定窗口。同秒续页保留 rowid，其余情况从起点重扫。
+					return `${b.groupId}:${floorSinceTs}:${wm?.lastTs === floorSinceTs ? wm.lastRowid : "0"}`;
 				}
-				return `${b.groupId}:${wm?.lastTs ?? 0}:${wm ? normalizeDecimalRowid(wm.lastRowid) : "0"}`;
+				return [
+					b.groupId,
+					wm?.lastTs ?? 0,
+					normalizeDecimalRowid(wm?.lastRowid),
+					wm?.backfillCursor ?? "",
+					wm?.historySinceTs ?? 0,
+				].join(":");
 			});
 
 			await mkdir(this.tmpDir, { recursive: true });
@@ -2383,6 +2396,7 @@ export class NtqqSyncService {
 						exportedMessages: number;
 						lastTs: number;
 						lastRowid: string | number;
+						backfillCursor: string;
 						truncated: boolean;
 					}>;
 					sync: {
@@ -2437,8 +2451,13 @@ export class NtqqSyncService {
 					const nextLastTs =
 						Number.isFinite(Number(g.lastTs)) && Number(g.lastTs) > 0 ? Math.trunc(Number(g.lastTs)) : 0;
 					const nextLastRowid = normalizeDecimalRowid(g.lastRowid);
+					const prev = syncState[g.groupId];
+					// 同群战役共用明文库，各自入库成功后才能推进补采游标。临时按日期查询和强制回看不消费它。
+					const incremental = !options?.force && !floorSinceTs;
+					if (prev && incremental && g.backfillCursor !== prev.backfillCursor) {
+						nextSyncState[g.groupId] = { ...prev, backfillCursor: g.backfillCursor };
+					}
 					if (g.fetchedRows > 0 && nextLastTs > 0 && !skippedGapGroups.has(g.groupId)) {
-						const prev = nextSyncState[g.groupId];
 						const prevRowid = prev ? normalizeDecimalRowid(prev.lastRowid) : "0";
 						const shouldAdvance =
 							!prev ||
@@ -2449,6 +2468,8 @@ export class NtqqSyncService {
 								lastTs: nextLastTs,
 								lastRowid: nextLastRowid,
 								lastSyncedAt: nowIso,
+								backfillCursor: !prev || incremental ? g.backfillCursor : prev.backfillCursor,
+								historySinceTs: prev ? prev.historySinceTs : floorSinceTs ?? 0,
 							};
 						}
 					}

@@ -45,6 +45,8 @@ for _stream in (sys.stdout, sys.stderr):
             pass
 
 CST = datetime.timezone(datetime.timedelta(hours=8))
+HIST_FP_VERSION = 1
+MASK = 0x7FFFFFFF
 
 
 def cst_now_str() -> str:
@@ -55,14 +57,17 @@ def log(msg: str) -> None:
     print(f"[wenyou-vfs-sync] {msg}", file=sys.stderr, flush=True)
 
 
+def _snapshot_signature(main_st: dict[str, Any], wal_st: dict[str, Any]) -> str:
+    return (
+        f"{main_st.get('exists', True)}:{main_st['size']}:{main_st['mtimeNs']}|"
+        f"{wal_st['exists']}:{wal_st['size']}:{wal_st['mtimeNs']}"
+    )
+
+
 def make_src_signature(src_path: str) -> tuple[str, dict[str, Any], dict[str, Any]]:
     main_st = stat_file_snapshot(src_path)
     wal_st = stat_file_snapshot(src_path + "-wal")
-    sig = (
-        f"{main_st['exists']}:{main_st['size']}:{main_st['mtimeNs']}|"
-        f"{wal_st['exists']}:{wal_st['size']}:{wal_st['mtimeNs']}"
-    )
-    return sig, main_st, wal_st
+    return _snapshot_signature(main_st, wal_st), main_st, wal_st
 
 
 def parse_groups_arg(raw: str) -> list[int]:
@@ -128,6 +133,14 @@ def init_msg_target_db(conn: sqlite3.Connection) -> None:
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
         );
+
+        -- Only late arrivals need a second cursor. The message body stays in group_msg_table.
+        CREATE TABLE IF NOT EXISTS wenyou_backfill (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            gid INTEGER NOT NULL,
+            pk INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS wenyou_backfill_gid_id ON wenyou_backfill(gid, id);
         """
     )
 
@@ -181,6 +194,107 @@ def _select_exprs_for_source(src_cols: set[str]) -> tuple[str, bool, bool]:
     return cols_sql, has_40027, has_40003
 
 
+def _read_hist_fp(conn: sqlite3.Connection, gid: int) -> dict[str, Any] | None:
+    try:
+        fp = json.loads(get_kv(conn, "wenyou_sync_kv", f"hist_fp:{gid}"))
+    except ValueError:
+        return None
+    if (isinstance(fp, dict) and fp.get("ver") == HIST_FP_VERSION
+            and fp.get("mode") in ("seq", "legacy_ts", "legacy_rowid")
+            and all(isinstance(fp.get(k), int) for k in ("cap", "cnt", "sumSeq", "sumPk", "sumPkMix"))):
+        return fp
+    return None
+
+
+def _history_cap(mode: str, max_seq: int, max_ts: int, max_rowid: int) -> int:
+    if mode == "seq":
+        return max_seq
+    if mode == "legacy_ts":
+        return max(0, max_ts - 60)
+    return max_rowid
+
+
+def _backfill_history(
+    src: sqlite3.Connection, out_msg: str, gid: int, group_col: str, pk_col: str,
+    cols_sql: str, mode: str, gm: dict[str, Any], rows: list[tuple[Any, ...]],
+) -> tuple[dict[str, Any], int]:
+    """Compare source history below the forward scan, fetching blobs only for the difference."""
+    cap = _history_cap(mode, gm["max_seq"], gm["max_ts"], gm["max_rowid"])
+    seq = '"40003"' if mode == "seq" else "NULL"
+    below = {
+        "seq": '("40003" IS NULL OR "40003" < ?)',
+        "legacy_ts": '"40050" < ?',
+        "legacy_rowid": f"{pk_col} <= ?",
+    }[mode]
+    history = f"FROM group_msg_table WHERE {group_col}=? AND {below}"
+    # QQ's (group, seq) index contains the rowid. Include its high bits and a
+    # bounded second moment: e.g. swapping IDs 2,5 for 3,4 preserves both sums.
+    low = f"({pk_col} & {MASK})"
+    count, minimum, sum_seq, sum_pk, sum_mix = src.execute(
+        f"SELECT COUNT(*), MIN({seq}), SUM({seq} & {MASK}), SUM({low}), "
+        f"SUM((({low} * {low}) & {MASK}) + ({pk_col} >> 31)) {history}",
+        (gid, cap),
+    ).fetchone()
+    fp = dict(ver=HIST_FP_VERSION, mode=mode, cap=cap, cnt=count, minSeq=minimum,
+              sumSeq=sum_seq or 0, sumPk=sum_pk or 0, sumPkMix=sum_mix or 0)
+    if fp == gm["hist_fp"]:
+        return fp, 0
+
+    local = sqlite3.connect(out_msg)
+    try:
+        known = dict(local.execute('SELECT "40001", "40003" FROM group_msg_table WHERE "40027"=?', (gid,)))
+    finally:
+        local.close()
+    seen = {r[0] for r in rows}
+    missing = [
+        pk for pk, src_seq in src.execute(f"SELECT {pk_col}, {seq} {history}", (gid, cap))
+        if pk not in seen and (pk not in known or known[pk] != src_seq)
+    ]
+    before = len(rows)
+    for start in range(0, len(missing), 500):
+        batch = missing[start:start + 500]
+        marks = ",".join("?" for _ in batch)
+        rows.extend(src.execute(
+            f"SELECT {cols_sql} FROM group_msg_table WHERE {group_col}=? AND {pk_col} IN ({marks})",
+            (gid, *batch),
+        ))
+    return fp, len(rows) - before
+
+
+def _advance_hist_fp(
+    base: dict[str, Any] | None, mode: str, cap: int, rows: list[tuple[Any, ...]],
+) -> dict[str, Any]:
+    """Extend the source fingerprint from fetched rows. Local history survives QQ deletions."""
+    fp = dict(ver=HIST_FP_VERSION, mode=mode, cap=cap, cnt=0, minSeq=None, sumSeq=0, sumPk=0, sumPkMix=0)
+    if base is not None:
+        if base["cap"] == cap:
+            return base
+        fp.update(base, cap=cap)
+    for row in rows:
+        pk = row[0]
+        seq = row[2] if mode == "seq" else None
+        if mode == "seq":
+            if seq is None:
+                if base is not None:
+                    continue
+            elif seq >= cap or (base is not None and seq < base["cap"]):
+                continue
+            else:
+                fp["minSeq"] = seq if fp["minSeq"] is None else min(fp["minSeq"], seq)
+                fp["sumSeq"] += seq & MASK
+        elif mode == "legacy_ts":
+            ts = row[6]
+            if ts is None or ts >= cap or (base is not None and ts < base["cap"]):
+                continue
+        elif pk > cap or (base is not None and pk <= base["cap"]):
+            continue
+        fp["cnt"] += 1
+        low = pk & MASK
+        fp["sumPk"] += low
+        fp["sumPkMix"] += ((low * low) & MASK) + (pk >> 31)
+    return fp
+
+
 def sync_msg_db(
     src_msg: str,
     out_msg: str,
@@ -200,7 +314,6 @@ def sync_msg_db(
     # Read existing sync metadata WITHOUT creating an empty shell DB beforehand.
     # If this is the first sync and VFS fetch fails, no empty DB file is left on disk.
     prev_salt = ""
-    reset_reason = ""
     uid_map_src_sig = ""
     meta_by_gid: dict[int, dict[str, Any]] = {
         gid: {
@@ -210,6 +323,7 @@ def sync_msg_db(
             "row_count": 0,
             "seeded": False,
             "last_src_sig": "",
+            "hist_fp": None,
         }
         for gid in groups
     }
@@ -224,10 +338,7 @@ def sync_msg_db(
             if "wenyou_sync_kv" in tables:
                 prev_salt = get_kv(ro_conn, "wenyou_sync_kv", "src_salt_hex", "")
                 uid_map_src_sig = get_kv(ro_conn, "wenyou_sync_kv", "uid_map_src_sig", "")
-            if prev_salt and prev_salt != src_salt_hex:
-                reset_reason = "salt_changed"
-                uid_map_src_sig = ""
-            elif "wenyou_sync_meta" in tables:
+            if "wenyou_sync_meta" in tables:
                 for gid in groups:
                     row = ro_conn.execute(
                         "SELECT max_seq, max_rowid, max_ts, row_count, seeded, last_src_sig "
@@ -242,19 +353,22 @@ def sync_msg_db(
                             "row_count": int(row[3] or 0),
                             "seeded": bool(row[4]),
                             "last_src_sig": str(row[5] or ""),
+                            "hist_fp": _read_hist_fp(ro_conn, gid) if "wenyou_sync_kv" in tables else None,
                         }
         finally:
             ro_conn.close()
 
-    # Fast-path skip: if NOT force and every requested group is already seeded
-    # at this exact source DB + WAL signature (and UID map already initialized)
+    def needs_sync(gid: int, signature: str) -> bool:
+        # A pre-upgrade group must be checked once, even on an unchanged snapshot.
+        gm = meta_by_gid[gid]
+        return not gm["seeded"] or gm["hist_fp"] is None or gm["last_src_sig"] != signature
+
     if (
         not force
-        and not reset_reason
         and prev_salt == src_salt_hex
         and uid_map_src_sig != ""
         and (
-            (len(groups) > 0 and all(meta_by_gid[g]["seeded"] and meta_by_gid[g]["last_src_sig"] == src_sig for g in groups))
+            (len(groups) > 0 and not any(needs_sync(g, src_sig) for g in groups))
             or (len(groups) == 0 and uid_map_src_sig == src_sig)
         )
     ):
@@ -279,14 +393,13 @@ def sync_msg_db(
             "perGroup": {},
         }
 
-    # Determine which groups actually need syncing right now
-    groups_to_sync = [
-        g for g in groups
-        if force or not meta_by_gid[g]["seeded"] or meta_by_gid[g]["last_src_sig"] != src_sig
-    ]
-
     # Execute read-only VFS fetch with anti-torn-read retries BEFORE touching target DB
     def _vfs_fetch(src_conn: sqlite3.Connection, _enc_file) -> dict[str, Any]:
+        # The WAL can advance between stat and open, or between consistency retries.
+        snapshot = _enc_file.snapshot_meta()
+        attempt_sig = _snapshot_signature(snapshot["main"], snapshot["wal"])
+        attempt_reset = "salt_changed" if prev_salt and snapshot["saltHex"] != prev_salt else ""
+        groups_to_sync = [g for g in groups if force or attempt_reset or needs_sync(g, attempt_sig)]
         src_cols = {
             str(r[1]) for r in src_conn.execute('PRAGMA table_info("group_msg_table")')
         }
@@ -296,14 +409,17 @@ def sync_msg_db(
         has_40050 = "40050" in src_cols
         group_col = '"40027"' if has_40027 else '"40030"'
         pk_col = '"40001"' if "40001" in src_cols else "rowid"
+        mode = "seq" if has_40003 else "legacy_ts" if has_40050 else "legacy_rowid"
 
         fetched_by_gid: dict[int, list[tuple[Any, ...]]] = {}
         sync_kind_by_gid: dict[int, str] = {}
+        history_by_gid: dict[int, tuple[dict[str, Any], int]] = {}
         total_fetched = 0
 
         for gid in groups_to_sync:
             gm = meta_by_gid[gid]
-            if not force and gm["seeded"] and has_40027 and has_40003 and gm["max_seq"] > 0:
+            incremental = gm["seeded"] and not force and not attempt_reset
+            if incremental and has_40027 and has_40003 and gm["max_seq"] > 0:
                 rows = src_conn.execute(
                     f'SELECT {cols_sql} FROM group_msg_table '
                     f'WHERE "40027"=? AND "40003">=? '
@@ -331,7 +447,7 @@ def sync_msg_db(
                     seen_pks = {r[0] for r in rows}
                     rows = list(rows) + [r for r in local_rows if r[0] not in seen_pks]
                 sync_kind_by_gid[gid] = "incremental"
-            elif not force and gm["seeded"] and not has_40003 and has_40050 and gm["max_ts"] > 0:
+            elif incremental and mode == "legacy_ts" and gm["max_ts"] > 0:
                 ts_floor = max(0, gm["max_ts"] - 60)
                 rows = src_conn.execute(
                     f'SELECT {cols_sql} FROM group_msg_table '
@@ -340,7 +456,7 @@ def sync_msg_db(
                     (gid, ts_floor),
                 ).fetchall()
                 sync_kind_by_gid[gid] = "incremental_ts"
-            elif not force and gm["seeded"] and not has_40003 and gm["max_rowid"] > 0:
+            elif incremental and mode == "legacy_rowid" and gm["max_rowid"] > 0:
                 rows = src_conn.execute(
                     f"SELECT {cols_sql} FROM group_msg_table "
                     f"WHERE {group_col}=? AND {pk_col}>? ORDER BY {pk_col} ASC",
@@ -353,15 +469,19 @@ def sync_msg_db(
                     (gid,),
                 ).fetchall()
                 sync_kind_by_gid[gid] = "force_full" if force else "seed"
+            if sync_kind_by_gid[gid].startswith("incremental"):
+                history_by_gid[gid] = _backfill_history(
+                    src_conn, out_msg, gid, group_col, pk_col, cols_sql, mode, gm, rows
+                )
             fetched_by_gid[gid] = rows
             total_fetched += len(rows)
 
         uid_rows: list[tuple[str, str]] | None = None
         need_uid_sync = (
             force
+            or bool(attempt_reset)
             or uid_map_src_sig == ""
-            or (total_fetched > 0 and uid_map_src_sig != src_sig)
-            or (len(groups_to_sync) == 0 and uid_map_src_sig != src_sig)
+            or ((total_fetched > 0 or not groups_to_sync) and uid_map_src_sig != attempt_sig)
         )
         if need_uid_sync:
             has_uid_tbl = src_conn.execute(
@@ -382,6 +502,10 @@ def sync_msg_db(
                     ]
 
         return {
+            "groups_to_sync": groups_to_sync,
+            "reset_reason": attempt_reset,
+            "history_mode": mode,
+            "history_by_gid": history_by_gid,
             "fetched_by_gid": fetched_by_gid,
             "sync_kind_by_gid": sync_kind_by_gid,
             "uid_rows": uid_rows,
@@ -398,10 +522,10 @@ def sync_msg_db(
     # Build actual snapshot signature from the consistent VFS read
     snap_main = vfs_meta["main"]
     snap_wal = vfs_meta["wal"]
-    actual_src_sig = (
-        f"True:{snap_main['size']}:{snap_main['mtimeNs']}|"
-        f"{snap_wal['exists']}:{snap_wal['size']}:{snap_wal['mtimeNs']}"
-    )
+    actual_src_sig = _snapshot_signature(snap_main, snap_wal)
+    groups_to_sync = payload["groups_to_sync"]
+    reset_reason = payload["reset_reason"]
+    mode = payload["history_mode"]
 
     now_str = cst_now_str()
     per_group_report: dict[str, Any] = {}
@@ -418,12 +542,22 @@ def sync_msg_db(
                 out_conn.execute("DELETE FROM nt_uid_mapping_table")
                 out_conn.execute("DELETE FROM wenyou_sync_meta")
                 out_conn.execute("DELETE FROM wenyou_sync_kv")
+                out_conn.execute("DELETE FROM wenyou_backfill")
             for gid in groups_to_sync:
                 rows = payload["fetched_by_gid"][gid]
                 kind = payload["sync_kind_by_gid"][gid]
                 total_fetched_rows += len(rows)
 
-                prev_count = 0 if reset_reason else meta_by_gid[gid]["row_count"]
+                gm = meta_by_gid[gid]
+                prev_count = 0 if reset_reason else gm["row_count"]
+                if gm["seeded"] and not reset_reason:
+                    # Shared cache, independent campaigns. Record newly seen messages behind
+                    # a possible (ts, rowid) cursor before replacing any rows, atomically.
+                    out_conn.executemany(
+                        'INSERT INTO wenyou_backfill(gid, pk) SELECT ?, ? WHERE NOT EXISTS '
+                        '(SELECT 1 FROM group_msg_table WHERE "40001"=? AND "40027"=?)',
+                        ((gid, r[0], r[0], gid) for r in rows if r[6] is not None and r[6] <= gm["max_ts"]),
+                    )
                 if kind == "force_full":
                     out_conn.execute(
                         'DELETE FROM group_msg_table WHERE "40027"=? OR "40030"=?',
@@ -452,6 +586,11 @@ def sync_msg_db(
                 delta = max(0, row_count - prev_count)
                 total_new_rows += delta
 
+                base_fp, backfilled = payload["history_by_gid"].get(gid, (None, 0))
+                cap = _history_cap(mode, max_seq, max_ts, max_rowid)
+                hist_fp = _advance_hist_fp(base_fp, mode, cap, rows)
+                set_kv(out_conn, "wenyou_sync_kv", f"hist_fp:{gid}", json.dumps(hist_fp, separators=(",", ":")))
+
                 out_conn.execute(
                     "INSERT OR REPLACE INTO wenyou_sync_meta "
                     "(gid, max_seq, max_rowid, max_ts, row_count, seeded, last_src_sig, last_sync_at) "
@@ -462,6 +601,7 @@ def sync_msg_db(
                     "kind": kind,
                     "fetched": len(rows),
                     "newRows": delta,
+                    "backfilledRows": backfilled,
                     "totalRows": row_count,
                     "maxSeq": max_seq,
                 }
@@ -481,6 +621,9 @@ def sync_msg_db(
 
             set_kv(out_conn, "wenyou_sync_kv", "src_path", os.path.abspath(src_msg))
             set_kv(out_conn, "wenyou_sync_kv", "src_salt_hex", vfs_meta["saltHex"])
+            out_conn.execute(
+                "INSERT OR IGNORE INTO wenyou_sync_kv(key,value) VALUES ('backfill_epoch', hex(randomblob(8)))"
+            )
             set_kv(out_conn, "wenyou_sync_kv", "last_sync_at", now_str)
 
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
