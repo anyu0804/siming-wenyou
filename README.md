@@ -3,8 +3,8 @@
 </p>
 <h1 align="center">Siming Wenyou (司命·文游)</h1>
 <p align="center">
-  Standalone desktop Agent workbench for grand-strategy text roleplay, alternate-history campaigns, and tabletop GMs / advisors.<br>
-  Combines autonomous campaign archive maintenance, an offline Pixi tactical sandbox, natural-paragraph Songti <code>.docx</code> policy drafting, and three-tier group-chat memory.
+  A desktop workbench for grand-strategy text roleplay and alternate-history campaigns.<br>
+  Import group chats, run the map, draft policy documents, and still know what actually happened forty turns later.
 </p>
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/anyu0804/siming-wenyou?style=flat-square" alt="License"></a>
@@ -21,51 +21,84 @@
 
 ---
 
-## Why Siming (司命)?
+## Why Siming
 
-Long-running grand-strategy text roleplay and alternate-history campaigns typically suffer from two extremes: purely manual spreadsheets and static paint maps collapse under ledger fatigue and timeline contradictions after dozens of turns, while unguarded LLM chat readily loses track of prior rulings, invents troop counts, or drifts away from campaign records.
+The hard part of a long campaign isn't writing the setting. It's keeping the books.
 
-**Siming (司命)** builds upon the open-source [`Jaxton07/percho`](https://github.com/Jaxton07/percho) (MIT) desktop foundation and [`@earendil-works/pi-coding-agent`](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) (Pi SDK), anchoring every campaign in a deterministic local file Vault:
+Forty turns in, nobody remembers which policy took effect or which battle report was final, and checking means scrolling through weeks of group chat. Dump the whole chat into an LLM and it will happily treat a draft as a ruling, or mix up events from different turns.
 
-- **Autonomous Campaign Archive & Read-Only Lore/Chronicle Browser**: The Agent reads and maintains campaign dossiers (`01-设定与国力实册/`, `04-编年史与条约/`, `manifest.json`) while ingesting group chats and decrees, tagging key facts with clickable `[sourceId]` citations. The right-hand workbench provides a dedicated read-only **Lore & Chronicles (`设定与编年史`)** viewer for quick reference alongside chat.
-- **Built-in Offline Pixi Strategic Sandbox & FMG `.map` Parser**: Served offline via the privileged `wenyou-sandbox://` protocol (and compatible with `http(s)` local/LAN hosts) with workspace-hash-isolated IndexedDB storage so multiple campaign worlds never cross-contaminate. Parses FMG v1.108 / 1.139 / 1.154 `.map` files (including multiline `<svg>` and elevation rows) as well as static image hex-grid theaters; supports state/province brushing synced to burg ownership, ORBAT unit trees with double-count protection, battle deployment, independent field-battle snapshots, and side-by-side / curtain atlas comparison.
-- **Natural-Paragraph Songti `.docx` Policy Desk**: Bundled writing guidance helps the Agent draft plain, natural-paragraph strategic decrees free of bloated markdown tables. Generates clean, centered-title, natively numbered Songti `.docx` files via an in-house zero-dependency OpenXML builder (blank author metadata by default, with optional `author` override) and previews archived policies directly inside the Policy Desk panel.
-- **Windows Zero-Copy Read-Only NTQQ VFS + Cross-Platform Offline Chat Ingest**:
-  - **Windows (NTQQ 9.9+)**: Ships a zero-dependency page-level read-only SQLCipher VFS (accelerated via Win32 CNG `bcrypt.dll`) plus one-click key extraction that **never locks or mutates** QQ's encrypted source databases; auto-discovers non-C-drive QQ data directories (D:/E: etc.) or drills down from any manually picked folder, handling dual-range `rowid` fallback scans, self-sent messages (`40030=0`), and up to 20,000-message rumor traceability;
-  - **Legacy PC QQ / TIM (`Msg3.0.db`) & macOS / Linux**: No key extraction needed—export group chat `.txt` / `.json` logs into `00-群聊收集/` for zero-token offline ingestion with automatic GBK / UTF-8 / UTF-16 encoding detection (macOS / Linux power users with `key_map.json` can also use native CommonCrypto / OpenSSL read-only VFS);
-  - All platforms share the **L0 raw evidence & incremental dual cursors → L1 three-section situation briefings & rolling ledger (`[未定案草案]` draft markers) → L2 world dossiers & chronicles** three-tier memory architecture with one-click source-context lookup.
-- **BYOK / OAuth Subscriptions / MCP Multi-Channel Engine**: Inherits the Pi SDK & Percho runtime—BYOK API keys (Anthropic, OpenAI, Gemini, DeepSeek, etc.), custom base-URL relay gateways, in-app OAuth subscription sign-in, MCP server integration, user-defined `.md` subagents, and context evaporation. User data stays compatible under `~/.wenyou-pro/agent/`.
+Siming keeps each campaign as local files. The setting dossier, the map state and the policy documents all live in one world folder. When you see a key fact, click its source and you're back at the original chat message.
+
+Website (Chinese): <https://anyu0804.cv/>
+
+## What it does
+
+### Chat archive with sources
+
+Import group chat logs and Siming builds a setting dossier and a chronicle. Key events carry a source ID; click it to see the original message with a few lines of context. If one group has run several campaigns, each gets its own archive.
+
+- On Windows with the new desktop QQ (9.9+), Siming syncs read-only from the local client and never modifies QQ's data.
+- With legacy QQ, TIM, macOS or Linux, import chat logs you've already exported (`.txt` / `.json`). Importing doesn't spend any model tokens.
+
+### Offline strategy map
+
+The map works without internet. Import an Azgaar `.map` file, or lay a hex grid over any image. Repaint a state and its cities change owner with it; drag a slider to compare two map snapshots.
+
+### Policy desk
+
+Draft policies in plain paragraphs, preview them on a paper-style page, and export a numbered Songti Word document (`.docx`).
+
+### Bring your own model
+
+Use DeepSeek, OpenAI, Gemini, Anthropic and others, a compatible relay URL, or a supported subscription sign-in, plus MCP tools. Your archive stays on your machine; when you call a cloud model, the content for that task is sent to the provider you picked.
+
+## How chat becomes chronicle
+
+Settled facts and open proposals are stored separately, so you can tell them apart when you go back to check.
+
+| Layer | What it holds | What it's for |
+| --- | --- | --- |
+| L0 Raw evidence | Original chat messages, plus where reading last stopped | The next sync picks up from there |
+| L1 Situation briefs | Recent changes, logged turn by turn | Unsettled proposals are marked as drafts |
+| L2 Setting & chronicle | Confirmed rulings | Check this before the next turn or the next policy |
 
 ---
 
-## Download & Installation
+## Download
 
-Prebuilt **Windows (x64)** and **macOS (Apple Silicon / Intel)** packages and checksums are published automatically on [GitHub Releases](https://github.com/anyu0804/siming-wenyou/releases) (maintained by **安钰**, each release ships with `SHA256SUMS` verification manifests). **Linux (x64 `.AppImage`)** is supported via on-demand source packaging and verification using the repository's release toolchain.
+Installers are on [GitHub Releases](https://github.com/anyu0804/siming-wenyou/releases), each with a `SHA256SUMS` file. Windows and macOS builds need no separate Python or Git; Linux currently has to be built from source.
 
-| Platform | Artifact Naming | Distribution | Notes |
-| --- | --- | --- | --- |
-| Windows (x64 Installer) | `Siming-Setup-<version>-x64.exe` | GitHub Releases (prebuilt) | NSIS wizard installer with desktop shortcut 「司命」 and bundled embedded Python + NTQQ read-only VFS |
-| Windows (x64 Portable) | `Siming-Portable-<version>-x64.zip` | GitHub Releases (prebuilt) | Extract completely to a regular folder first, then launch `Siming.exe` |
-| macOS (Apple Silicon M1–M4) | `Siming-<version>-mac-arm64.dmg` | GitHub Releases (prebuilt) | `.zip` archive also provided; offline chat import recommended |
-| macOS (Intel) | `Siming-<version>-mac-x64.dmg` | GitHub Releases (prebuilt) | `.zip` archive also provided; offline chat import recommended |
-| Linux (x64) | `Siming-<version>-linux-x86_64.AppImage` | On-demand source build | Not auto-published to Releases; build & verify locally via `node scripts/wenyou-release/build-installer.mjs --platform linux` and `verify-package.mjs --platform linux` (Ubuntu 22.04+/24.04+ requires `libfuse2`) |
+| System | File | Notes |
+| --- | --- | --- |
+| Windows x64 | `Siming-Setup-<version>-x64.exe` | Installer, adds a 「司命」 desktop shortcut |
+| Windows x64 | `Siming-Portable-<version>-x64.zip` | Portable; extract fully, then run `Siming.exe` (not from inside the archive) |
+| macOS (Apple Silicon) | `Siming-<version>-mac-arm64.dmg` | |
+| macOS (Intel) | `Siming-<version>-mac-x64.dmg` | |
+| Linux x64 | Build your own `.AppImage` | `node scripts/wenyou-release/build-installer.mjs --platform linux`; Ubuntu 22.04+ needs `libfuse2` |
 
-> **First-Launch Gatekeeper / SmartScreen Notes (Offline-First)**
->
-> - **macOS (ad-hoc signed, un-notarized)**: After dragging `Siming.app` to `/Applications`, if Gatekeeper blocks the first launch, go to **System Settings → Privacy & Security** and click **Open Anyway**, or clear the quarantine attribute in Terminal:
->   ```bash
->   xattr -cr "/Applications/Siming.app"
->   ```
-> - **Windows**: Click **More info → Run anyway** if Windows SmartScreen prompts on first launch. For the Portable `.zip`, always extract all files to a normal folder before running `Siming.exe`.
-> - **Linux (self-built AppImage)**: Run `chmod +x Siming-<version>-linux-x86_64.AppImage` before executing.
-> - Standalone builds stay offline-first by default; download Windows/macOS upgrades from [Releases](https://github.com/anyu0804/siming-wenyou/releases) and verify `SHA256SUMS`.
+## FAQ
 
-### Beginner Tips & Runtime Environment Notes (No Python or Git Required)
+**Do I need Python or Git?**
+No. Chat sync, the map and Word export work out of the box. You only need Git for the branch switcher in the bottom-left corner or to build from source.
 
-- **No Python or Git required**: Windows Installer & Portable builds work out of the box—everyday gameplay, local read-only NTQQ group-chat sync, Songti `.docx` policy drafting, and the offline Pixi strategic sandbox require **neither Python nor Git** (the default Light Mode also never downloads external CLI search binaries over the network). Git is only needed if you use the bottom-left **Git branch switcher** or build from source.
-- **Extract Portable `.zip` before running**: Always unzip `Siming-Portable-<version>-x64.zip` to a regular folder (e.g. `D:\司命\`) before double-clicking `Siming.exe`; never launch directly from inside an archive viewer.
-- **Legacy PC QQ / TIM (`Msg3.0.db`) & non-C-drive QQ folders**: One-click key extraction targets modern NTQQ (9.9+) and auto-detects QQ data directories moved to D:/E: drives or lets you pick any parent folder. If you use legacy PC QQ or TIM (`Msg3.0.db` / `Msg2.0.db`), simply export group chat `.txt` logs from QQ's Message Manager into `00-群聊收集/` (auto-detects GBK / UTF-8 / UTF-16 with zero-token ingestion).
-- **Antivirus / Admin / VC++ runtime**: Whitelist `qq_dump_db.exe` if antivirus quarantines it; if QQ runs as Administrator, run `Siming.exe` once as Administrator to extract the key; on stripped Windows builds missing `msvcp140.dll`, install Microsoft Visual C++ 2015-2022 Redistributable (x64).
+**Does syncing change my QQ data?**
+No. On Windows, sync only reads the local records and never writes to QQ's database. If old messages are only on your phone, use QQ's backup and restore to get them onto the PC first.
+
+**My QQ data isn't on the C: drive.**
+Siming looks for QQ folders moved to D:, E: and so on, or you can pick the folder yourself.
+
+**Windows security warning or antivirus false positive?**
+Make sure the installer came from this repo's Releases page and matches `SHA256SUMS`. If it matches and is still blocked, post a screenshot and the version in [Issues](https://github.com/anyu0804/siming-wenyou/issues). For SmartScreen, click "More info → Run anyway". If QQ runs as Administrator, run `Siming.exe` as Administrator for the first sync. If `msvcp140.dll` is missing, install the Microsoft Visual C++ 2015–2022 Redistributable (x64).
+
+**macOS says the app can't be verified or is damaged?**
+It isn't notarized yet. After dragging Siming into Applications, go to System Settings → Privacy & Security and click "Open Anyway", or run:
+
+```bash
+xattr -cr "/Applications/Siming.app"
+```
+
+**Is it free?**
+Siming is MIT-licensed and the software costs nothing. Model calls are billed by whichever API provider or subscription you connect.
 
 ---
 

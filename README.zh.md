@@ -3,8 +3,8 @@
 </p>
 <h1 align="center">司命·文游（Siming Wenyou）</h1>
 <p align="center">
-  面向国策推演、历史架空与跑团主持 / 参谋的独立桌面 Agent 工作台。<br>
-  将多群抓取建档、内置离线 Pixi 动态沙盘、宋体自然段原生国策书案与三层记忆融为一体。
+  给国策推演和架空文游做的桌面工作台。<br>
+  导入群聊、推演沙盘、起草国策，打到几十回合照样有账可查。
 </p>
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/anyu0804/siming-wenyou?style=flat-square" alt="License"></a>
@@ -21,51 +21,84 @@
 
 ---
 
-## 为什么做「司命（Siming）」？
+## 为什么做司命
 
-长周期国策推演与架空历史文游常常陷入两难：纯手工维护 Word/表格与静态涂色图，几十回合后极易因查旧账过劳与时间线穿帮崩局；直接用裸大模型聊天，又容易遗忘前轮裁定、凭空造兵或与真实群聊史料脱节。
+推演最难的不是写设定，是记账。
 
-**司命（Siming）** 在 [`Jaxton07/percho`](https://github.com/Jaxton07/percho)（MIT 开源底座）与 [`@earendil-works/pi-coding-agent`](https://www.npmjs.com/package/@earendil-works/pi-coding-agent)（Pi SDK）之上深度重构，以本地文件 Vault 为确定性真相源，将多群史料、国策起草与动态沙盘汇入同一工作台：
+一局打上几十回合，哪条国策生了效，哪份战报才是定案，往往得翻半天群聊才能对上。一股脑把群聊丢给大模型，它也会把草案当定案、把不同回合的事混在一起。
 
-- **抓群直建档案与设定/编年史只读速览**：Agent 拉取群聊与国策记录后可直接读写维护 `01-设定与国力实册/`、`04-编年史与条约/` 与 `manifest.json`，关键史实附带可点击 `[sourceId]` 溯源；右侧工作台提供「设定与编年史」只读速览页签，对话同时随时核查档案正文。
-- **内置离线 Pixi 动态推演沙盘与 FMG `.map` 解析**：通过 `wenyou-sandbox://` 特权协议（亦兼容本机与局域网 `http(s)` 宿主源）零外网直载 Pixi.js 8 沙盘，按工作区哈希物理隔离 IndexedDB 彻底杜绝多世界串档；兼容 FMG v1.108 / 1.139 / 1.154 `.map`（含多行 `<svg>` 与高程行）及静态图片六角格建区，支持政权/省份涂刷联动城池归属、ORBAT 编队树、兵力防双算统计、团级战役展开与独立野战窗口、以及双期态势图单图/双屏/卷帘对比。
-- **手写自然段宋体原生 `.docx` 国策书案**：随包写作规范引导 Agent 输出平实自然段国策书案；通过零外部依赖原生 OpenXML 生成器直接输出居中标题、标准宋体自然段与原生编号的 `.docx` 文档（默认文档作者留空，支持按需传入 `author`），右侧国策书案面板提供宋体纸面只读预览与 `.docx` 另存为。
-- **Windows NTQQ 零拷贝只读 VFS + 全平台离线群聊导入**：
-  - **Windows（新版 NTQQ 9.9+）**：内置零第三方依赖的页级只读 SQLCipher VFS（Win32 CNG `bcrypt.dll` 硬件加速）与一键密钥提取，**绝不锁死、绝不修改** QQ 加密源库；支持自动发现迁往 D/E 盘等非 C 盘的 QQ 聊天目录及手选任意层级文件夹自动下钻定位，完整兼容双号段 `rowid` 损坏降级、本机发言（`40030=0`）读取与最高 20,000 条/群长程传话溯源；
-  - **老版 PC QQ / TIM（`Msg3.0.db`）与 macOS / Linux**：无需提取密钥，直接将 QQ「消息管理器」导出的 `.txt` / `.json` 聊天记录放入世界目录 `00-群聊收集/` 即可离线解析入库（自动识别 GBK / UTF-8 / UTF-16 编码零乱码，0 Token 入库；macOS / Linux 高级用户亦可导入 `key_map.json` 启用原生 CommonCrypto / OpenSSL 只读 VFS）；
-  - 全平台共享 **L0 原始证据库 + 增量双游标防重报 → L1 三段式局势简报与跨群滚动台账（未定案草案标注 `[未定案草案]`）→ L2 设定实册与编年史**三层记忆架构，支持原文上下文一键溯源。
-- **BYOK / OAuth 订阅 / MCP 多通道引擎**：继承 Pi SDK 与 Percho 底座的实用能力——支持 Anthropic、OpenAI、Gemini、DeepSeek 等 API Key（BYOK）、自定义中转站 Base URL、应用内 OAuth 订阅登录、MCP 工具扩展、用户自定义 `.md` 子代理与上下文蒸发；独立用户数据沿用 `~/.wenyou-pro/agent/` 目录确保升级零数据丢失。
+司命把每局推演的记录存成本地文件。设定实册、沙盘态势和国策文书共用同一个世界目录。看到关键史实，点出处就能回到群聊原文。
+
+官网：<https://anyu0804.cv/>
+
+## 能做什么
+
+### 群聊归档与溯源
+
+导入群聊记录，整理出设定实册与编年史。关键事件附有出处编号，点一下就能回到原话，连前后几句一起核对。同一个群开过多个本，也可以分开建档。
+
+- Windows 新版电脑 QQ（9.9+）可以从本机只读同步，不修改 QQ 原数据。
+- 老版 QQ、TIM 或 macOS / Linux 用户，可以导入手头已导出的群聊文件（`.txt` / `.json`），导入本身不花模型额度。
+
+### 离线战略沙盘
+
+断网也能看地图。可以导入 Azgaar 的 `.map` 文件，也可以在现成图片上铺六角格。改政权涂色时，城池归属会跟着更新；两期地图还能拉卷帘对照。
+
+### 宋体国策书案
+
+用自然段起草国策，在右侧看纸面预览，满意就导出成宋体、自动编号的 Word 文档（`.docx`）。
+
+### 自选模型与扩展
+
+可以接 DeepSeek、OpenAI、Gemini、Anthropic 等模型，也能填兼容的中转地址或按支持情况登录订阅，还能挂 MCP 工具。档案保存在本机；调用云模型时，本次任务用到的内容会发给你选的服务商。
+
+## 群聊里的话，怎么写进编年史
+
+已经定案的史实和还在讨论的草案分开存，回头查账时一眼能分清。
+
+| 层 | 存什么 | 用来干嘛 |
+| --- | --- | --- |
+| L0 原始证据 | 群聊原文，记住上次读到哪里 | 下次同步从上次的位置接着读 |
+| L1 局势简报 | 近期变化，按回合接着记 | 没拍板的提案标为「未定案草案」 |
+| L2 设定与编年 | 已确认的裁定 | 下回合开打或起草国策前先查这份底账 |
 
 ---
 
 ## 下载与安装
 
-GitHub [Releases](https://github.com/anyu0804/siming-wenyou/releases) 自动预编译并发布 **Windows (x64)** 与 **macOS (Apple Silicon / Intel)** 安装包及校验清单（维护者：**安钰**，每次发布均附带 `SHA256SUMS` 校验清单）；**Linux (x64 `.AppImage`)** 支持通过仓库内置打包配置按需从源码构建与验包。
+安装包放在 [GitHub Releases](https://github.com/anyu0804/siming-wenyou/releases)，每个版本都附 `SHA256SUMS` 校验文件。Windows 和 macOS 有现成安装包，不用另外装 Python 或 Git；Linux 目前需要从源码打包。
 
-| 平台 | 分发产物命名 | 发布方式 | 说明 |
-| --- | --- | --- | --- |
-| Windows (x64 安装版) | `Siming-Setup-<version>-x64.exe` | GitHub Releases 自动预编译 | NSIS 向导安装器，自动创建桌面「司命」快捷方式，内置嵌入式 Python 与 NTQQ 只读 VFS |
-| Windows (x64 绿色便携版) | `Siming-Portable-<version>-x64.zip` | GitHub Releases 自动预编译 | 请先完整解压到普通文件夹，再双击 `Siming.exe` 运行 |
-| macOS (Apple Silicon M1–M4) | `Siming-<version>-mac-arm64.dmg` | GitHub Releases 自动预编译 | 同时提供 `.zip` 归档；推荐离线导入群聊 |
-| macOS (Intel) | `Siming-<version>-mac-x64.dmg` | GitHub Releases 自动预编译 | 同时提供 `.zip` 归档；推荐离线导入群聊 |
-| Linux (x64) | `Siming-<version>-linux-x86_64.AppImage` | 仓库按需源码构建验证 | GitHub Releases 默认不附带；可在 Linux 宿主机执行 `node scripts/wenyou-release/build-installer.mjs --platform linux` 与 `verify-package.mjs --platform linux` 构建并验包（Ubuntu 22.04+/24.04+ 需 `libfuse2`） |
+| 系统 | 下载什么 | 说明 |
+| --- | --- | --- |
+| Windows 64 位 | `Siming-Setup-<版本>-x64.exe` | 安装版，装完桌面有「司命」快捷方式 |
+| Windows 64 位 | `Siming-Portable-<版本>-x64.zip` | 便携版，先完整解压再双击 `Siming.exe`，别在压缩包里直接运行 |
+| macOS（M 系列芯片） | `Siming-<版本>-mac-arm64.dmg` | |
+| macOS（英特尔芯片） | `Siming-<版本>-mac-x64.dmg` | |
+| Linux x64 | 自行打包 `.AppImage` | 运行 `node scripts/wenyou-release/build-installer.mjs --platform linux`，Ubuntu 22.04 及以后需先装 `libfuse2` |
 
-> **首次启动放行指引（离线优先）**
->
-> - **macOS（ad-hoc 临时签名，未走 Apple 公证）**：将 `Siming.app` 拖入「应用程序」后，首次打开若被 Gatekeeper 拦截，请在 **系统设置 → 隐私与安全性 → 安全性** 点击**「仍要打开」**，或在终端执行：
->   ```bash
->   xattr -cr "/Applications/Siming.app"
->   ```
-> - **Windows**：若出现 SmartScreen 提示，点击**「更多信息」→「仍要运行」**即可；绿色便携包请务必先完整解压再双击 `Siming.exe`，切勿在压缩软件内直接双击。
-> - **Linux（按需自建 AppImage）**：首次运行前执行 `chmod +x Siming-<version>-linux-x86_64.AppImage`。
-> - 独立分发包默认离线优先，Windows / macOS 升级可直接前往 [Releases](https://github.com/anyu0804/siming-wenyou/releases) 下载新版并核对 `SHA256SUMS`。
+## 常见问题
 
-### 小白防踩坑与运行环境须知（免装 Python / 免装 Git）
+**需要自己装 Python 或 Git 吗？**
+不用。抓群、用沙盘和导出国策 Word 都开箱即用。只有要用左下角的 Git 分支切换，或者自己拉源码改代码时，才需要装 Git。
 
-- **免装 Python / 免装 Git**：Windows 安装版与绿色便携版开箱即用，日常游玩、本机 QQ 只读抓群、生成宋体国策 `.docx` 与使用离线动态沙盘，**均无需安装 Python，也无需安装 Git**（默认轻量省流模式亦不联网拉取外部命令行搜索组件，无代理网络环境同样流畅运行）。仅使用左下角**「Git 分支切换」**或源码二次开发时才需安装 Git。
-- **绿色便携包先解压再运行**：下载 `Siming-Portable-<version>-x64.zip` 后请先完整解压到普通磁盘目录（如 `D:\司命\`），再双击 `Siming.exe`。
-- **老版 PC QQ / TIM 与非 C 盘 QQ 目录**：「一键提取密钥」仅适用于新版 NT 架构电脑版 QQ（9.9+），已支持自动探测迁移到 D/E 盘的数据目录及手选任意层级文件夹下钻定位；若使用老版架构 QQ / TIM（本地库为 `Msg3.0.db` / `Msg2.0.db`），直接在 QQ「消息管理器」右键群聊导出 `.txt` 放入世界目录 `00-群聊收集/` 即可（支持 GBK / UTF-8 / UTF-16 自动识别，0 Token 入库）。
-- **杀软误报 / 管理员权限 / 缺运行库**：若杀软误隔离 `qq_dump_db.exe` 请在隔离区恢复并加白；若 QQ 以「管理员身份」运行，提取密钥时右键 `Siming.exe` 选「以管理员身份运行」提取一次即可；极少数精简版 Windows 若报缺 `msvcp140.dll`，安装微软官方 Visual C++ 2015-2022 Redistributable (x64) 即可。
+**同步群聊会改动 QQ 原记录吗？**
+不会。Windows 新版 QQ 的同步只读取本机已有记录，不往 QQ 数据库写入。如果旧消息只在手机里，先用 QQ 的备份与恢复把记录同步到电脑，再回司命同步。
+
+**QQ 数据不在 C 盘怎么办？**
+司命会自动找迁到 D 盘、E 盘的 QQ 目录，也可以手动选文件夹。
+
+**Windows 弹安全警告，或者杀软误报？**
+先确认安装包来自本仓库的 Releases 页，再用 `SHA256SUMS` 核对。校验一致但仍被拦，可以把提示截图和版本号发到 [Issues](https://github.com/anyu0804/siming-wenyou/issues)。SmartScreen 弹窗点「更多信息 → 仍要运行」。QQ 如果是以管理员身份运行的，第一次同步时也右键 `Siming.exe` 以管理员身份运行一次。提示缺 `msvcp140.dll` 时，装微软官方 Visual C++ 2015–2022 运行库（x64）。
+
+**macOS 提示「无法验证开发者」或「已损坏」？**
+目前还没走 Apple 公证。把 Siming 拖进「应用程序」后，去「系统设置 → 隐私与安全性」点「仍要打开」。习惯用终端的话：
+
+```bash
+xattr -cr "/Applications/Siming.app"
+```
+
+**软件收费吗？**
+司命按 MIT 协议开源，软件本身不收费。调用大模型时，按你接的 API 服务商或订阅平台自己计费。
 
 ---
 
