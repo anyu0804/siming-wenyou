@@ -13,7 +13,8 @@ vi.mock("../../api", () => ({
 }));
 
 import { useWenyouCanvasStore } from "../../stores/wenyou-canvas";
-import { BriefingPanel, isLikelySourceId, parseSourceLinkSegments } from "./BriefingPanel";
+import { BriefingPanel } from "./BriefingPanel";
+import { isLikelySourceId, parseSourceLinkSegments } from "./SourceNotes";
 
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
@@ -29,11 +30,6 @@ function resetStore(): void {
 	});
 }
 
-function findButtonByText(text: string): HTMLButtonElement | null {
-	const buttons = Array.from(document.querySelectorAll("button"));
-	return buttons.find((btn) => (btn.textContent ?? "").trim() === text) ?? null;
-}
-
 afterEach(() => {
 	if (root) {
 		act(() => root!.unmount());
@@ -44,7 +40,7 @@ afterEach(() => {
 	resetStore();
 });
 
-describe("BriefingPanel [sourceId] 溯源胶囊识别与台账数值明细", () => {
+describe("BriefingPanel [sourceId] 出处脚注识别与台账数值明细", () => {
 	it("识别离线导入群号、group-main、英文 slug、中文群名、碰撞序号后缀与 NTQQ/旧前缀 sourceId", () => {
 		for (const id of [
 			"123456789-a1b2c3d4",
@@ -173,124 +169,60 @@ describe("BriefingPanel [sourceId] 溯源胶囊识别与台账数值明细", () 
 	});
 });
 
-describe("BriefingPanel 待裁定醒目公告条", () => {
-	function renderPanel(): void {
+it("全文脚注按首现编号，行内与结构化出处去重，点击仍传递原始出处", () => {
+	const first = "group-main-1001-4302cca8";
+	const second = "source-unknown";
+	const open = vi.spyOn(useWenyouCanvasStore.getState(), "openSourceContext").mockResolvedValue();
+	try {
+		const overview: WenyouWorkspaceOverview = {
+			cwd: "/mock-campaign",
+			initialized: true,
+			worldTitle: "民国推演",
+			worldId: "roc",
+			cursors: [],
+			totalEvidenceCount: 1,
+			unreportedCount: 0,
+			briefings: [
+				{
+					id: "briefing-001",
+					title: "南岸攻势",
+					turnLabel: "民国25年秋",
+					createdAt: "2026-12-01T00:00:00.000Z",
+					headline: `守军已撤[${first}]。`,
+					progressItems: [
+						{
+							title: "渡江",
+							status: "pending_roll",
+							detail: `已移师南岸[${first}]`,
+							sourceRefs: [first, second, second],
+						},
+					],
+					diplomacySummary: "暂无",
+					intelChecks: [],
+					strategicJudgment: `核实消息[${second}]`,
+					coveredSourceIds: [first, second],
+					markdownPath: "",
+					jsonPath: "",
+				},
+			],
+			rollingLedger: [],
+			policies: [],
+			maps: [],
+			canonDocs: [],
+		};
+		useWenyouCanvasStore.setState({ cwd: overview.cwd, overview, briefingSubView: "briefing" });
 		container = document.createElement("div");
 		document.body.appendChild(container);
 		root = createRoot(container);
-		act(() => {
-			root!.render(createElement(BriefingPanel));
-		});
+		act(() => root!.render(createElement(BriefingPanel)));
+		const notes = [...container.querySelectorAll<HTMLButtonElement>("sup button")];
+		expect(notes.map((button) => button.textContent)).toEqual(["1", "1", "2", "2"]);
+		expect(container.textContent).not.toContain(first);
+		expect(container.textContent).toContain("待掷骰");
+		expect(container.querySelector("details:not([open])")?.textContent).toContain("briefing-001");
+		act(() => notes[2]!.click());
+		expect(open).toHaveBeenCalledWith(second);
+	} finally {
+		open.mockRestore();
 	}
-
-	function makeOverview(pendingRulings: WenyouWorkspaceOverview["pendingRulings"]): void {
-		useWenyouCanvasStore.setState({
-			cwd: "/mock-campaign",
-			briefingSubView: "briefing",
-			overview: {
-				cwd: "/mock-campaign",
-				initialized: true,
-				worldTitle: "民国推演",
-				worldId: "roc",
-				currentEra: "民国25年秋",
-				cursors: [],
-				totalEvidenceCount: 0,
-				unreportedCount: 0,
-				briefings: [],
-				rollingLedger: [],
-				pendingRulings,
-				policies: [],
-				maps: [],
-				canonDocs: [],
-			},
-		});
-	}
-
-	it("pending > 0 时醒目渲染琥珀公告条与最新标题预览，点击打开待裁定信箱", () => {
-		makeOverview([
-			{
-				id: "briefing-progress:briefing-001:1",
-				origin: "briefing_progress",
-				originLabel: "待掷骰",
-				title: "南岸攻势侦察检定",
-				detail: "等待掷骰",
-				turnLabel: "民国25年秋",
-				sourceRefs: ["dice-r1"],
-				createdAt: "2026-12-01T00:00:00.000Z",
-				status: "pending",
-			},
-			{
-				id: "briefing-intel:briefing-001:0",
-				origin: "briefing_intel",
-				originLabel: "未定案草案",
-				title: "西凉密使到访",
-				detail: "仅小群转述",
-				sourceRefs: [],
-				createdAt: "2026-11-01T00:00:00.000Z",
-				status: "pending",
-			},
-			{
-				id: "ledger:ledger-aaa11111",
-				origin: "ledger_draft",
-				originLabel: "台账草案",
-				title: "夜袭方案",
-				detail: "夜袭方案",
-				sourceRefs: [],
-				createdAt: "2026-10-01T00:00:00.000Z",
-				status: "resolved",
-				resolutionNote: "已裁定",
-				resolvedAt: "2026-11-02T00:00:00.000Z",
-			},
-		]);
-		renderPanel();
-
-		const text = container!.textContent ?? "";
-		expect(text).toContain("有 2 条待裁定事项待确认");
-		// 最新 1 条 pending 预览（createdAt 降序第一条）
-		expect(text).toContain("南岸攻势侦察检定");
-		// 已裁定历史不计入公告条
-		expect(text).not.toContain("有 3 条待裁定事项待确认");
-
-		const openButton = findButtonByText("查看待裁定信箱");
-		expect(openButton).not.toBeNull();
-		act(() => {
-			openButton!.click();
-		});
-		expect(useWenyouCanvasStore.getState().pendingRulingsOpen).toBe(true);
-
-		const registerButton = findButtonByText("+ 登记");
-		expect(registerButton).not.toBeNull();
-		act(() => {
-			registerButton!.click();
-		});
-		expect(useWenyouCanvasStore.getState().pendingRulingsComposeOpen).toBe(true);
-	});
-
-	it("pending === 0 时不渲染公告条，仅留轻量入口与已处理数量提示", () => {
-		makeOverview([
-			{
-				id: "ledger:ledger-aaa11111",
-				origin: "ledger_draft",
-				originLabel: "台账草案",
-				title: "夜袭方案",
-				detail: "夜袭方案",
-				sourceRefs: [],
-				createdAt: "2026-10-01T00:00:00.000Z",
-				status: "dismissed",
-				resolvedAt: "2026-11-02T00:00:00.000Z",
-			},
-		]);
-		renderPanel();
-
-		const text = container!.textContent ?? "";
-		expect(text).not.toContain("待裁定事项待确认");
-		expect(text).toContain("待裁定信箱");
-		expect(text).toContain("已处理 1 条");
-
-		const entryButton = findButtonByText("待裁定信箱");
-		act(() => {
-			entryButton!.click();
-		});
-		expect(useWenyouCanvasStore.getState().pendingRulingsOpen).toBe(true);
-	});
 });

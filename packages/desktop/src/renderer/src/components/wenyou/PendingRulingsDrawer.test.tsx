@@ -1,5 +1,11 @@
 // @vitest-environment happy-dom
-import type { PendingRulingItem, WenyouWorkspaceOverview } from "@percho/shared";
+import {
+	type ComposerDocument,
+	composerDocumentFromText,
+	composerDocumentText,
+	type PendingRulingItem,
+	type WenyouWorkspaceOverview,
+} from "@percho/shared";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -43,14 +49,13 @@ vi.mock("../../stores/sessions", () => ({
 vi.mock("../../stores/drafts", () => ({
 	COMPOSER_FOCUS_EVENT: "pi:composer-focus",
 	newSessionDraftKey: (_env: unknown, cwd: string | null) => `draft:${cwd ?? ""}`,
-	withDraftText: (entry: unknown, text: string) => ({ ...(entry as object), text }),
 	useDraftStore: {
 		getState: () => draftMocks,
 	},
 }));
 
-import { __resetSeenPendingRulingsForTest, useWenyouCanvasStore } from "../../stores/wenyou-canvas";
 import { useToastsStore } from "../../stores/toasts";
+import { __resetSeenPendingRulingsForTest, useWenyouCanvasStore } from "../../stores/wenyou-canvas";
 import { PendingRulingsDrawer, parsePendingRulingSourceRefs } from "./PendingRulingsDrawer";
 
 let root: Root | null = null;
@@ -162,7 +167,7 @@ describe("PendingRulingsDrawer 信箱交互", () => {
 		expect(parsePendingRulingSourceRefs("   ")).toEqual([]);
 	});
 
-	it("展示来源徽标、筛选计数与 pending 卡片操作；点击出处胶囊触发 openSourceContext", async () => {
+	it("展示来源徽标、筛选计数与 pending 卡片操作；点击出处脚注触发 openSourceContext", async () => {
 		execMocks.wenyouLookupSource.mockResolvedValue({
 			targetSourceId: "dice-r1",
 			groupId: "g1",
@@ -202,14 +207,13 @@ describe("PendingRulingsDrawer 信箱交互", () => {
 		expect(text).toContain("已核实为谣言");
 		expect(text).toContain("恢复待裁定");
 
-		// 切回待裁定，点击出处胶囊打开原文抽屉
+		// 切回待裁定，点击出处脚注打开原文抽屉
 		const pendingButton = findButtonByText("待裁定 (1)");
 		act(() => {
 			pendingButton!.click();
 		});
-		const refPill = Array.from(container!.querySelectorAll("button")).find(
-			(btn) => btn.textContent?.trim() === "[dice-r1]",
-		);
+		const refPill = container!.querySelector<HTMLButtonElement>('sup button[aria-label^="脚注 1"]');
+		expect(container!.textContent).not.toContain("[dice-r1]");
 		expect(refPill).toBeTruthy();
 		await act(async () => {
 			refPill!.click();
@@ -238,7 +242,7 @@ describe("PendingRulingsDrawer 信箱交互", () => {
 		});
 		const noteInput = container!.querySelector<HTMLInputElement>('input[placeholder^="裁定备注"]');
 		expect(noteInput).not.toBeNull();
-		setInputValue(noteInput!, "已掷骰 18/65 成功");
+		act(() => setInputValue(noteInput!, "已掷骰 18/65 成功"));
 		await act(async () => {
 			findButtonByText("确认")!.click();
 		});
@@ -265,7 +269,7 @@ describe("PendingRulingsDrawer 信箱交互", () => {
 		const inputs = Array.from(container!.querySelectorAll<HTMLInputElement>("input"));
 		const titleInput = inputs.find((el) => el.placeholder.startsWith("标题"));
 		expect(titleInput).toBeTruthy();
-		setInputValue(titleInput!, "河西骑兵是否叛逃");
+		act(() => setInputValue(titleInput!, "河西骑兵是否叛逃"));
 		await act(async () => {
 			findButtonByText("登记待裁定")!.click();
 		});
@@ -291,9 +295,11 @@ describe("PendingRulingsDrawer 信箱交互", () => {
 		});
 		expect(draftMocks.updateDraft).toHaveBeenCalledTimes(1);
 		const [, updater] = draftMocks.updateDraft.mock.calls[0] as [unknown, (entry: unknown) => unknown];
-		const entry = updater({}) as { text?: string };
-		expect(entry.text).toContain("南岸攻势侦察检定");
-		expect(entry.text).toContain("[dice-r1]");
+		const entry = updater({ document: composerDocumentFromText("先核河防") }) as { document: ComposerDocument };
+		const text = composerDocumentText(entry.document);
+		expect(text).toMatch(/^先核河防\n/);
+		expect(text).toContain("南岸攻势侦察检定");
+		expect(text).toContain("[dice-r1]");
 		expect(useWenyouCanvasStore.getState().pendingRulingsOpen).toBe(false);
 	});
 });

@@ -54,12 +54,12 @@ function ensureModalStyles(): void {
       max-height: 90vh;
       overflow-y: auto;
       width: min(540px, 94vw);
-      background: linear-gradient(180deg, rgba(15, 23, 42, 0.98) 0%, rgba(10, 15, 26, 0.99) 100%);
-      color: #e2e8f0;
-      border: 1px solid rgba(56, 189, 248, 0.35);
+      background: linear-gradient(180deg, rgba(41, 38, 32, 0.98) 0%, rgba(41, 38, 32, 0.99) 100%);
+      color: var(--ink-text);
+      border: 1px solid rgba(204, 99, 76, 0.35);
       border-radius: 12px;
       padding: 22px;
-      box-shadow: 0 25px 60px -10px rgba(0, 0, 0, 0.85), 0 0 24px rgba(56, 189, 248, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      box-shadow: 0 25px 60px -10px rgba(0, 0, 0, 0.85), 0 0 24px rgba(204, 99, 76, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.08);
       font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Microsoft YaHei", sans-serif;
       box-sizing: border-box;
     }
@@ -67,7 +67,7 @@ function ensureModalStyles(): void {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      border-bottom: 1px solid rgba(56, 189, 248, 0.2);
+      border-bottom: 1px solid rgba(204, 99, 76, 0.2);
       padding-bottom: 12px;
       margin-bottom: 16px;
       position: relative;
@@ -75,7 +75,7 @@ function ensureModalStyles(): void {
     .gcm-title {
       margin: 0;
       font-size: 15px;
-      color: #f8fafc;
+      color: var(--parchment);
       font-weight: 600;
       letter-spacing: 0.5px;
       display: flex;
@@ -85,16 +85,16 @@ function ensureModalStyles(): void {
     .gcm-title-tag {
       font-size: 10px;
       font-weight: 700;
-      color: #38bdf8;
-      background: rgba(14, 165, 233, 0.15);
-      border: 1px solid rgba(56, 189, 248, 0.35);
+      color: var(--ink-highlight);
+      background: rgba(204, 99, 76, 0.15);
+      border: 1px solid rgba(204, 99, 76, 0.35);
       border-radius: 4px;
       padding: 1px 6px;
     }
     .gcm-close-btn {
-      background: rgba(30, 41, 59, 0.6);
-      border: 1px solid rgba(148, 163, 184, 0.2);
-      color: #94a3b8;
+      background: rgba(77, 69, 58, 0.6);
+      border: 1px solid rgba(202, 185, 156, 0.2);
+      color: var(--ink-subtle);
       font-size: 14px;
       width: 26px;
       height: 26px;
@@ -106,8 +106,8 @@ function ensureModalStyles(): void {
       transition: all 0.15s;
     }
     .gcm-close-btn:hover {
-      background: rgba(239, 68, 68, 0.25);
-      border-color: rgba(239, 68, 68, 0.5);
+      background: rgba(204, 99, 76, 0.25);
+      border-color: rgba(204, 99, 76, 0.5);
       color: #fca5a5;
     }
     .gcm-field {
@@ -119,14 +119,14 @@ function ensureModalStyles(): void {
     .gcm-label {
       font-size: 11px;
       font-weight: 600;
-      color: #94a3b8;
+      color: var(--ink-subtle);
       letter-spacing: 0.3px;
     }
     .gcm-input, .gcm-select {
       width: 100%;
-      background: rgba(30, 41, 59, 0.7);
-      color: #f8fafc;
-      border: 1px solid rgba(148, 163, 184, 0.28);
+      background: rgba(77, 69, 58, 0.7);
+      color: var(--parchment);
+      border: 1px solid rgba(202, 185, 156, 0.28);
       border-radius: 6px;
       padding: 7px 10px;
       font-size: 12px;
@@ -135,11 +135,11 @@ function ensureModalStyles(): void {
       transition: border-color 0.15s, box-shadow 0.15s;
     }
     .gcm-input:focus, .gcm-select:focus {
-      border-color: #38bdf8;
-      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.25);
+      border-color: var(--ink-highlight);
+      box-shadow: 0 0 0 2px rgba(204, 99, 76, 0.25);
     }
     .gcm-input::placeholder {
-      color: #64748b;
+      color: var(--ink-subtle);
     }
     .gcm-color-row {
       display: flex;
@@ -153,7 +153,7 @@ function ensureModalStyles(): void {
       width: 30px;
       height: 30px;
       padding: 0;
-      border: 1px solid rgba(148, 163, 184, 0.4);
+      border: 1px solid rgba(202, 185, 156, 0.4);
       border-radius: 6px;
       background: transparent;
       cursor: pointer;
@@ -187,20 +187,20 @@ function ensureModalStyles(): void {
       box-shadow: 0 0 6px rgba(255, 255, 255, 0.6);
     }
     .gcm-color-dot.active {
-      outline: 2px solid #38bdf8;
+      outline: 2px solid var(--ink-highlight);
       outline-offset: 1px;
     }
     .gcm-card {
-      border: 1px solid rgba(56, 189, 248, 0.2);
+      border: 1px solid rgba(204, 99, 76, 0.2);
       border-radius: 8px;
       padding: 12px;
       margin-bottom: 14px;
-      background: rgba(15, 23, 42, 0.5);
+      background: rgba(41, 38, 32, 0.5);
     }
     .gcm-card-title {
       font-weight: 600;
       margin-bottom: 10px;
-      color: #94a3b8;
+      color: var(--ink-subtle);
       font-size: 11px;
       letter-spacing: 0.4px;
     }
@@ -209,11 +209,11 @@ function ensureModalStyles(): void {
       gap: 24px;
       align-items: center;
       justify-content: center;
-      background: rgba(15, 23, 42, 0.85);
+      background: rgba(41, 38, 32, 0.85);
       padding: 14px;
       border-radius: 8px;
-      border: 1px solid rgba(148, 163, 184, 0.15);
-      background-image: radial-gradient(rgba(56, 189, 248, 0.12) 1px, transparent 1px);
+      border: 1px solid rgba(202, 185, 156, 0.15);
+      background-image: radial-gradient(rgba(204, 99, 76, 0.12) 1px, transparent 1px);
       background-size: 12px 12px;
     }
     .gcm-canvas-wrap {
@@ -221,14 +221,14 @@ function ensureModalStyles(): void {
     }
     .gcm-canvas-label {
       font-size: 10px;
-      color: #94a3b8;
+      color: var(--ink-subtle);
       margin-bottom: 6px;
       letter-spacing: 0.3px;
     }
     .gcm-btn-cancel {
-      background: rgba(51, 65, 85, 0.7);
-      color: #cbd5e1;
-      border: 1px solid rgba(148, 163, 184, 0.3);
+      background: rgba(77, 69, 58, 0.7);
+      color: var(--ink-text);
+      border: 1px solid rgba(202, 185, 156, 0.3);
       border-radius: 6px;
       padding: 7px 16px;
       cursor: pointer;
@@ -237,13 +237,13 @@ function ensureModalStyles(): void {
       transition: all 0.15s;
     }
     .gcm-btn-cancel:hover {
-      background: rgba(71, 85, 105, 0.9);
+      background: rgba(94, 85, 72, 0.9);
       color: #ffffff;
     }
     .gcm-btn-save {
-      background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%);
+      background: linear-gradient(135deg, var(--ink-accent) 0%, #8b3021 100%);
       color: white;
-      border: 1px solid #38bdf8;
+      border: 1px solid var(--ink-highlight);
       border-radius: 6px;
       padding: 7px 20px;
       cursor: pointer;
@@ -253,20 +253,20 @@ function ensureModalStyles(): void {
       transition: all 0.15s;
     }
     .gcm-btn-save:hover {
-      box-shadow: 0 0 12px rgba(56, 189, 248, 0.5);
+      box-shadow: 0 0 12px rgba(204, 99, 76, 0.5);
       transform: translateY(-1px);
     }
     .gcm-split-box {
       margin-top: 14px;
-      border: 1px solid rgba(148, 163, 184, 0.2);
+      border: 1px solid rgba(202, 185, 156, 0.2);
       border-radius: 8px;
       padding: 12px 14px;
-      background: rgba(15, 23, 42, 0.4);
+      background: rgba(41, 38, 32, 0.4);
     }
     .gcm-split-legend {
       font-size: 11px;
       font-weight: 600;
-      color: #94a3b8;
+      color: var(--ink-subtle);
       padding: 0 6px;
     }
   `;
@@ -819,8 +819,8 @@ export function initGarrisonPanel(root: HTMLElement): { openModal: typeof openGa
   if (!quickBtn) {
     quickBtn = document.createElement('button');
     quickBtn.id = 'btn-open-garrison-custom';
-    quickBtn.textContent = '🎨 兵牌设计器';
-    quickBtn.style.cssText = 'position:fixed;right:296px;top:40px;z-index:82;padding:6px 12px;background:#0284c7;color:white;border:1px solid #38bdf8;border-radius:6px;font-size:12px;cursor:pointer;font-weight:600;box-shadow:0 2px 6px rgba(0,0,0,0.3);';
+    quickBtn.textContent = '兵牌设计器';
+    quickBtn.style.cssText = 'position:fixed;right:296px;top:40px;z-index:82;padding:6px 12px;background:var(--ink-accent);color:var(--parchment);border:1px solid var(--ink-highlight);border-radius:6px;font-size:12px;cursor:pointer;font-weight:600;box-shadow:0 2px 6px rgba(0,0,0,0.3);';
     quickBtn.onclick = () => openGarrisonCustomModal({ target: createMapUnitEditTarget() });
     root.appendChild(quickBtn);
   }

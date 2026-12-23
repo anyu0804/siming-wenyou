@@ -7,6 +7,7 @@ import type {
 } from "@percho/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { Select } from "../ui/Select";
 import { getPi } from "../../api";
 import { getExecutionApi } from "../../environment-api";
 import { pushExtensionToast } from "../../stores/toasts";
@@ -291,7 +292,7 @@ export function NtqqGroupBindDialog({ onClose }: { onClose: () => void }) {
 				});
 				pushExtensionToast(
 					"info",
-					`本机 NTQQ 同步完成（${Math.round(syncRes.elapsedMs)} ms，0 Token）：新入库 ${syncRes.newlyIngested} 条，去重 ${syncRes.skippedDuplicates} 条，待汇报 ${syncRes.unreportedCount} 条`,
+					`本机群聊已同步，新入库 ${syncRes.newlyIngested} 条，去重 ${syncRes.skippedDuplicates} 条，待汇报 ${syncRes.unreportedCount} 条`,
 					"司命",
 				);
 			} else {
@@ -389,14 +390,14 @@ export function NtqqGroupBindDialog({ onClose }: { onClose: () => void }) {
 			aria-modal="true"
 			aria-label="绑定本机 QQ 群"
 		>
-			<div className="flex max-h-[min(88vh,700px)] w-[600px] max-w-full flex-col overflow-hidden rounded-2xl border border-border bg-surface text-ink shadow-dialog">
-				<div className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-5 py-4">
+			<div className="flex max-h-[min(88vh,700px)] w-[600px] max-w-full flex-col overflow-hidden rounded-2xl bg-surface text-ink shadow-dialog">
+				<div className="flex shrink-0 items-start justify-between gap-3 fade-rule px-5 py-4">
 					<div>
-						<h3 className="text-ui-15 font-semibold text-ink">绑定本机 QQ 群（NTQQ 只读直采）</h3>
+						<h3 className="wy-title text-ui-18 font-semibold text-ink">绑定本机 QQ 群</h3>
 						<p className="mt-0.5 text-ui-11 text-ink-dim">
 							{snapshot?.config.qqUin
-								? `当前读取 QQ：${snapshot.config.qqUin} · 绑定记录仅存于本战役 .wenyou/ntqq-groups.json`
-								: "绑定记录仅存于本战役 .wenyou/ntqq-groups.json"}
+								? `本机 QQ ${snapshot.config.qqUin} · 仅在当前世界生效`
+								: "仅在当前世界生效"}
 						</p>
 					</div>
 					<button
@@ -413,30 +414,31 @@ export function NtqqGroupBindDialog({ onClose }: { onClose: () => void }) {
 						<p className="py-8 text-center text-ui-12 text-ink-faint">正在读取本机 NTQQ 状态…</p>
 					) : !ready ? (
 						isOfflinePlatform ? (
-							<div className="space-y-3 rounded-xl border border-border bg-canvas/60 p-4">
+							<div className="space-y-3 rounded-xl bg-canvas/60 p-4">
 								<p className="text-ui-13 font-medium text-ink">当前系统推荐离线导入聊天记录</p>
 								<p className="text-ui-12 leading-relaxed text-ink-dim">
-									macOS / Linux 暂不支持一键提取本机 QQ 密钥。推荐将导出的{" "}
-									<code className="font-mono">.txt</code> / <code className="font-mono">.json</code>{" "}
-									聊天记录放入当前战役目录的 <code className="font-mono">00-群聊收集/</code> 自动解析入库。
+									macOS / Linux 暂不支持一键提取本机 QQ 密钥。可将聊天记录文件离线导入。
 								</p>
-								<p className="text-ui-11 text-ink-faint">
-									若已有 <code className="font-mono">key_map.json</code>，也可手动配置密钥与本机{" "}
-									<code className="font-mono">nt_db</code> 数据目录后启用只读直采。
-								</p>
+								<details className="text-ui-11 text-ink-dim">
+									<summary className="cursor-pointer">手动导入说明</summary>
+									<p className="py-1">
+										将 .txt 或 .json 放入当前世界的 <code>00-群聊收集/</code> 目录，随后同步群聊。已有
+										key_map.json 时也可手动指定密钥和 nt_db 数据目录。
+									</p>
+								</details>
 								<button
 									type="button"
 									onClick={() => {
 										onClose();
 										useUiPreferencesStore.getState().openOnboarding(2);
 									}}
-									className="rounded-lg border border-border bg-surface px-3.5 py-1.5 text-ui-12 font-medium text-ink transition-colors hover:bg-hover"
+									className="wy-btn"
 								>
 									手动配置密钥与数据目录
 								</button>
 							</div>
 						) : (
-							<div className="space-y-3 rounded-xl border border-border bg-canvas/60 p-4">
+							<div className="space-y-3 rounded-xl bg-canvas/60 p-4">
 								<p className="text-ui-13 font-medium text-ink">
 									{keyMismatchForCurrent ? "当前 QQ 账号尚未提取解密密钥" : "本机 NTQQ 只读环境尚未就绪"}
 								</p>
@@ -451,7 +453,7 @@ export function NtqqGroupBindDialog({ onClose }: { onClose: () => void }) {
 											type="button"
 											disabled={extractingKey}
 											onClick={() => void handleExtractCurrentKey()}
-											className="rounded-lg bg-ink px-3.5 py-1.5 text-ui-12 font-medium text-on-ink transition-colors hover:bg-ink-2 disabled:opacity-40"
+											className="wy-primary"
 										>
 											{extractingKey ? "提取中…" : "一键提取当前 QQ 密钥"}
 										</button>
@@ -463,11 +465,7 @@ export function NtqqGroupBindDialog({ onClose }: { onClose: () => void }) {
 											onClose();
 											useUiPreferencesStore.getState().openOnboarding(2);
 										}}
-										className={
-											canQuickExtract
-												? "rounded-lg border border-border bg-surface px-3.5 py-1.5 text-ui-12 font-medium text-ink transition-colors hover:bg-hover disabled:opacity-40"
-												: "rounded-lg bg-ink px-3.5 py-1.5 text-ui-12 font-medium text-on-ink hover:bg-ink-2 disabled:opacity-40"
-										}
+										className={canQuickExtract ? "wy-btn" : "wy-primary"}
 									>
 										去配置 QQ 号与密钥
 									</button>
@@ -491,7 +489,7 @@ export function NtqqGroupBindDialog({ onClose }: { onClose: () => void }) {
 								</div>
 
 								{bindings.length > 0 ? (
-									<div className="divide-y divide-border rounded-xl border border-border bg-canvas/50">
+									<div className="divide-y divide-border rounded-xl bg-canvas/50">
 										{bindings.map((b) => (
 											<div
 												key={b.groupId}
@@ -499,20 +497,15 @@ export function NtqqGroupBindDialog({ onClose }: { onClose: () => void }) {
 											>
 												<div className="min-w-0 flex-1">
 													<span className="truncate font-medium text-ink">{b.groupName || b.groupId}</span>
-													<span className="ml-2 font-mono text-ui-11 text-ink-faint">{b.groupId}</span>
+													<span className="ml-2 tabular-nums text-ui-11 text-ink-faint">{b.groupId}</span>
 												</div>
-												<select
-													aria-label={`设置 ${b.groupName || b.groupId} 群角色`}
+												<Select
+													ariaLabel={`设置 ${b.groupName || b.groupId} 群角色`}
+													variant="ghost"
 													value={b.role}
-													onChange={(e) => updateRole(b.groupId, e.target.value as GroupRole)}
-													className="rounded-md border border-border bg-surface px-2 py-0.5 text-ui-11 text-ink outline-none focus:border-accent"
-												>
-													{ROLE_OPTIONS.map((opt) => (
-														<option key={opt.value} value={opt.value}>
-															{opt.label}
-														</option>
-													))}
-												</select>
+													options={ROLE_OPTIONS}
+													onChange={(role) => updateRole(b.groupId, role as GroupRole)}
+												/>
 												<button
 													type="button"
 													onClick={() =>
@@ -526,7 +519,7 @@ export function NtqqGroupBindDialog({ onClose }: { onClose: () => void }) {
 										))}
 									</div>
 								) : (
-									<p className="rounded-xl border border-border bg-canvas/40 px-3.5 py-3 text-ui-12 text-ink-faint">
+									<p className="rounded-xl bg-canvas/40 px-3.5 py-3 text-ui-12 text-ink-faint">
 										暂未绑定 QQ 群，请在下方勾选或手动输入群号。
 									</p>
 								)}
@@ -541,7 +534,7 @@ export function NtqqGroupBindDialog({ onClose }: { onClose: () => void }) {
 									placeholder="搜索本机 QQ 群名或群号…"
 									className="w-full rounded-lg border border-border bg-canvas px-3 py-1.5 text-ui-12 text-ink outline-none focus:border-accent"
 								/>
-								<div className="max-h-40 divide-y divide-border overflow-y-auto rounded-xl border border-border bg-canvas/40">
+								<div className="max-h-40 divide-y divide-border overflow-y-auto rounded-xl bg-canvas/40">
 									{loadingGroups ? (
 										<p className="py-6 text-center text-ui-12 text-ink-faint">正在只读解密本机群列表…</p>
 									) : filteredGroups.length === 0 ? (
@@ -563,7 +556,7 @@ export function NtqqGroupBindDialog({ onClose }: { onClose: () => void }) {
 														/>
 														<span className="truncate text-ink">{g.groupName}</span>
 													</span>
-													<span className="shrink-0 font-mono text-ui-11 text-ink-faint">{g.groupId}</span>
+													<span className="shrink-0 tabular-nums text-ui-11 text-ink-faint">{g.groupId}</span>
 												</label>
 											);
 										})
@@ -615,11 +608,7 @@ export function NtqqGroupBindDialog({ onClose }: { onClose: () => void }) {
 													type="button"
 													aria-pressed={active}
 													onClick={() => setDatePreset(opt.value)}
-													className={`rounded-full border px-2.5 py-0.5 text-ui-11 transition-colors ${
-														active
-															? "border-ink bg-ink font-medium text-on-ink"
-															: "border-border bg-canvas text-ink-dim hover:bg-hover hover:text-ink"
-													}`}
+													className={`wy-btn ${active ? "bg-hover font-medium text-accent" : "text-ink-dim"}`}
 												>
 													{opt.label}
 												</button>
@@ -631,7 +620,7 @@ export function NtqqGroupBindDialog({ onClose }: { onClose: () => void }) {
 												aria-label="自选开局日期"
 												value={customSinceDate}
 												onChange={(e) => setCustomSinceDate(e.target.value)}
-												className="rounded-md border border-border bg-canvas px-2 py-0.5 font-mono text-ui-11 text-ink outline-none focus:border-accent"
+												className="rounded-md border border-border bg-canvas px-2 py-0.5 tabular-nums text-ui-11 text-ink outline-none focus:border-accent"
 											/>
 										)}
 									</div>
@@ -640,20 +629,18 @@ export function NtqqGroupBindDialog({ onClose }: { onClose: () => void }) {
 								<div className="flex flex-wrap items-center justify-between gap-2">
 									<label className="flex items-center gap-2 text-ink-2">
 										<span>单群拉取上限</span>
-										<select
-											aria-label="单群拉取历史条数上限"
-											value={syncLimit}
-											onChange={(e) => setSyncLimit(Number(e.target.value))}
-											className="rounded-md border border-border bg-canvas px-2 py-1 text-ui-11 text-ink outline-none focus:border-accent"
-										>
-											{SYNC_LIMIT_OPTIONS.map((opt) => (
-												<option key={opt.value} value={opt.value}>
-													{opt.label}
-												</option>
-											))}
-										</select>
+										<Select
+											ariaLabel="单群拉取历史条数上限"
+											variant="ghost"
+											value={String(syncLimit)}
+											options={SYNC_LIMIT_OPTIONS.map(({ value, label }) => ({
+												value: String(value),
+												label,
+											}))}
+											onChange={(limit) => setSyncLimit(Number(limit))}
+										/>
 									</label>
-									<span className="text-ui-11 text-ink-faint">本地同步只读 QQ 0 Token</span>
+									<span className="text-ui-11 text-ink-faint">本地只读同步，不调用模型</span>
 								</div>
 
 								<label className="flex cursor-pointer items-center gap-1.5 text-ui-11 text-ink-dim hover:text-ink">
@@ -667,27 +654,30 @@ export function NtqqGroupBindDialog({ onClose }: { onClose: () => void }) {
 								</label>
 
 								{(loadingPreview || digestPreview) && (
-									<p className="text-ui-11 leading-relaxed text-ink-dim">
-										{loadingPreview && !digestPreview ? (
-											"正在本地估算当前已入库消息的整理 Token…"
-										) : digestPreview && digestPreview.rawMessageCount > 0 ? (
-											<>
-												司命整理预估（{digestPreview.mode === "heavy" ? "重量全开" : "轻量省流"}）：已入库{" "}
-												{digestPreview.rawMessageCount} 条 → 提纯 {digestPreview.keptUnitCount} 条（滤水{" "}
-												{digestPreview.noiseFilteredCount} 条），约{" "}
-												<span className="font-mono text-ink">
-													{formatTokenEstimate(digestPreview.estimatedTokensDs)}
-												</span>{" "}
-												DS /{" "}
-												<span className="font-mono text-ink">
-													{formatTokenEstimate(digestPreview.estimatedTokensOai)}
-												</span>{" "}
-												OAI Tokens
-											</>
-										) : (
-											"当前日期范围内暂无已入库待整理消息；点击「保存并立即同步」仅读取本地 QQ（0 Token）"
-										)}
-									</p>
+									<details>
+										<summary className="cursor-pointer text-ui-11 text-ink-dim">整理用量估算</summary>
+										<p className="text-ui-11 leading-relaxed text-ink-dim">
+											{loadingPreview && !digestPreview ? (
+												"正在估算整理用量…"
+											) : digestPreview && digestPreview.rawMessageCount > 0 ? (
+												<>
+													司命整理预估（{digestPreview.mode === "heavy" ? "重量全开" : "轻量省流"}）：已入库{" "}
+													{digestPreview.rawMessageCount} 条 → 提纯 {digestPreview.keptUnitCount} 条（滤水{" "}
+													{digestPreview.noiseFilteredCount} 条），约{" "}
+													<span className="font-mono text-ink">
+														{formatTokenEstimate(digestPreview.estimatedTokensDs)}
+													</span>{" "}
+													DS /{" "}
+													<span className="font-mono text-ink">
+														{formatTokenEstimate(digestPreview.estimatedTokensOai)}
+													</span>{" "}
+													OAI Tokens
+												</>
+											) : (
+												"此时段暂无待整理消息。同步仅在本地进行。"
+											)}
+										</p>
+									</details>
 								)}
 							</div>
 						</>
@@ -696,7 +686,7 @@ export function NtqqGroupBindDialog({ onClose }: { onClose: () => void }) {
 					{error && <p className="rounded-lg bg-err/10 px-3 py-2 text-ui-12 text-err">{error}</p>}
 				</div>
 
-				<div className="flex shrink-0 items-center justify-end gap-2 border-t border-border bg-canvas/40 px-5 py-3">
+				<div className="flex shrink-0 items-center justify-end gap-2 bg-canvas/40 px-5 py-3">
 					<button
 						type="button"
 						onClick={onClose}
@@ -710,7 +700,7 @@ export function NtqqGroupBindDialog({ onClose }: { onClose: () => void }) {
 								type="button"
 								disabled={saving}
 								onClick={() => void handleSave(false)}
-								className="rounded-lg border border-border bg-surface px-3 py-1.5 text-ui-12 text-ink-2 hover:bg-hover hover:text-ink disabled:opacity-40"
+								className="wy-btn"
 							>
 								仅保存绑定
 							</button>
@@ -718,7 +708,7 @@ export function NtqqGroupBindDialog({ onClose }: { onClose: () => void }) {
 								type="button"
 								disabled={saving || bindings.length === 0}
 								onClick={() => void handleSave(true)}
-								className="rounded-lg bg-ink px-3.5 py-1.5 text-ui-12 font-medium text-on-ink hover:bg-ink-2 disabled:opacity-40"
+								className="wy-primary"
 							>
 								{saving ? "同步中…" : "保存并立即同步"}
 							</button>

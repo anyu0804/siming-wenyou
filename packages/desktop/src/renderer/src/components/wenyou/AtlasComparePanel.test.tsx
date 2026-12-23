@@ -2,10 +2,10 @@
 import {
 	BUILTIN_PIXI_SANDBOX_URL,
 	type MapSnapshotSummary,
-	WENYOU_MAP_BRIDGE_PROTOCOL,
 	WENYOU_ACTIVE_SANDBOX_FILE,
 	WENYOU_ACTIVE_SANDBOX_PATH,
 	WENYOU_EMPTY_SANDBOX_CONTENT,
+	WENYOU_MAP_BRIDGE_PROTOCOL,
 	WENYOU_SANDBOX_PROTOCOL,
 } from "@percho/shared";
 import { act } from "react";
@@ -95,6 +95,12 @@ afterEach(async () => {
 	vi.unstubAllGlobals();
 });
 
+async function openMapTools() {
+	const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="地图操作"]');
+	expect(trigger).not.toBeNull();
+	await act(async () => trigger?.click());
+}
+
 function attachMockIframeWindow(iframe: HTMLIFrameElement) {
 	const postMessage = vi.fn();
 	const mockWin = { postMessage } as unknown as Window;
@@ -125,6 +131,28 @@ function dispatchSandboxReady(mockWin: Window, workspaceKey: string) {
 }
 
 describe("AtlasComparePanel 跨世界异步载入快照防串档", () => {
+	it("内置沙盘的连接设置默认收起，展开设置不重载地图且不探测外部端口", async () => {
+		await act(async () => root.render(<AtlasComparePanel />));
+		const map = host.querySelector("iframe");
+		expect(map).not.toBeNull();
+		expect(host.querySelector('input[type="url"]')).toBeNull();
+		expect(host.textContent).not.toMatch(/:517[34]|清空沙盘/);
+		await openMapTools();
+		const settings = [...host.querySelectorAll("button")].find(
+			(button) => button.textContent === "开发者设置",
+		);
+		await act(async () => settings?.click());
+		expect(host.querySelector('input[type="url"]')).not.toBeNull();
+		expect(host.textContent).toContain(":5173");
+		expect(host.textContent).toContain(":5174");
+		expect(piMocks.wenyouProbeSandbox).not.toHaveBeenCalled();
+		expect(host.querySelector("iframe")).toBe(map);
+		await act(async () => {
+			window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+		});
+		expect(host.querySelector('input[type="url"]')).toBeNull();
+	});
+
 	it("读取旧世界快照期间切换到新世界时，绝不向新世界 iframe 发送 forceOverwrite load_project", async () => {
 		const readDeferred = deferred<{ fileName: string; content: string }>();
 		execApiMocks.wenyouReadMapSnapshotRaw.mockReturnValueOnce(readDeferred.promise);
@@ -145,6 +173,7 @@ describe("AtlasComparePanel 跨世界异步载入快照防串档", () => {
 		});
 		postA.mockClear();
 
+		await openMapTools();
 		const loadBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "载入快照");
 		expect(loadBtn).toBeDefined();
 		expect(loadBtn?.disabled).toBe(false);
@@ -201,6 +230,7 @@ describe("AtlasComparePanel 跨世界异步载入快照防串档", () => {
 		});
 		postA.mockClear();
 
+		await openMapTools();
 		const loadBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "载入快照");
 		await act(async () => {
 			loadBtn?.click();
@@ -241,7 +271,8 @@ describe("AtlasComparePanel 跨世界异步载入快照防串档", () => {
 					{
 						name: "世界地图10.13",
 						relPath: "05-沙盘与图集/世界地图10.13.png",
-						assetUrl: "wenyou-asset://vault?cwd=D%3A%5Cworlds%5Cworld-a&path=05-%E6%B2%99%E7%9B%98%E4%B8%8E%E5%9B%BE%E9%9B%86%2F%E4%B8%96%E7%95%8C%E5%9C%B0%E5%9B%BE10.13.png",
+						assetUrl:
+							"wenyou-asset://vault?cwd=D%3A%5Cworlds%5Cworld-a&path=05-%E6%B2%99%E7%9B%98%E4%B8%8E%E5%9B%BE%E9%9B%86%2F%E4%B8%96%E7%95%8C%E5%9C%B0%E5%9B%BE10.13.png",
 						sizeBytes: 200_360_000,
 						modifiedAt: 1700000000000,
 					},
@@ -264,9 +295,15 @@ describe("AtlasComparePanel 跨世界异步载入快照防串档", () => {
 		});
 
 		// 主下拉框同时列出静态地图与 .map 沙盘地图，并提供删除此图入口
-		const mainSelect = host.querySelector<HTMLSelectElement>('select[aria-label="选择主图或左侧地图"]');
+		const mainSelect = host.querySelector<HTMLButtonElement>(
+			'[role="combobox"][aria-label="选择主图或左侧地图"]',
+		);
 		expect(mainSelect?.textContent).toContain("世界地图10.13");
-		expect(mainSelect?.textContent).toContain("gaul (.map)");
+		await act(async () => mainSelect?.click());
+		const list = document.querySelector('[role="listbox"]');
+		expect(list?.textContent).toContain("gaul (.map)");
+		expect(list?.querySelectorAll('[role="option"]:disabled')).toHaveLength(2);
+		await act(async () => mainSelect?.click());
 
 		const img = host.querySelector<HTMLImageElement>("img");
 		expect(img).not.toBeNull();
@@ -325,6 +362,7 @@ describe("AtlasComparePanel 跨世界异步载入快照防串档", () => {
 		});
 		postMessage.mockClear();
 
+		await openMapTools();
 		const deleteSnapshotBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "删除快照");
 		expect(deleteSnapshotBtn).toBeDefined();
 		await act(async () => {
@@ -351,13 +389,21 @@ describe("AtlasComparePanel 跨世界异步载入快照防串档", () => {
 		expect(execApiMocks.wenyouSaveMapSnapshot).not.toHaveBeenCalled();
 		const resetMessage = postMessage.mock.calls.find(([msg]) => msg.type === "reset_sandbox")?.[0];
 		expect(resetMessage?.requestId).toEqual(expect.any(String));
-		await act(async () => dispatchSandboxState(mockWin, {
-			activeMapId: null, intentionallyEmpty: true, requestId: "outdated-request",
-		}));
+		await act(async () =>
+			dispatchSandboxState(mockWin, {
+				activeMapId: null,
+				intentionallyEmpty: true,
+				requestId: "outdated-request",
+			}),
+		);
 		expect(execApiMocks.wenyouSaveMapSnapshot).not.toHaveBeenCalled();
-		await act(async () => dispatchSandboxState(mockWin, {
-			activeMapId: null, intentionallyEmpty: true, requestId: resetMessage.requestId,
-		}));
+		await act(async () =>
+			dispatchSandboxState(mockWin, {
+				activeMapId: null,
+				intentionallyEmpty: true,
+				requestId: resetMessage.requestId,
+			}),
+		);
 		expect(execApiMocks.wenyouSaveMapSnapshot).toHaveBeenCalledWith({
 			cwd: "D:\\worlds\\world-a",
 			fileName: WENYOU_ACTIVE_SANDBOX_FILE,
@@ -391,6 +437,7 @@ describe("AtlasComparePanel 跨世界异步载入快照防串档", () => {
 		});
 		postA.mockClear();
 
+		await openMapTools();
 		const loadBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "载入快照");
 		await act(async () => {
 			loadBtn?.click();
@@ -655,41 +702,113 @@ describe("AtlasComparePanel 跨世界异步载入快照防串档", () => {
 
 function dispatchSandboxState(
 	win: Window,
-	{ activeMapId, intentionallyEmpty, requestId }: {
+	{
+		activeMapId,
+		intentionallyEmpty,
+		requestId,
+	}: {
 		activeMapId: string | null;
 		intentionallyEmpty?: true;
 		requestId?: string;
 	},
 ) {
-	window.dispatchEvent(new MessageEvent("message", {
-		origin: `${WENYOU_SANDBOX_PROTOCOL}://app`,
-		source: win,
-		data: {
-			protocol: WENYOU_MAP_BRIDGE_PROTOCOL,
-			type: "ready",
-			requestId,
-			payload: {
-				version: "1.0.0",
-				activeMapId,
-				intentionallyEmpty,
-				theaterCount: activeMapId ? 1 : 0,
-				workspaceKey: "D:\\worlds\\world-a",
+	window.dispatchEvent(
+		new MessageEvent("message", {
+			origin: `${WENYOU_SANDBOX_PROTOCOL}://app`,
+			source: win,
+			data: {
+				protocol: WENYOU_MAP_BRIDGE_PROTOCOL,
+				type: "ready",
+				requestId,
+				payload: {
+					version: "1.0.0",
+					activeMapId,
+					intentionallyEmpty,
+					theaterCount: activeMapId ? 1 : 0,
+					workspaceKey: "D:\\worlds\\world-a",
+				},
 			},
-		},
-	}));
+		}),
+	);
 }
 
 function dispatchSandboxAutosave(win: Window, projectJson: string) {
-	window.dispatchEvent(new MessageEvent("message", {
-		origin: `${WENYOU_SANDBOX_PROTOCOL}://app`,
-		source: win,
-		data: {
-			protocol: WENYOU_MAP_BRIDGE_PROTOCOL,
-			type: "autosave_project",
-			payload: { projectJson, workspaceKey: "D:\\worlds\\world-a" },
-		},
-	}));
+	window.dispatchEvent(
+		new MessageEvent("message", {
+			origin: `${WENYOU_SANDBOX_PROTOCOL}://app`,
+			source: win,
+			data: {
+				protocol: WENYOU_MAP_BRIDGE_PROTOCOL,
+				type: "autosave_project",
+				payload: { projectJson, workspaceKey: "D:\\worlds\\world-a" },
+			},
+		}),
+	);
 }
+
+function setupImageCampaign() {
+	const selectedPath = "05-沙盘与图集/景平六年春.svg";
+	useWenyouCanvasStore.setState({
+		overview: {
+			initialized: true,
+			worldId: "demo",
+			worldTitle: "示例",
+			currentEra: "六年春",
+			maps: [
+				{ name: "景平五年秋", relPath: "05-沙盘与图集/景平五年秋.svg", sizeBytes: 3666, modifiedAt: 1 },
+				{ name: "景平六年春", relPath: selectedPath, sizeBytes: 4560, modifiedAt: 2 },
+			],
+		} as never,
+		leftMapPath: selectedPath,
+	});
+	return selectedPath;
+}
+
+it("底图预览在确认空战区且无快照后展示，只有点击建图才发送选中 SVG", async () => {
+	const path = setupImageCampaign();
+	const restoring = deferred<MapSnapshotSummary[]>();
+	execApiMocks.wenyouListMapSnapshots.mockResolvedValueOnce([]).mockReturnValueOnce(restoring.promise);
+	await act(async () => root.render(<AtlasComparePanel />));
+	const iframe = host.querySelector("iframe");
+	if (!iframe) throw new Error("missing sandbox");
+	const { mockWin, postMessage } = attachMockIframeWindow(iframe);
+	await act(async () => dispatchSandboxState(mockWin, { activeMapId: null }));
+	expect(host.querySelector("img")).toBeNull();
+	await act(async () => restoring.resolve([]));
+	const preview = host.querySelector("img");
+	expect(preview?.alt).toEqual("景平六年春");
+	expect(new URL(preview?.src ?? "").searchParams.get("path")).toBe(path);
+	expect(host.textContent).toContain("底图预览");
+	expect(host.querySelector("iframe")).toBe(iframe);
+	expect(postMessage.mock.calls.some(([msg]) => msg.type === "create_image_theater")).toBe(false);
+	expect(execApiMocks.wenyouSaveMapSnapshot).not.toHaveBeenCalled();
+	const create = [...host.querySelectorAll("button")].find((btn) => btn.textContent === "用此图建战区");
+	await act(async () => create?.click());
+	expect(postMessage).toHaveBeenCalledWith(
+		expect.objectContaining({
+			type: "create_image_theater",
+			payload: expect.objectContaining({ imageRelPath: path, imageUrl: preview?.src }),
+		}),
+		`${WENYOU_SANDBOX_PROTOCOL}://app`,
+	);
+	await act(async () => dispatchSandboxState(mockWin, { activeMapId: "created" }));
+	expect(host.textContent).not.toContain("用此图建战区");
+});
+
+it("底图预览不会盖住异步恢复的快照", async () => {
+	setupImageCampaign();
+	const restoring = deferred<{ fileName: string; content: string }>();
+	execApiMocks.wenyouReadMapSnapshotRaw.mockReturnValueOnce(restoring.promise);
+	await act(async () => root.render(<AtlasComparePanel />));
+	const iframe = host.querySelector("iframe");
+	if (!iframe) throw new Error("missing sandbox");
+	const { mockWin, postMessage } = attachMockIframeWindow(iframe);
+	await act(async () => dispatchSandboxState(mockWin, { activeMapId: null }));
+	expect(host.querySelector("img")).toBeNull();
+	await act(async () => restoring.resolve({ fileName: "history.json", content: "{}" }));
+	expect(postMessage.mock.calls.some(([msg]) => msg.type === "load_project")).toBe(true);
+	expect(host.textContent).not.toContain("用此图建战区");
+});
 
 it("does not treat a later legacy empty ready as startup", async () => {
 	await act(async () => root.render(<AtlasComparePanel />));

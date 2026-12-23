@@ -334,7 +334,7 @@ class AppStore {
   // 战术标绘参数（Agent 2）
   tacticalItems: TacticalItem[] = [];
   selectedTacticalId: string | null = null;
-  tacticalColor = '#ef4444';
+  tacticalColor = '#bd3d32';
   tacticalWidth = 4;
   tacticalFlip = false;
   tacticalLabel = '主力防线';

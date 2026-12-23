@@ -1683,6 +1683,21 @@ describe("单例新会话 draft（newSessionDraft）", () => {
 		});
 	});
 
+	it.each([true, false])("首次接入模型仅替换无凭据的占位项（已手选 %s）", async (picked) => {
+		const first = { provider: "pA", providerName: "A", id: "mA", label: "A", authed: false };
+		const second = { provider: "pB", providerName: "B", id: "mB", label: "B", authed: true };
+		piMock.listModels.mockResolvedValueOnce([first]).mockResolvedValueOnce([first, second]);
+		piMock.loadUiState.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+		useSessionsStore.getState().activateNewSessionDraft();
+		await useSessionsStore.getState().loadModels();
+		if (picked) await useSessionsStore.getState().setCurrentModel("pA", "mA");
+		await useSessionsStore.getState().loadModels();
+		const chosen = picked ? first : second;
+		expect(useSessionsStore.getState().newSessionDraft?.model).toEqual({
+			provider: chosen.provider, modelId: chosen.id,
+		});
+	});
+
 	it("draft 已从当前会话继承模型：loadModels 不得改成「全局最近」那一个", async () => {
 		// A = 当前会话的模型（draft 继承它），B = 全局最近值；两个都是列表里的合法模型，
 		// 这样才只验证「快照优先于全局最近」，不搅进「失效模型回退」语义。

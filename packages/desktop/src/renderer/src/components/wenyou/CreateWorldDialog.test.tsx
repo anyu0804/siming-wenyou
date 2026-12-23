@@ -14,55 +14,72 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WenyouBootstrapDigestResult, WenyouLocalWorldStats } from "./world-bootstrap";
 
 const piMocks = vi.hoisted(() => ({
+	wenyouOpenDemoCampaign: vi.fn<() => Promise<string>>(),
 	wenyouGetDefaultWorldsDir: vi.fn<() => Promise<string>>(),
-	wenyouCreateWorldDir: vi.fn<
-		(args: { worldTitle?: string; parentDir?: string }) => Promise<{ cwd: string; worldTitle: string }>
-	>(),
+	wenyouCreateWorldDir:
+		vi.fn<
+			(args: { worldTitle?: string; parentDir?: string }) => Promise<{ cwd: string; worldTitle: string }>
+		>(),
 	wenyouNtqqGetStatus: vi.fn<() => Promise<NtqqStatusSnapshot>>(),
 	wenyouNtqqListGroups: vi.fn<() => Promise<{ groups: NtqqGroupSummary[]; elapsedMs: number }>>(),
-	wenyouNtqqGetCampaignBindings: vi.fn<
-		(args: { cwd: string }) => Promise<CampaignNtqqGroupBinding[]>
-	>(),
-	wenyouNtqqSaveCampaignBindings: vi.fn<
-		(args: { cwd: string; bindings: CampaignNtqqGroupBinding[] }) => Promise<CampaignNtqqGroupBinding[]>
-	>(),
-	wenyouNtqqSyncCampaign: vi.fn<
-		(args: { cwd: string; groupId?: string; limit?: number; force?: boolean; since?: string }) => Promise<NtqqSyncCampaignResult>
-	>(),
+	wenyouNtqqGetCampaignBindings: vi.fn<(args: { cwd: string }) => Promise<CampaignNtqqGroupBinding[]>>(),
+	wenyouNtqqSaveCampaignBindings:
+		vi.fn<
+			(args: { cwd: string; bindings: CampaignNtqqGroupBinding[] }) => Promise<CampaignNtqqGroupBinding[]>
+		>(),
+	wenyouNtqqSyncCampaign:
+		vi.fn<
+			(args: {
+				cwd: string;
+				groupId?: string;
+				limit?: number;
+				force?: boolean;
+				since?: string;
+			}) => Promise<NtqqSyncCampaignResult>
+		>(),
 	wenyouPickChatExport: vi.fn<() => Promise<{ id: string; name: string; preview: string } | null>>(),
 	wenyouStageChatExport: vi.fn<(args: { cwd: string; id: string }) => Promise<void>>(),
 	pickDirectory: vi.fn<() => Promise<string | null>>(),
 }));
 
 const execMocks = vi.hoisted(() => ({
-	wenyouInitCampaign: vi.fn<
-		(args: { cwd: string; worldTitle?: string; currentEra?: string }) => Promise<WenyouWorkspaceOverview>
-	>(),
+	wenyouInitCampaign:
+		vi.fn<
+			(args: { cwd: string; worldTitle?: string; currentEra?: string }) => Promise<WenyouWorkspaceOverview>
+		>(),
 	wenyouGetOverview: vi.fn<(args: { cwd: string }) => Promise<WenyouWorkspaceOverview>>(),
-	wenyouPullQq: vi.fn<
-		(args: { cwd: string; groupId?: string; since?: string; until?: string; skipNtqq?: boolean }) => Promise<WenyouPullQqResult>
-	>(),
-	wenyouGetLocalStats: vi.fn<
-		(args: { cwd: string; since?: string; until?: string }) => Promise<WenyouLocalWorldStats>
-	>(),
-	wenyouBuildBootstrapDigest: vi.fn<
-		(args: {
-			cwd: string;
-			mode?: "light" | "heavy";
-			since?: string;
-			until?: string;
-			maxChars?: number;
-		}) => Promise<WenyouBootstrapDigestResult>
-	>(),
-	wenyouPreviewDigest: vi.fn<
-		(args: {
-			cwd: string;
-			mode?: "light" | "heavy";
-			since?: string;
-			until?: string;
-			maxChars?: number;
-		}) => Promise<WenyouBootstrapDigestResult>
-	>(),
+	wenyouPullQq:
+		vi.fn<
+			(args: {
+				cwd: string;
+				groupId?: string;
+				since?: string;
+				until?: string;
+				skipNtqq?: boolean;
+			}) => Promise<WenyouPullQqResult>
+		>(),
+	wenyouGetLocalStats:
+		vi.fn<(args: { cwd: string; since?: string; until?: string }) => Promise<WenyouLocalWorldStats>>(),
+	wenyouBuildBootstrapDigest:
+		vi.fn<
+			(args: {
+				cwd: string;
+				mode?: "light" | "heavy";
+				since?: string;
+				until?: string;
+				maxChars?: number;
+			}) => Promise<WenyouBootstrapDigestResult>
+		>(),
+	wenyouPreviewDigest:
+		vi.fn<
+			(args: {
+				cwd: string;
+				mode?: "light" | "heavy";
+				since?: string;
+				until?: string;
+				maxChars?: number;
+			}) => Promise<WenyouBootstrapDigestResult>
+		>(),
 	getModelPrefs: vi.fn<() => Promise<ModelPrefs>>(),
 	ensureProjectTrust: vi.fn<() => Promise<void>>(),
 	prompt: vi.fn<(args: { sessionId: string; text: string }) => Promise<void>>(),
@@ -74,6 +91,7 @@ const projectsMocks = vi.hoisted(() => ({
 
 const sessionsState = vi.hoisted(() => ({
 	activeSessionId: null as string | null,
+	sessions: [] as Array<{ sessionId: string; cwd: string | null }>,
 	newSessionDraft: {
 		cwd: null as string | null,
 		environment: { kind: "local" as const },
@@ -140,12 +158,9 @@ import { useUiPreferencesStore } from "../../stores/ui-preferences";
 import { useWenyouCanvasStore } from "../../stores/wenyou-canvas";
 import { CreateWorldDialog } from "./CreateWorldDialog";
 import { NtqqGroupBindDialog } from "./NtqqGroupBindDialog";
-import { buildWorldBootstrapPrompt, resolveDateFilterSince } from "./world-bootstrap";
+import { bootstrapCampaignWorld, buildWorldBootstrapPrompt, openDemoCampaign, resolveDateFilterSince } from "./world-bootstrap";
 
-function makeSnapshot(
-	ready: boolean,
-	overrides?: Partial<NtqqStatusSnapshot["status"]>,
-): NtqqStatusSnapshot {
+function makeSnapshot(ready: boolean, overrides?: Partial<NtqqStatusSnapshot["status"]>): NtqqStatusSnapshot {
 	return {
 		config: { qqUin: ready ? "10001" : null, dbDir: null, keyMapPath: null, pythonPath: null },
 		status: {
@@ -212,7 +227,13 @@ beforeEach(() => {
 	sessionsState.activateNewSessionDraftForCwd.mockImplementation((cwd: string) => {
 		sessionsState.newSessionDraft.cwd = cwd;
 	});
-	sessionsState.createSession.mockResolvedValue("sess-new-world-1");
+	sessionsState.sessions = [];
+	sessionsState.createSession.mockImplementation(async () => {
+		const sessionId = "sess-new-world-1";
+		sessionsState.activeSessionId = sessionId;
+		sessionsState.sessions = [{ sessionId, cwd: sessionsState.newSessionDraft.cwd }];
+		return sessionId;
+	});
 
 	piMocks.wenyouGetDefaultWorldsDir.mockResolvedValue("C:\\mock\\.wenyou-pro\\worlds");
 	piMocks.wenyouCreateWorldDir.mockImplementation(async ({ worldTitle }) => ({
@@ -317,10 +338,66 @@ afterEach(async () => {
 	vi.unstubAllGlobals();
 });
 
+async function goToSettings() {
+	const next = [...document.querySelectorAll("button")].find((b) => b.textContent === "下一步");
+	expect(next).toBeDefined();
+	await act(async () => next!.click());
+	expect(document.querySelector('[role="dialog"]')?.textContent).toContain("上一步");
+}
+
+async function selectOption(label: string, option: string) {
+	const trigger = document.querySelector<HTMLButtonElement>(`[role="combobox"][aria-label*="${label}"]`);
+	expect(trigger).not.toBeNull();
+	await act(async () => trigger!.click());
+	const choice = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(
+		(b) => b.textContent?.trim() === option,
+	);
+	expect(choice).toBeDefined();
+	await act(async () => choice!.click());
+}
+
 describe("CreateWorldDialog", () => {
+	it("示例直接打开本地副本，不初始化、不采群、不发起模型请求", async () => {
+		const cwd = "/mock/示例";
+		piMocks.wenyouOpenDemoCampaign.mockResolvedValue(cwd);
+		sessionsState.newSessionDraft.model = null;
+		sessionsState.models = [];
+		await Promise.all([openDemoCampaign(), openDemoCampaign()]);
+		expect(piMocks.wenyouOpenDemoCampaign).toHaveBeenCalledOnce();
+		expect(sessionsState.activateNewSessionDraftForCwd).toHaveBeenCalledWith(cwd, { kind: "local" });
+		expect(projectsMocks.addKnownProject).toHaveBeenCalledWith(cwd);
+		expect(useWenyouCanvasStore.getState()).toMatchObject({ open: true, activeTab: "briefing", cwd });
+		expect(execMocks.wenyouInitCampaign).not.toHaveBeenCalled();
+		expect(execMocks.wenyouPullQq).not.toHaveBeenCalled();
+		expect(execMocks.prompt).not.toHaveBeenCalled();
+		expect(useUiPreferencesStore.getState().onboardingForceOpen).toBe(false);
+	});
+
+	it("上一步保留手工填写内容，另选空白开局不夹带原来勾选的群", async () => {
+		await act(async () => root.render(<CreateWorldDialog />));
+		const button = (s: string) =>
+			[...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === s)!;
+		const input = () =>
+			document.querySelector<HTMLInputElement>('input[placeholder*="留空则自动使用主群名"]')!;
+		await act(async () => document.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+		await act(async () => setInputValue(input(), "北廷"));
+		await goToSettings();
+		expect(piMocks.wenyouCreateWorldDir).not.toHaveBeenCalled();
+		await act(async () => button("上一步").click());
+		expect(input().value).toBe("北廷");
+		await act(async () => button("空白开局").click());
+		await goToSettings();
+		await act(async () => button("创建空白世界").click());
+		expect(piMocks.wenyouCreateWorldDir).toHaveBeenCalledWith({ worldTitle: "北廷" });
+		expect(piMocks.wenyouNtqqSaveCampaignBindings).not.toHaveBeenCalled();
+		expect(execMocks.wenyouPullQq).not.toHaveBeenCalled();
+		expect(execMocks.prompt).not.toHaveBeenCalled();
+	});
+
 	it("导入入口可展开手机备份指引，明确先在电脑 QQ 验证旧消息", async () => {
 		await act(async () => root.render(<CreateWorldDialog />));
-		const button = (label: string) => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === label)!;
+		const button = (label: string) =>
+			[...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === label)!;
 		const open = button("记录只在手机上？");
 		expect(open.getAttribute("aria-expanded")).toBe("false");
 		await act(async () => open.click());
@@ -330,32 +407,43 @@ describe("CreateWorldDialog", () => {
 		const refresh = button("电脑 QQ 能找到旧消息，刷新群列表");
 		await act(async () => refresh.click());
 		expect(piMocks.wenyouNtqqListGroups).toHaveBeenLastCalledWith({ force: true });
-		expect(document.body.textContent).toContain("创建并本地同步（0 Token）");
+		await act(async () => document.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+		await goToSettings();
+		expect(document.body.textContent).toContain("创建并本地同步");
 	});
 
 	it("选择已导出文件可先预览，确认才导入，且不调用本机直读或模型", async () => {
 		piMocks.wenyouPickChatExport.mockResolvedValueOnce({
-			id: "fixture-ticket", name: "示例主群.txt", preview: "示例主持：第一回合开始。",
+			id: "fixture-ticket",
+			name: "示例主群.txt",
+			preview: "示例主持：第一回合开始。",
 		});
 		piMocks.wenyouStageChatExport.mockResolvedValueOnce(undefined);
 		execMocks.wenyouPullQq.mockImplementationOnce(async ({ cwd }) => ({
-			cwd, newlyIngested: 1, skippedDuplicates: 0, totalEvidenceCount: 1,
-			unreportedMessages: [], cursors: [],
+			cwd,
+			newlyIngested: 1,
+			skippedDuplicates: 0,
+			totalEvidenceCount: 1,
+			unreportedMessages: [],
+			cursors: [],
 		}));
 		await act(async () => root.render(<CreateWorldDialog />));
 		const dialog = document.querySelector('[role="dialog"]')!;
 		const button = (s: string) => [...dialog.querySelectorAll("button")].find((b) => b.textContent === s)!;
 		await act(async () => button("选择已导出的文件").click());
-		expect(button("创建并导入文件（0 Token）").disabled).toBe(true);
+		expect(button("下一步").disabled).toBe(true);
 		await act(async () => button("选择聊天记录文件").click());
 		expect(dialog.textContent).toContain("示例主持：第一回合开始。");
 		expect(piMocks.wenyouStageChatExport).not.toHaveBeenCalled();
-		await act(async () => button("创建并导入文件（0 Token）").click());
+		await goToSettings();
+		await act(async () => button("创建并导入文件").click());
 		expect(piMocks.wenyouStageChatExport).toHaveBeenCalledWith({
-			cwd: "C:\\mock\\.wenyou-pro\\worlds\\新世界", id: "fixture-ticket",
+			cwd: "C:\\mock\\.wenyou-pro\\worlds\\新世界",
+			id: "fixture-ticket",
 		});
 		expect(execMocks.wenyouPullQq).toHaveBeenCalledWith({
-			cwd: "C:\\mock\\.wenyou-pro\\worlds\\新世界", skipNtqq: true,
+			cwd: "C:\\mock\\.wenyou-pro\\worlds\\新世界",
+			skipNtqq: true,
 		});
 		expect(piMocks.wenyouNtqqSyncCampaign).not.toHaveBeenCalled();
 		expect(execMocks.prompt).not.toHaveBeenCalled();
@@ -364,21 +452,28 @@ describe("CreateWorldDialog", () => {
 
 	it("等待文件导入时切走，仍报告结果且不抢回当前页面", async () => {
 		piMocks.wenyouPickChatExport.mockResolvedValueOnce({
-			id: "fixture-ticket", name: "示例主群.txt", preview: "示例主持：第一回合开始。",
+			id: "fixture-ticket",
+			name: "示例主群.txt",
+			preview: "示例主持：第一回合开始。",
 		});
 		piMocks.wenyouStageChatExport.mockImplementationOnce(async () => {
 			sessionsState.newSessionDraft.cwd = "C:\\mock\\另一世界";
 		});
 		execMocks.wenyouPullQq.mockImplementationOnce(async ({ cwd }) => ({
-			cwd, newlyIngested: 1, skippedDuplicates: 0, totalEvidenceCount: 1,
-			unreportedMessages: [], cursors: [],
+			cwd,
+			newlyIngested: 1,
+			skippedDuplicates: 0,
+			totalEvidenceCount: 1,
+			unreportedMessages: [],
+			cursors: [],
 		}));
 		await act(async () => root.render(<CreateWorldDialog />));
 		const dialog = document.querySelector('[role="dialog"]')!;
 		const button = (s: string) => [...dialog.querySelectorAll("button")].find((b) => b.textContent === s)!;
 		await act(async () => button("选择已导出的文件").click());
 		await act(async () => button("选择聊天记录文件").click());
-		await act(async () => button("创建并导入文件（0 Token）").click());
+		await goToSettings();
+		await act(async () => button("创建并导入文件").click());
 		expect(toastMock).toHaveBeenCalledWith("info", expect.stringContaining("已从文件导入 1 条"), "司命");
 		expect(sessionsState.newSessionDraft.cwd).toBe("C:\\mock\\另一世界");
 		expect(useWenyouCanvasStore.getState().searchModeOpen).toBe(false);
@@ -389,28 +484,68 @@ describe("CreateWorldDialog", () => {
 		await act(async () => root.render(<CreateWorldDialog />));
 		const dialog = document.querySelector('[role="dialog"]')!;
 		await act(async () => (dialog.querySelector('input[type="checkbox"]') as HTMLInputElement).click());
-		const button = (s: string) => [...dialog.querySelectorAll("button")].find((b) => b.textContent?.includes(s))!;
-		await act(async () => button("仅同步建库（0 Token）").click());
-		await act(async () => button("创建并本地同步（0 Token）").click());
+		const button = (s: string) =>
+			[...dialog.querySelectorAll("button")].find((b) => b.textContent?.includes(s))!;
+		await goToSettings();
+		await act(async () => button("仅同步建库").click());
+		await act(async () => button("创建并本地同步").click());
 		expect(toastMock).toHaveBeenCalledWith("warning", expect.stringContaining("请先登录电脑版 QQ"), "司命");
 		expect(toastMock).not.toHaveBeenCalledWith("info", expect.stringContaining("已同步"), "司命");
 	});
 
 	it("本机同步成功但没有新消息时，即使库中已有历史记录也报告无新增", async () => {
 		piMocks.wenyouNtqqSyncCampaign.mockImplementationOnce(async ({ cwd }) => ({
-			cwd, newlyIngested: 0, skippedDuplicates: 42, totalEvidenceCount: 42,
-			unreportedCount: 0, elapsedMs: 20, backend: "vfs", pagesDecrypted: 0, pagesFromWal: 0,
-			groups: [{ groupId: "100000001", groupName: "示例推演主群", fetchedRows: 0, exportedMessages: 0,
-				newlyIngested: 0, skippedDuplicates: 0, lastTs: 0, lastRowid: "0", truncated: false }],
+			cwd,
+			newlyIngested: 0,
+			skippedDuplicates: 42,
+			totalEvidenceCount: 42,
+			unreportedCount: 0,
+			elapsedMs: 20,
+			backend: "vfs",
+			pagesDecrypted: 0,
+			pagesFromWal: 0,
+			groups: [
+				{
+					groupId: "100000001",
+					groupName: "示例推演主群",
+					fetchedRows: 0,
+					exportedMessages: 0,
+					newlyIngested: 0,
+					skippedDuplicates: 0,
+					lastTs: 0,
+					lastRowid: "0",
+					truncated: false,
+				},
+			],
 		}));
 		await act(async () => root.render(<CreateWorldDialog />));
 		const dialog = document.querySelector('[role="dialog"]')!;
 		await act(async () => (dialog.querySelector('input[type="checkbox"]') as HTMLInputElement).click());
-		const button = (s: string) => [...dialog.querySelectorAll("button")].find((b) => b.textContent?.includes(s))!;
-		await act(async () => button("仅同步建库（0 Token）").click());
-		await act(async () => button("创建并本地同步（0 Token）").click());
+		const button = (s: string) =>
+			[...dialog.querySelectorAll("button")].find((b) => b.textContent?.includes(s))!;
+		await goToSettings();
+		await act(async () => button("仅同步建库").click());
+		await act(async () => button("创建并本地同步").click());
 		expect(toastMock).toHaveBeenCalledWith("info", expect.stringContaining("没有新消息"), "司命");
 		expect(toastMock).not.toHaveBeenCalledWith("warning", expect.any(String), "司命");
+	});
+
+	it("等待建档摘要时切换世界，迟到的群聊不会写进新草稿或发给其他卷宗", async () => {
+		const buildDigest = execMocks.wenyouBuildBootstrapDigest.getMockImplementation()!;
+		execMocks.wenyouBuildBootstrapDigest.mockImplementationOnce(async (args) => {
+			sessionsState.newSessionDraft.cwd = "/mock/另一世界";
+			return buildDigest(args);
+		});
+		const result = await bootstrapCampaignWorld({
+			bindings: [{ groupId: "100000001", groupName: "示例推演主群", role: "main" }],
+			ntqqReady: true,
+			bootstrapMode: "light",
+		});
+		expect(result.agentTriggered).toBe("skipped");
+		expect(sessionsState.newSessionDraft.cwd).toBe("/mock/另一世界");
+		expect(sessionsState.createSession).not.toHaveBeenCalled();
+		expect(draftMocks.updateDraft).not.toHaveBeenCalled();
+		expect(execMocks.prompt).not.toHaveBeenCalled();
 	});
 
 	it("勾选本机主群自动回填世界名，默认轻量省流建档内联预提纯史料包并附 digestId", async () => {
@@ -421,10 +556,6 @@ describe("CreateWorldDialog", () => {
 		const dialog = document.body.querySelector('[role="dialog"]');
 		expect(dialog).not.toBeNull();
 		expect(dialog?.textContent).toContain("示例推演主群");
-		expect(dialog?.textContent).toContain("最多 20,000 条，不代表完整历史");
-		expect(dialog?.textContent).toContain("500 条（快扫）");
-		expect(dialog?.textContent).toContain("2,000 条（常规）");
-		expect(dialog?.textContent).not.toContain("2,000 条（推荐）");
 
 		// 勾选第一个群（应自动回填世界名并设为主群）
 		const checkbox = dialog?.querySelector<HTMLInputElement>('input[type="checkbox"]');
@@ -435,6 +566,10 @@ describe("CreateWorldDialog", () => {
 
 		const titleInput = dialog?.querySelector<HTMLInputElement>('input[placeholder*="留空则自动使用主群名"]');
 		expect(titleInput?.value).toBe("示例推演主群");
+		await goToSettings();
+		expect(dialog?.textContent).toContain("最多 20,000 条，不代表完整历史");
+		expect(dialog?.textContent).toContain("500 条（快扫）");
+		expect(dialog?.textContent).not.toContain("2,000 条（推荐）");
 
 		const submitBtn = [...(dialog?.querySelectorAll("button") ?? [])].find(
 			(b) => b.textContent === "创建并省流建档",
@@ -492,6 +627,7 @@ describe("CreateWorldDialog", () => {
 			checkbox?.click();
 		});
 
+		await goToSettings();
 		// 点「自选开局日」并设置日期
 		const customDateBtn = [...(dialog?.querySelectorAll("button") ?? [])].find(
 			(b) => b.textContent === "自选开局日",
@@ -508,9 +644,9 @@ describe("CreateWorldDialog", () => {
 		});
 		expect(dialog?.textContent).toContain("2026-04-05");
 
-		// 切到「仅同步建库（0 Token）」
+		// 切到「仅同步建库」
 		const zeroModeBtn = [...(dialog?.querySelectorAll('[role="radio"]') ?? [])].find((b) =>
-			b.textContent?.includes("仅同步建库（0 Token）"),
+			b.textContent?.includes("仅同步建库"),
 		) as HTMLButtonElement | undefined;
 		expect(zeroModeBtn).toBeDefined();
 		await act(async () => {
@@ -518,7 +654,7 @@ describe("CreateWorldDialog", () => {
 		});
 
 		const submitBtn = [...(dialog?.querySelectorAll("button") ?? [])].find(
-			(b) => b.textContent === "创建并本地同步（0 Token）",
+			(b) => b.textContent === "创建并本地同步",
 		);
 		expect(submitBtn).toBeDefined();
 		await act(async () => {
@@ -544,11 +680,7 @@ describe("CreateWorldDialog", () => {
 		expect(execMocks.prompt).not.toHaveBeenCalled();
 		expect(useWenyouCanvasStore.getState().open).toBe(true);
 		expect(useWenyouCanvasStore.getState().searchModeOpen).toBe(true);
-		expect(toastMock).toHaveBeenCalledWith(
-			"info",
-			expect.stringContaining("已同步 42 条群聊（0 Token）"),
-			"司命",
-		);
+		expect(toastMock).toHaveBeenCalledWith("info", expect.stringContaining("已同步 42 条群聊"), "司命");
 	});
 
 	it("遵循设置中的默认 wenyouWeightMode=heavy 并在所选日期无有效消息时中止建会话避免空烧 Token", async () => {
@@ -584,9 +716,10 @@ describe("CreateWorldDialog", () => {
 			checkbox?.click();
 		});
 
+		await goToSettings();
 		// 默认按钮应自动跟随设置中的 heavy 档位
 		const submitBtn = [...(dialog?.querySelectorAll("button") ?? [])].find(
-			(b) => b.textContent === "创建并全量建档",
+			(b) => b.textContent === "创建并精读建档",
 		);
 		expect(submitBtn).toBeDefined();
 
@@ -649,6 +782,7 @@ describe("CreateWorldDialog", () => {
 		await act(async () => {
 			setInputValue(gidInput!, "100000003");
 		});
+		await goToSettings();
 		const submitBtn = [...(dialog?.querySelectorAll("button") ?? [])].find(
 			(b) => b.textContent === "创建并省流建档",
 		);
@@ -668,6 +802,7 @@ describe("CreateWorldDialog", () => {
 		expect(sessionsState.createSession).not.toHaveBeenCalled();
 		expect(execMocks.prompt).not.toHaveBeenCalled();
 		expect(draftMocks.updateDraft).toHaveBeenCalledTimes(1);
+		expect(useUiPreferencesStore.getState().onboardingForceOpen).toBe(true);
 		expect(useWenyouCanvasStore.getState().open).toBe(true);
 	});
 
@@ -695,12 +830,8 @@ describe("CreateWorldDialog", () => {
 			checkbox?.click();
 		});
 
-		const limitSelect = dialog?.querySelector<HTMLSelectElement>('select[aria-label="首轮每群拉取历史条数"]');
-		expect(limitSelect).not.toBeNull();
-		await act(async () => {
-			limitSelect!.value = "20000";
-			limitSelect!.dispatchEvent(new Event("change", { bubbles: true }));
-		});
+		await goToSettings();
+		await selectOption("首轮每群拉取历史条数", "20,000 条");
 
 		const submitBtn = [...(dialog?.querySelectorAll("button") ?? [])].find(
 			(b) => b.textContent === "创建并省流建档",
@@ -742,7 +873,7 @@ describe("CreateWorldDialog", () => {
 		expect(dialog?.textContent).toContain("当前系统暂不支持一键直采本机 QQ");
 		expect(dialog?.textContent).toContain(".txt");
 		expect(dialog?.textContent).toContain(".json");
-		expect(dialog?.textContent).toContain("00-群聊收集/");
+		expect(dialog?.textContent).not.toContain("00-群聊收集/");
 		expect(dialog?.textContent).not.toContain("本机 QQ 只读抓取未就绪");
 		expect(dialog?.textContent).not.toContain("去配置 QQ 号与密钥");
 		expect(piMocks.wenyouNtqqListGroups).not.toHaveBeenCalled();
@@ -757,21 +888,10 @@ describe("CreateWorldDialog", () => {
 		await act(async () => {
 			setInputValue(titleInput!, "岭南商路");
 		});
-
-		const zeroModeBtn = [...(dialog?.querySelectorAll('[role="radio"]') ?? [])].find((b) =>
-			b.textContent?.includes("仅同步建库（0 Token）"),
-		) as HTMLButtonElement | undefined;
-		await act(async () => {
-			zeroModeBtn?.click();
-		});
-
-		const submitBtn = [...(dialog?.querySelectorAll("button") ?? [])].find(
-			(b) => b.textContent === "创建并本地同步（0 Token）",
-		);
-		expect(submitBtn).toBeDefined();
-		await act(async () => {
-			submitBtn?.click();
-		});
+		const button = (s: string) => [...document.querySelectorAll("button")].find((b) => b.textContent === s)!;
+		await act(async () => button("空白开局").click());
+		await goToSettings();
+		await act(async () => button("创建空白世界").click());
 
 		expect(piMocks.wenyouCreateWorldDir).toHaveBeenCalledWith({ worldTitle: "岭南商路" });
 		expect(execMocks.wenyouInitCampaign).toHaveBeenCalledWith({
@@ -783,14 +903,12 @@ describe("CreateWorldDialog", () => {
 			"/Users/fixture-mac/.wenyou-pro/worlds/岭南商路",
 		);
 		expect(piMocks.wenyouNtqqSyncCampaign).not.toHaveBeenCalled();
-		expect(execMocks.wenyouPullQq).toHaveBeenCalledWith({
-			cwd: expect.any(String),
-		});
+		expect(execMocks.wenyouPullQq).not.toHaveBeenCalled();
 		expect(sessionsState.createSession).not.toHaveBeenCalled();
 		expect(execMocks.prompt).not.toHaveBeenCalled();
 		expect(useWenyouCanvasStore.getState().createWorldDialogOpen).toBe(false);
 		expect(useWenyouCanvasStore.getState().open).toBe(true);
-		expect(useWenyouCanvasStore.getState().searchModeOpen).toBe(true);
+		expect(useWenyouCanvasStore.getState().searchModeOpen).toBe(false);
 	});
 
 	it("macOS / Linux 模式下点击「手动导入密钥」关闭当前弹窗并打开引导第 2 步", async () => {
@@ -832,22 +950,18 @@ describe("CreateWorldDialog", () => {
 			checkbox?.click();
 		});
 
-		const roleSelect = dialog?.querySelector<HTMLSelectElement>('select[aria-label*="群角色"]');
-		expect(roleSelect).not.toBeNull();
-		await act(async () => {
-			roleSelect!.value = "cabinet";
-			roleSelect!.dispatchEvent(new Event("change", { bubbles: true }));
-		});
+		await selectOption("群角色", "内阁密群");
+		await goToSettings();
 
 		const zeroModeBtn = [...(dialog?.querySelectorAll('[role="radio"]') ?? [])].find((b) =>
-			b.textContent?.includes("仅同步建库（0 Token）"),
+			b.textContent?.includes("仅同步建库"),
 		) as HTMLButtonElement | undefined;
 		await act(async () => {
 			zeroModeBtn?.click();
 		});
 
 		const submitBtn = [...(dialog?.querySelectorAll("button") ?? [])].find(
-			(b) => b.textContent === "创建并本地同步（0 Token）",
+			(b) => b.textContent === "创建并本地同步",
 		);
 		await act(async () => {
 			submitBtn?.click();
@@ -876,7 +990,9 @@ describe("CreateWorldDialog", () => {
 
 		const dialog = document.body.querySelector('[role="dialog"]');
 		expect(execMocks.getModelPrefs).toHaveBeenCalledTimes(1);
-		expect(dialog?.textContent).toContain("创建并全量建档");
+		await act(async () => dialog!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+		await goToSettings();
+		expect(dialog?.textContent).toContain("创建并精读建档");
 
 		const pickBtn = [...(dialog?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "更改位置");
 		expect(pickBtn).toBeDefined();
@@ -919,7 +1035,7 @@ describe("NtqqGroupBindDialog 日期抽取与 Token 预估", () => {
 
 		const dialog = document.body.querySelector('[role="dialog"]');
 		expect(dialog).not.toBeNull();
-		expect(dialog?.textContent).toContain("本地同步只读 QQ 0 Token");
+		expect(dialog?.textContent).toContain("本地只读同步，不调用模型");
 		expect(dialog?.textContent).toContain("司命整理预估（轻量省流）");
 		expect(dialog?.textContent).toContain("1.6万");
 		expect(dialog?.textContent).toContain("2.5万");

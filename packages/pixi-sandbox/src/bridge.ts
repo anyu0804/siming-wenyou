@@ -365,16 +365,15 @@ export function initMapBridge(options: InitMapBridgeOptions = {}): MapBridgeHand
 
   const updateContextBadge = (ctx: BridgeSyncContextPayload): void => {
     if (!doc) return;
-    const bar = doc.getElementById('wenyou-theater-bar');
+    const bar = doc.getElementById('theater-files') ?? doc.getElementById('wenyou-theater-bar');
     if (!bar) return;
     if (!contextBadgeEl || !contextBadgeEl.isConnected) {
       contextBadgeEl = doc.createElement('span');
       contextBadgeEl.id = 'wenyou-host-context';
-      contextBadgeEl.style.cssText = 'padding:2px 6px;border-radius:4px;background:#1e293b;border:1px solid #38bdf866;color:#7dd3fc;font-size:11px;white-space:nowrap;';
       bar.appendChild(contextBadgeEl);
     }
     const era = ctx.currentEra ? ` · ${ctx.currentEra}` : '';
-    contextBadgeEl.textContent = `宿主：${ctx.worldTitle || ctx.worldId}${era}`;
+    contextBadgeEl.textContent = `${ctx.worldTitle || ctx.worldId}${era}`;
     contextBadgeEl.title = ctx.viewer ? `worldId=${ctx.worldId} viewer=${ctx.viewer}` : `worldId=${ctx.worldId}`;
   };
 

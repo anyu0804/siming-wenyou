@@ -2,6 +2,7 @@ import { Fragment, type ReactNode, useMemo, useState } from "react";
 import { getPi } from "../../api";
 import { pushExtensionToast } from "../../stores/toasts";
 import { fillWenyouPrompt, useWenyouCanvasStore } from "../../stores/wenyou-canvas";
+import { Select } from "../ui/Select";
 import { formatShortTime, isRemoteCwd, unwrapCwdPath } from "./wenyou-helpers";
 
 export type PolicyPreviewBlock =
@@ -11,7 +12,8 @@ export type PolicyPreviewBlock =
 
 /** 识别条陈/列表项起始行：`一、`、`（一）`、`1、`、`1.`、`- `、以及 `**条目标题**：内容` / `条目：内容` */
 const UNORDERED_ITEM_RE = /^[-*+•·]\s+(.+)$/;
-const ORDERED_ITEM_RE = /^(?:\d{1,3}(?:\.\s+|\s*[、)）]\s*)|[一二三四五六七八九十百]+[、.．]\s*|[（(][一二三四五六七八九十百\d]+[)）]\s*)/;
+const ORDERED_ITEM_RE =
+	/^(?:\d{1,3}(?:\.\s+|\s*[、)）]\s*)|[一二三四五六七八九十百]+[、.．]\s*|[（(][一二三四五六七八九十百\d]+[)）]\s*)/;
 const COLON_ITEM_RE = /^(?:\*\*[^*\n]{1,24}\*\*|[^：:，。！？；,.!?;]{1,20})[：:]\s*\S/;
 const HORIZONTAL_RULE_RE = /^(?:---+|\*\*\*+|___+)$/;
 
@@ -164,7 +166,7 @@ export function renderPolicyInlineRichText(text: string): ReactNode[] {
 }
 
 export const DRAFT_POLICY_PROMPT = [
-	"请读取最新局势书与 01-设定与国力实册/，为我起草本轮玩家行动。",
+	"请读取最新局势书与设定及国力实册，为我起草本轮玩家行动。",
 	"默认用现代白话、客观的第三人称写自然段或简短条目，以阵营或机构为主语；只有玩家明确指定时，才用文言、奏疏体或第一人称。",
 	"区分已裁定事实和拟采取的行动，不把回合号、考古分期或地图编号写成角色已知的设定，不替玩家新增立场、行动或结果。",
 	"定稿后通过 wenyou_write_policy_docx 生成宋体排版 Word (.docx) 文档。",
@@ -180,8 +182,7 @@ export function PolicyDeskPanel() {
 	const [exporting, setExporting] = useState(false);
 
 	const policies = overview?.policies ?? [];
-	const currentPolicy =
-		policies.find((p) => p.id === selectedPolicyId) ?? policies[0] ?? null;
+	const currentPolicy = policies.find((p) => p.id === selectedPolicyId) ?? policies[0] ?? null;
 
 	const rawCwd = unwrapCwdPath(cwd);
 	const remote = isRemoteCwd(cwd);
@@ -251,73 +252,53 @@ export function PolicyDeskPanel() {
 
 	return (
 		<div className="flex h-full min-h-0 flex-col">
-			{/* 顶工具条 */}
-			<div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5">
-				<span className="text-ui-12 font-medium text-ink">
-					国策书案{policies.length > 0 ? ` (${policies.length})` : ""}
-				</span>
-
-				<div className="flex flex-wrap items-center gap-1.5">
-					<button
-						type="button"
-						onClick={handleDraftPrompt}
-						className="rounded-lg border border-border px-2.5 py-1 text-ui-12 text-ink-2 transition-colors hover:border-border-strong hover:bg-hover hover:text-ink"
-					>
-						让司命起草国策
-					</button>
-					{currentPolicy && (
-						<>
-							<button
-								type="button"
-								onClick={() => void handleRevealFile()}
-								className="rounded-lg border border-border px-2.5 py-1 text-ui-12 text-ink-2 transition-colors hover:border-border-strong hover:bg-hover hover:text-ink"
-							>
-								打开所在目录
-							</button>
-							<button
-								type="button"
-								disabled={exporting || !currentPolicy.docxPath}
-								onClick={() => void handleExportDocx()}
-								className="rounded-lg bg-accent px-3 py-1 text-ui-12 font-medium text-on-accent transition-opacity hover:opacity-90 disabled:opacity-45"
-								title={currentPolicy.docxPath ? "导出宋体排版 Word (.docx) 文件" : "该国策尚无 .docx 文件"}
-							>
-								{exporting ? "导出中…" : "另存为 Word (.docx)"}
-							</button>
-						</>
-					)}
-				</div>
+			<div className="wy-toolbar">
+				{currentPolicy ? (
+					<Select
+						ariaLabel="选择国策文书"
+						value={currentPolicy.id}
+						variant="ghost"
+						className="min-w-0 max-w-[42%]"
+						onChange={setSelectedPolicyId}
+						options={policies.map((p) => ({
+							value: p.id,
+							label: [p.serialNo, p.title, p.turnLabel].filter(Boolean).join(" · "),
+						}))}
+					/>
+				) : (
+					<span className="wy-title px-2 text-ui-14 text-ink">国策书案</span>
+				)}
+				{currentPolicy && (
+					<>
+						<button type="button" onClick={handleDraftPrompt} className="wy-btn ml-auto">
+							起草国策
+						</button>
+						<button type="button" onClick={() => void handleRevealFile()} className="wy-btn">
+							所在目录
+						</button>
+						<button
+							type="button"
+							disabled={exporting || !currentPolicy.docxPath}
+							onClick={() => void handleExportDocx()}
+							className="wy-primary"
+							title={currentPolicy.docxPath ? "另存为宋体排版的 Word 文档" : "这份国策还未生成 Word 文档"}
+						>
+							{exporting ? "导出中…" : "另存为 Word"}
+						</button>
+					</>
+				)}
 			</div>
 
-			<div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
+			<div key={currentPolicy?.id} className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
 				{currentPolicy && parsed ? (
 					<div className="space-y-4">
-						{/* 国策列表选择 */}
-						<div className="flex flex-wrap items-center gap-2">
-							<select
-								aria-label="选择国策文书"
-								value={currentPolicy.id}
-								onChange={(e) => setSelectedPolicyId(e.target.value)}
-								className="min-w-0 flex-1 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-ui-12 text-ink outline-none focus:border-accent"
-							>
-								{policies.map((p) => (
-									<option key={p.id} value={p.id}>
-										[{p.serialNo}] {p.title}
-										{p.turnLabel ? ` · ${p.turnLabel}` : ""}
-									</option>
-								))}
-							</select>
-						</div>
-
-						{/* 字数/段数与 .docx 状态 */}
-						<div className="flex flex-wrap items-center gap-3 text-ui-12 text-ink-dim">
-							<span>
-								正文 <strong className="font-mono text-ink">{stats.chars}</strong> 字
-							</span>
-							<span>
-								自然段 <strong className="font-mono text-ink">{stats.paras}</strong> 段
-							</span>
+						<div className="flex flex-wrap items-center gap-3 text-ui-12 text-ink-dim tabular-nums">
+							<span>正文 {stats.chars} 字</span>
+							<span>{stats.paras} 段</span>
 							{currentPolicy.docxPath && (
-								<span className="font-mono text-ui-11 text-ok">.docx 已就绪</span>
+								<span className="wy-status" data-tone="ok">
+									Word 已就绪
+								</span>
 							)}
 						</div>
 
@@ -372,16 +353,12 @@ export function PolicyDeskPanel() {
 					</div>
 				) : (
 					<div className="flex flex-col items-center justify-center gap-3 py-14 text-center">
-						<p className="text-ui-14 font-medium text-ink">03-国策与文书/ 尚无国策文档</p>
+						<p className="text-ui-14 font-medium text-ink">尚无国策文书</p>
 						<p className="max-w-sm text-ui-12 leading-relaxed text-ink-dim">
-							可让司命依据最新局势书与 01-设定与国力实册/ 起草本轮国策，并直接生成宋体排版 Word（.docx）存档于书案。
+							让司命对照局势书和国力实册起草本轮国策，定稿后生成宋体排版的 Word 文书。
 						</p>
 						<div className="mt-1 flex items-center gap-2">
-							<button
-								type="button"
-								onClick={handleDraftPrompt}
-								className="rounded-lg bg-ink px-3 py-1.5 text-ui-12 font-medium text-on-ink transition-opacity hover:opacity-90"
-							>
+							<button type="button" onClick={handleDraftPrompt} className="wy-primary">
 								让司命起草本轮国策
 							</button>
 						</div>

@@ -1,3 +1,4 @@
+import { visibleWenyouText } from "../../lib/wenyou-actions";
 import { useT } from "../../i18n";
 import { UndoIcon } from "../icons";
 
@@ -8,7 +9,7 @@ export function QueueBar({ texts, onRestore }: { texts: readonly string[]; onRes
 		<div className="group/queue relative mb-1.5 flex items-center gap-2 overflow-hidden rounded-xl bg-surface px-3 py-1.5 shadow-soft">
 			<span className="shrink-0 text-ui-12 text-ink-faint">{t("composer.queueTitle")}</span>
 			<div className="min-w-0 max-h-24 flex-1 overflow-y-auto whitespace-pre-line break-words text-ui-13 text-ink-2 thin-scrollbar">
-				{texts.join("\n")}
+				{texts.map(visibleWenyouText).join("\n")}
 			</div>
 			{/* 撤销层：hover 行才显示；渐变模糊压住下方文字，仅镂空图标可点（防误点） */}
 			<div className="pointer-events-none absolute inset-y-0 right-0 flex w-14 items-center justify-end pr-2.5 opacity-0 transition-opacity group-hover/queue:opacity-100">

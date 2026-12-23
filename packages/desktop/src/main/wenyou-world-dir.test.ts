@@ -1,9 +1,9 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createWorldDirectory, sanitizeWorldFolderName } from "./wenyou-world-dir";
+import { createWorldDirectory, ensureDemoCampaign, sanitizeWorldFolderName } from "./wenyou-world-dir";
 
 const createdRoots: string[] = [];
 
@@ -15,6 +15,26 @@ afterEach(async () => {
 });
 
 describe("wenyou-world-dir", () => {
+	it("从随包示例开局，避开同名用户目录，重开保留修改且不带入主持私档", async () => {
+		const root = await mkdtemp(join(tmpdir(), "wenyou-demo-"));
+		createdRoots.push(root);
+		const source = join(__dirname, "../../../../fixtures/demo-campaign");
+		const existing = join(root, "沧澜纪元·河朔风云（示例）");
+		await mkdir(existing);
+		const copy = await ensureDemoCampaign(source, root);
+		expect(copy).not.toBe(existing);
+		expect(existsSync(join(existing, "manifest.json"))).toBe(false);
+		expect(existsSync(join(copy, "private"))).toBe(false);
+		expect(existsSync(join(copy, ".wenyou/evidence.jsonl"))).toBe(true);
+		expect(
+			existsSync(join(copy, "02-局势简报与台账/briefings/briefing-001-景平六年春临河渡对峙首报.json")),
+		).toBe(true);
+		expect(existsSync(join(copy, "05-沙盘与图集/景平六年春-河朔态势图.svg"))).toBe(true);
+		await writeFile(join(copy, "world-state.json"), '{"currentEra":"景平七年"}');
+		expect(await ensureDemoCampaign(source, root)).toBe(copy);
+		expect(await readFile(join(copy, "world-state.json"), "utf8")).toContain("景平七年");
+	});
+
 	it("sanitizeWorldFolderName 保留中文、过滤路径穿越字符并规避 Windows 保留设备名", () => {
 		expect(sanitizeWorldFolderName("文明不朽 · 第一局")).toBe("文明不朽-·-第一局");
 		expect(sanitizeWorldFolderName("../etc/passwd")).toBe("etc-passwd");

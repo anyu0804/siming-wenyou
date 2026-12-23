@@ -129,9 +129,8 @@ describe("NtqqGroupBindDialog", () => {
 
 		const dialog = document.body.querySelector('[role="dialog"]');
 		expect(dialog).not.toBeNull();
-		expect(dialog?.textContent).toContain(
-			"当前读取 QQ：20002 · 绑定记录仅存于本战役 .wenyou/ntqq-groups.json",
-		);
+		expect(dialog?.textContent).toContain("本机 QQ 20002 · 仅在当前世界生效");
+		expect(dialog?.textContent).not.toContain(".wenyou/ntqq-groups.json");
 		expect(dialog?.textContent).toContain("当前 QQ 账号尚未提取解密密钥");
 		expect(piMocks.wenyouNtqqListGroups).not.toHaveBeenCalled();
 

@@ -904,6 +904,7 @@ export const useSessionsStore = create<SessionsStore>((_set, get) => ({
 			// 复用上次使用的模型/思考级别（失效则回退到第一个可用模型）
 			const saved = environment.kind === "local" ? await getPi().loadUiState() : null;
 			if (modelLoads.get(key) !== seq) return;
+			const previous = get().modelsByEnvironment[key];
 			set((state) => ({ modelsByEnvironment: { ...state.modelsByEnvironment, [key]: models } }));
 			if (!sameEnvironment(environment, currentEnvironment(get()))) return;
 			const savedModel =
@@ -915,8 +916,23 @@ export const useSessionsStore = create<SessionsStore>((_set, get) => ({
 					: null;
 			const current = environment.kind === "local" ? get().lastUsedModel : get().newSessionDraft?.model;
 			const fallback = models.find((m) => m.authed) ?? models[0];
+			const draft = get().newSessionDraft;
+			// 首次配置前，列表首项只是未接入的占位。保留持久化选择、会话快照和手选模型。
+			const replacePlaceholder =
+				environment.kind === "local" &&
+				get().activeSessionId === null &&
+				draft &&
+				!draft.modelResolved &&
+				previous &&
+				!previous.some((model) => model.authed) &&
+				fallback?.authed &&
+				!models.some(
+					(model) => model.authed && model.provider === current?.provider && model.id === current?.modelId,
+				);
 			const nextLastUsedModel =
-				savedModel ?? current ?? (fallback ? { provider: fallback.provider, modelId: fallback.id } : null);
+				savedModel ??
+				(replacePlaceholder ? null : current) ??
+				(fallback ? { provider: fallback.provider, modelId: fallback.id } : null);
 			// 持久化级别也按当前选中模型的能力夹紧（避免恢复后 store 与 UI/SDK 实际生效值不一致）
 			const nextModelRecord = nextLastUsedModel
 				? models.find((m) => m.provider === nextLastUsedModel.provider && m.id === nextLastUsedModel.modelId)
@@ -928,7 +944,6 @@ export const useSessionsStore = create<SessionsStore>((_set, get) => ({
 					? clampThinkingLevel(rawLevel, supportedLevels)
 					: rawLevel;
 			// draft 的起步模型：已定（会话快照/用户选过）就保留，没定就用刚解析出的默认值
-			const draft = get().newSessionDraft;
 			const draftModel = draft?.modelResolved ? draft.model : nextLastUsedModel;
 			const draftModelRecord = draftModel
 				? models.find((m) => m.provider === draftModel.provider && m.id === draftModel.modelId)

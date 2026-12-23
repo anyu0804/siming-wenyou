@@ -34,6 +34,8 @@ export const COMPOSER_FOCUS_EVENT = "pi:composer-focus";
 
 /** 一份会话草稿：文本 + 图片附件 + slash 命令胶囊 + @ 文件引用胶囊 + 选中引用胶囊 */
 export interface DraftEntry {
+	/** 仅由快捷卡设定，附加要求仍由玩家编辑。新卷宗切换世界时不沿用指令。 */
+	wenyouAction?: { id: string; cwd: string };
 	document: ComposerDocument;
 	images: ImageInput[];
 	slashCommand: string | null;
@@ -67,6 +69,7 @@ function isEmpty(entry: DraftEntry): boolean {
 		entry.document.parts.length === 0 &&
 		entry.images.length === 0 &&
 		!entry.slashCommand &&
+		!entry.wenyouAction &&
 		entry.quotes.length === 0
 	);
 }

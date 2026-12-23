@@ -1,23 +1,29 @@
 // @vitest-environment happy-dom
-import type { SessionMeta, WenyouWorkspaceOverview } from "@percho/shared";
+import {
+	type ComposerDocument,
+	composerDocumentFromText,
+	composerDocumentText,
+	type SessionMeta,
+	type WenyouWorkspaceOverview,
+} from "@percho/shared";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WenyouGlobalSearchResult, WenyouLocalWorldStats } from "./world-bootstrap";
 
 const execMocks = vi.hoisted(() => ({
-	wenyouGetLocalStats: vi.fn<
-		(args: { cwd: string; since?: string; until?: string }) => Promise<WenyouLocalWorldStats>
-	>(),
-	wenyouGlobalSearch: vi.fn<
-		(args: {
-			cwd: string;
-			query: string;
-			scope?: string;
-			excludeNoise?: boolean;
-			limit?: number;
-		}) => Promise<WenyouGlobalSearchResult>
-	>(),
+	wenyouGetLocalStats:
+		vi.fn<(args: { cwd: string; since?: string; until?: string }) => Promise<WenyouLocalWorldStats>>(),
+	wenyouGlobalSearch:
+		vi.fn<
+			(args: {
+				cwd: string;
+				query: string;
+				scope?: string;
+				excludeNoise?: boolean;
+				limit?: number;
+			}) => Promise<WenyouGlobalSearchResult>
+		>(),
 	wenyouGetOverview: vi.fn(),
 	wenyouLookupSource: vi.fn(),
 }));
@@ -31,9 +37,12 @@ const sessionsMocks = vi.hoisted(() => ({
 	activeSessionId: null as string | null,
 	newSessionDraft: { cwd: "/mock/world", environment: { kind: "local" as const } },
 	switchSession: vi.fn<(sessionId: string) => void>(),
-	openFromHistory: vi.fn<
-		(filePath: string) => Promise<{ ok: true; latest: boolean; meta: SessionMeta; token: number } | { ok: false }>
-	>(),
+	openFromHistory:
+		vi.fn<
+			(
+				filePath: string,
+			) => Promise<{ ok: true; latest: boolean; meta: SessionMeta; token: number } | { ok: false }>
+		>(),
 }));
 
 const workspaceMocks = vi.hoisted(() => ({
@@ -68,7 +77,6 @@ vi.mock("../../stores/session-workspace", () => ({
 vi.mock("../../stores/drafts", () => ({
 	COMPOSER_FOCUS_EVENT: "pi:composer-focus",
 	newSessionDraftKey: (_env: unknown, cwd: string | null) => `draft:${cwd ?? ""}`,
-	withDraftText: (entry: unknown, text: string) => ({ ...(entry as object), text }),
 	useDraftStore: {
 		getState: () => draftMocks,
 	},
@@ -301,8 +309,8 @@ describe("WenyouSearchPanel", () => {
 		expect(useWenyouCanvasStore.getState().sourceDrawer.open).toBe(true);
 
 		// 点击发言人标签 -> 填入搜索框并在 200ms 防抖后发起检索
-		const speakerBtn = [...host.querySelectorAll("button")].find((b) =>
-			b.textContent?.includes("裁判甲") && b.textContent?.includes("35"),
+		const speakerBtn = [...host.querySelectorAll("button")].find(
+			(b) => b.textContent?.includes("裁判甲") && b.textContent?.includes("35"),
 		);
 		expect(speakerBtn).toBeDefined();
 		await act(async () => {
@@ -325,7 +333,7 @@ describe("WenyouSearchPanel", () => {
 			root.render(<WenyouSearchPanel />);
 		});
 
-		const input = host.querySelector<HTMLInputElement>('input[aria-label="全景搜索（0 Token）"]');
+		const input = host.querySelector<HTMLInputElement>('input[aria-label="全景搜索"]');
 		expect(input).not.toBeNull();
 		await act(async () => {
 			setInputValue(input!, "威尼斯");
@@ -367,9 +375,11 @@ describe("WenyouSearchPanel", () => {
 			quoteBtns[0]?.click();
 		});
 		expect(draftMocks.updateDraft).toHaveBeenCalledTimes(1);
-		const updater = draftMocks.updateDraft.mock.calls[0]?.[1] as (e: unknown) => { text: string };
-		const drafted = updater({});
-		expect(drafted.text).toContain("[100000001-aaaa1111]");
+		const updater = draftMocks.updateDraft.mock.calls[0]?.[1] as (e: unknown) => { document: ComposerDocument };
+		const drafted = updater({ document: composerDocumentFromText("原有批注") });
+		const text = composerDocumentText(drafted.document);
+		expect(text).toMatch(/^原有批注\n/);
+		expect(text).toContain("[100000001-aaaa1111]");
 
 		// 3. 点击设定命中 -> 关闭搜索并切到 archive-export
 		const canonBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("海贸实册"));
@@ -402,11 +412,11 @@ describe("WenyouSearchPanel", () => {
 		expect(useWenyouCanvasStore.getState().selectedBriefingId).toBe("br-1");
 	});
 
-	it("支持切换范围标签与「过滤水群」复选框重新检索", async () => {
+	it("支持切换搜索范围与「过滤水群」复选框重新检索", async () => {
 		await act(async () => {
 			root.render(<WenyouSearchPanel />);
 		});
-		const input = host.querySelector<HTMLInputElement>('input[aria-label="全景搜索（0 Token）"]');
+		const input = host.querySelector<HTMLInputElement>('input[aria-label="全景搜索"]');
 		await act(async () => {
 			setInputValue(input!, "粮价");
 		});
@@ -414,7 +424,11 @@ describe("WenyouSearchPanel", () => {
 			vi.advanceTimersByTime(210);
 		});
 
-		const sessionScopeBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "历史会话");
+		const scopeMenu = host.querySelector<HTMLButtonElement>('button[aria-label="搜索范围"]');
+		await act(async () => scopeMenu!.click());
+		const sessionScopeBtn = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(
+			(b) => b.textContent === "历史会话",
+		);
 		await act(async () => {
 			sessionScopeBtn?.click();
 		});
@@ -445,18 +459,19 @@ describe("WenyouSearchPanel", () => {
 		});
 	});
 
-	it("BriefingPanel 空态联动：有入库群聊但无局势书时展示 0 Token 入库提示并可一键直开搜索", async () => {
+	it("BriefingPanel 空态联动：有入库群聊但无局势书时展示本地搜索提示并可一键直开搜索", async () => {
 		useWenyouCanvasStore.setState({ searchModeOpen: false });
 		await act(async () => {
 			root.render(<BriefingPanel />);
 		});
 
-		expect(host.textContent).toContain("已本地入库 128 条群聊（0 Token）");
+		expect(host.textContent).toContain("已收录 128 条群聊");
 		const searchBtn = [...host.querySelectorAll("button")].find((b) =>
-			b.textContent?.includes("搜索群聊与概况（0 Token）"),
+			b.textContent?.includes("搜索群聊与概况"),
 		);
 		expect(searchBtn).toBeDefined();
-		expect(host.textContent).toContain("让司命省流整理局势书");
+		expect(host.textContent).toContain("出局势书");
+		expect(host.textContent).not.toContain("0 Token");
 
 		await act(async () => {
 			searchBtn?.click();
@@ -514,9 +529,7 @@ describe("WenyouSearchPanel", () => {
 			window.dispatchEvent(
 				new KeyboardEvent("keydown", { key: "k", ctrlKey: true, altKey: true, bubbles: true }),
 			);
-			window.dispatchEvent(
-				new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true }),
-			);
+			window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true }));
 		});
 		expect(useWenyouCanvasStore.getState().searchModeOpen).toBe(true);
 
@@ -541,7 +554,7 @@ describe("WenyouSearchPanel", () => {
 		await act(async () => {
 			root.render(<WenyouSearchPanel />);
 		});
-		const input = host.querySelector<HTMLInputElement>('input[aria-label="全景搜索（0 Token）"]');
+		const input = host.querySelector<HTMLInputElement>('input[aria-label="全景搜索"]');
 		await act(async () => {
 			setInputValue(input!, "威尼斯");
 		});

@@ -3,13 +3,14 @@ import { createPortal } from "react-dom";
 import { useWenyouCanvasStore } from "../../stores/wenyou-canvas";
 import { useHoverPreviewStore } from "../../stores/wenyou-hover-preview";
 import { loadSourcePreview, type PreviewMessage } from "./source-hover-cache";
-import { formatShortTime, isRemoteCwd } from "./wenyou-helpers";
+import { formatMessageTime, isRemoteCwd } from "./wenyou-helpers";
 
 interface SourceHoverProps {
 	sourceIds?: string[];
 	fallbackQuery?: string;
 	highlightQuote?: string;
 	label?: string;
+	ariaLabel?: string;
 	children: ReactNode;
 	className?: string;
 	onClick?: () => void;
@@ -55,7 +56,10 @@ function PreviewActions({ sourceId, onOpen }: { sourceId: string; onOpen: () => 
 	};
 	return (
 		<div className="mt-1.5 flex flex-wrap items-center gap-2 text-ui-11">
-			<span className="mr-auto break-all font-mono text-ink-dim">[{sourceId}]</span>
+			<details className="mr-auto min-w-0 text-ink-dim">
+				<summary className="cursor-pointer">详情</summary>
+				<span className="break-all font-mono">[{sourceId}]</span>
+			</details>
 			<button type="button" className="text-ink-2 hover:underline" onClick={copy}>
 				{copyLabel}
 			</button>
@@ -92,18 +96,15 @@ function PreviewContent({
 				const target = row.sourceId === sourceId;
 				const excerpt = sourceId && !target;
 				return (
-					<div
-						key={row.sourceId}
-						className={
-							target ? "rounded-lg border border-accent/60 bg-accent/5 p-2" : "border-t border-border pt-2"
-						}
-					>
+					<div key={row.sourceId} className={target ? "rounded-lg bg-accent/6 p-2" : "pt-1"}>
 						<p className="flex items-baseline justify-between gap-2 text-ui-11 text-ink-dim">
 							<span className="truncate">
 								<strong className="font-medium text-ink">{row.sender}</strong>
 								{!sourceId && row.groupName && ` · ${row.groupName}`}
 							</span>
-							<time className="shrink-0">{formatShortTime(row.timestamp)}</time>
+							<time className="shrink-0 tabular-nums" dateTime={row.timestamp}>
+								{row.timestamp && formatMessageTime(row.timestamp)}
+							</time>
 						</p>
 						<p
 							className={`mt-1 whitespace-pre-wrap break-words ${excerpt ? "line-clamp-2 text-ink-dim" : "text-ink"}`}
@@ -118,10 +119,10 @@ function PreviewContent({
 	);
 }
 
-// 排除行内的编辑控件，嵌套胶囊只激活最内层。行内普通文字之间移动不重新计时。
+// 排除行内的编辑控件，嵌套脚注只激活最内层。行内普通文字之间移动不重新计时。
 function hoverTarget(target: EventTarget | null) {
 	return target instanceof Element
-		? target.closest("[data-source-hover], button, input, textarea, select, a, [contenteditable]")
+		? target.closest("[data-source-hover], button, input, textarea, select, summary, a, [contenteditable]")
 		: null;
 }
 
@@ -130,6 +131,7 @@ export function SourceHoverTrigger({
 	fallbackQuery,
 	highlightQuote,
 	label,
+	ariaLabel,
 	children,
 	className,
 	onClick,
@@ -255,7 +257,13 @@ export function SourceHoverTrigger({
 		onPointerMove: anchor && phase !== "open" ? trackPointer : undefined,
 	};
 	const trigger = onClick ? (
-		<button type="button" {...props} onClick={onClick} aria-description="点击回查原始群聊上下文">
+		<button
+			type="button"
+			{...props}
+			onClick={onClick}
+			aria-label={ariaLabel}
+			aria-description="点击回查原始群聊上下文"
+		>
 			{children}
 		</button>
 	) : (
@@ -282,7 +290,7 @@ export function SourceHoverTrigger({
 				ref={card}
 				role="dialog"
 				aria-label="群聊原话预览"
-				className="fixed z-[15] max-h-[55vh] w-[360px] max-w-[calc(100vw-16px)] select-text space-y-2 overflow-y-auto overscroll-contain rounded-xl border border-border bg-surface p-3 text-ui-12 leading-relaxed text-ink-2 shadow-lg"
+				className="fixed z-[15] max-h-[55vh] w-[360px] max-w-[calc(100vw-16px)] select-text space-y-2 overflow-y-auto overscroll-contain rounded-xl bg-surface p-3 text-ui-12 leading-relaxed text-ink-2 shadow-pop"
 				onPointerEnter={() => window.clearTimeout(bridge.current)}
 				onPointerLeave={leave}
 			>

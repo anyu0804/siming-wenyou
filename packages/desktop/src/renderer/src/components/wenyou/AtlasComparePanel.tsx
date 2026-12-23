@@ -17,6 +17,7 @@ import {
 	type WenyouBridgeSandboxMessage,
 } from "@percho/shared";
 import {
+	type KeyboardEvent as ReactKeyboardEvent,
 	type PointerEvent as ReactPointerEvent,
 	useCallback,
 	useEffect,
@@ -28,9 +29,12 @@ import { getPi } from "../../api";
 import { getExecutionApi } from "../../environment-api";
 import { pushExtensionToast } from "../../stores/toasts";
 import { fillWenyouPrompt, useWenyouCanvasStore, type WenyouMapMode } from "../../stores/wenyou-canvas";
+import { DownloadIcon, GearIcon, MoreIcon } from "../icons";
+import { Select } from "../ui/Select";
 import {
 	compareImageAspects,
 	DEFAULT_VIEWPORT,
+	fillImageFactor,
 	type ImageDimensions,
 	toggleDoubleClickZoom,
 	type ViewportTransform,
@@ -59,7 +63,7 @@ function appendPreviewParam(url: string): string {
 }
 
 function isWenyouAssetUrl(url: string | null): url is string {
-	return Boolean(url && url.startsWith(`${WENYOU_ASSET_PROTOCOL}://`));
+	return Boolean(url?.startsWith(`${WENYOU_ASSET_PROTOCOL}://`));
 }
 
 function isSandboxLoadableSnapshot(item: MapSnapshotSummary): boolean {
@@ -139,8 +143,46 @@ function defaultExportFileName(era?: string): string {
 	return safeEra ? `沙盘快照-${safeEra}-${stamp}.json` : `沙盘快照-${stamp}.json`;
 }
 
+function navigateViewport(
+	event: ReactKeyboardEvent<HTMLDivElement>,
+	viewport: ViewportTransform,
+	change: (next: ViewportTransform) => void,
+) {
+	if (event.target !== event.currentTarget || event.ctrlKey || event.altKey || event.metaKey) return;
+	const step = event.shiftKey ? 96 : 32;
+	switch (event.key) {
+		case "ArrowLeft":
+			change({ ...viewport, x: viewport.x + step });
+			break;
+		case "ArrowRight":
+			change({ ...viewport, x: viewport.x - step });
+			break;
+		case "ArrowUp":
+			change({ ...viewport, y: viewport.y + step });
+			break;
+		case "ArrowDown":
+			change({ ...viewport, y: viewport.y - step });
+			break;
+		case "+":
+		case "=":
+			change(zoomCentered(viewport, 1.25));
+			break;
+		case "-":
+			change(zoomCentered(viewport, 1 / 1.25));
+			break;
+		case "Home":
+			change(DEFAULT_VIEWPORT);
+			break;
+		default:
+			return;
+	}
+	event.preventDefault();
+}
+
 /** 可滚轮缩放（50%~500%）与指针拖拽平移的高清图集视口 */
 function ZoomableMapStage({
+	fill = false,
+	single = false,
 	src,
 	label,
 	viewport,
@@ -150,6 +192,8 @@ function ZoomableMapStage({
 	hasSnapshots,
 	onSwitchToSandbox,
 }: {
+	fill?: boolean;
+	single?: boolean;
 	src: string | null;
 	label: string;
 	viewport: ViewportTransform;
@@ -160,6 +204,27 @@ function ZoomableMapStage({
 	onSwitchToSandbox?: () => void;
 }) {
 	const containerRef = useRef<HTMLDivElement | null>(null);
+	const imgRef = useRef<HTMLImageElement>(null);
+	const [cover, setCover] = useState(1);
+	const measureCover = useCallback(() => {
+		const el = containerRef.current;
+		const img = imgRef.current;
+		if (el && img)
+			setCover(
+				fillImageFactor(
+					{ width: img.naturalWidth, height: img.naturalHeight },
+					{ width: el.clientWidth, height: el.clientHeight },
+				),
+			);
+	}, []);
+
+	useEffect(() => {
+		if (!fill || !containerRef.current) return;
+		measureCover();
+		const observer = new ResizeObserver(measureCover);
+		observer.observe(containerRef.current);
+		return () => observer.disconnect();
+	}, [fill, measureCover]);
 	const draggingRef = useRef(false);
 	const pointerIdRef = useRef<number | null>(null);
 	const dragOriginRef = useRef({ clientX: 0, clientY: 0, x: 0, y: 0 });
@@ -168,12 +233,6 @@ function ZoomableMapStage({
 	const [previewFallback, setPreviewFallback] = useState(false);
 	const [previewLoaded, setPreviewLoaded] = useState(false);
 	const [loadError, setLoadError] = useState(false);
-
-	useEffect(() => {
-		setPreviewFallback(false);
-		setPreviewLoaded(false);
-		setLoadError(false);
-	}, [src]);
 
 	const effectiveSrc = src ? (previewFallback ? appendPreviewParam(src) : src) : null;
 
@@ -247,17 +306,26 @@ function ZoomableMapStage({
 	return (
 		<div
 			ref={containerRef}
+			role="application"
+			// biome-ignore lint/a11y/noNoninteractiveTabindex: the map is keyboard-operated with arrows, zoom and Home
+			tabIndex={0}
+			aria-description="方向键平移，加减键缩放，Home 复位"
+			onKeyDown={(event) => navigateViewport(event, viewport, onViewportChange)}
+			aria-label={`${label}视口`}
 			onPointerDown={onPointerDown}
 			onPointerMove={onPointerMove}
 			onPointerUp={(e) => finishDrag(e.currentTarget)}
 			onPointerCancel={(e) => finishDrag(e.currentTarget)}
 			onLostPointerCapture={(e) => finishDrag(e.currentTarget)}
 			onDoubleClick={() => onViewportChange(toggleDoubleClickZoom(viewportRef.current))}
-			className="relative flex h-full min-h-[260px] w-full flex-1 cursor-grab items-center justify-center overflow-hidden rounded-xl border border-border bg-hover/50 active:cursor-grabbing"
+			className="relative flex h-full min-h-0 w-full flex-1 cursor-grab items-center justify-center overflow-hidden bg-hover/50 active:cursor-grabbing"
 			style={{ touchAction: "none" }}
 		>
-			<div className="pointer-events-none absolute top-2 left-2 z-10 flex items-center gap-1.5 rounded-md bg-canvas/85 px-2 py-0.5 text-ui-11 font-medium text-ink shadow-soft backdrop-blur-xs">
-				<span>{label}</span>
+			<div
+				hidden={single && !(previewFallback && previewLoaded && !loadError)}
+				className="pointer-events-none absolute top-2 left-2 z-10 flex items-center gap-1.5 rounded-md bg-canvas/85 px-2 py-0.5 text-ui-11 font-medium text-ink shadow-soft backdrop-blur-xs"
+			>
+				{!single && <span>{label}</span>}
 				{previewFallback && previewLoaded && !loadError && (
 					<>
 						<span className="rounded bg-hover px-1 py-0.2 text-ui-10 font-normal text-ink-dim">
@@ -325,10 +393,12 @@ function ZoomableMapStage({
 						</div>
 					)}
 					<img
+						ref={imgRef}
 						src={effectiveSrc}
 						alt={label}
 						draggable={false}
 						onLoad={() => {
+							if (fill) measureCover();
 							if (previewFallback) setPreviewLoaded(true);
 						}}
 						onError={() => {
@@ -341,7 +411,7 @@ function ZoomableMapStage({
 						}}
 						className="h-full w-full select-none object-contain will-change-transform"
 						style={{
-							transform: `translate3d(${viewport.x}px, ${viewport.y}px, 0) scale(${viewport.scale})`,
+							transform: `translate3d(${viewport.x}px, ${viewport.y}px, 0) scale(${viewport.scale * (fill ? cover : 1)})`,
 							transformOrigin: "center center",
 						}}
 					/>
@@ -393,22 +463,12 @@ function SliderCompareStage({
 	const pointerIdRef = useRef<number | null>(null);
 	const dragOriginRef = useRef({ clientX: 0, clientY: 0, x: 0, y: 0 });
 
-	useEffect(() => {
-		setLeftDims(null);
-		setLeftPreviewFallback(false);
-		setLeftPreviewLoaded(false);
-		setLeftError(false);
-	}, [leftSrc]);
-
-	useEffect(() => {
-		setRightDims(null);
-		setRightPreviewFallback(false);
-		setRightPreviewLoaded(false);
-		setRightError(false);
-	}, [rightSrc]);
-
 	const effectiveLeftSrc = leftSrc ? (leftPreviewFallback ? appendPreviewParam(leftSrc) : leftSrc) : null;
-	const effectiveRightSrc = rightSrc ? (rightPreviewFallback ? appendPreviewParam(rightSrc) : rightSrc) : null;
+	const effectiveRightSrc = rightSrc
+		? rightPreviewFallback
+			? appendPreviewParam(rightSrc)
+			: rightSrc
+		: null;
 
 	useEffect(() => {
 		const el = containerRef.current;
@@ -471,6 +531,12 @@ function SliderCompareStage({
 	return (
 		<div
 			ref={containerRef}
+			role="application"
+			// biome-ignore lint/a11y/noNoninteractiveTabindex: the map is keyboard-operated with arrows, zoom and Home
+			tabIndex={0}
+			aria-description="方向键平移，加减键缩放，Home 复位"
+			onKeyDown={(event) => navigateViewport(event, viewport, onViewportChange)}
+			aria-label="地图卷帘比对"
 			onPointerDown={(e) => {
 				if (e.button !== 0) return;
 				if ((e.target as HTMLElement).closest("button")) return;
@@ -509,7 +575,7 @@ function SliderCompareStage({
 				if ((e.target as HTMLElement).closest("[data-slider-divider]")) return;
 				onViewportChange(toggleDoubleClickZoom(viewportRef.current));
 			}}
-			className="relative flex h-full min-h-[280px] w-full flex-1 cursor-grab overflow-hidden rounded-xl border border-border bg-hover/50 active:cursor-grabbing"
+			className="relative flex h-full min-h-0 w-full flex-1 cursor-grab overflow-hidden bg-hover/50 active:cursor-grabbing"
 			style={{ touchAction: "none" }}
 		>
 			{effectiveRightSrc && !rightError && (
@@ -578,11 +644,7 @@ function SliderCompareStage({
 				<div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2.5 bg-canvas/75 px-4 text-center backdrop-blur-xs">
 					<p className="text-ui-12 font-medium text-err">
 						地图图像过大或格式特殊，当前窗口无法直接解码
-						{leftError && rightError
-							? ""
-							: leftError
-								? `（左图：${leftLabel}）`
-								: `（右图：${rightLabel}）`}
+						{leftError && rightError ? "" : leftError ? `（左图：${leftLabel}）` : `（右图：${rightLabel}）`}
 					</p>
 					<div className="flex flex-wrap items-center justify-center gap-2">
 						{(leftError ? onRevealLeft : onRevealRight) && (
@@ -716,6 +778,52 @@ export function AtlasComparePanel() {
 	const [leftViewport, setLeftViewport] = useState<ViewportTransform>(DEFAULT_VIEWPORT);
 	const [rightViewport, setRightViewport] = useState<ViewportTransform>(DEFAULT_VIEWPORT);
 
+	const [toolsOpen, setToolsOpen] = useState(false);
+	const [developerOpen, setDeveloperOpen] = useState(false);
+	const [fillSingle, setFillSingle] = useState(true);
+	const toolbarRef = useRef<HTMLDivElement>(null);
+	const moreRef = useRef<HTMLButtonElement>(null);
+
+	const viewKey = JSON.stringify([cwd, mapMode, leftMap?.relPath, rightMap?.relPath]);
+	const previousView = useRef(viewKey);
+	useEffect(() => {
+		if (previousView.current === viewKey) return;
+		previousView.current = viewKey;
+		setToolsOpen(false);
+		setLeftViewport(DEFAULT_VIEWPORT);
+		setRightViewport(DEFAULT_VIEWPORT);
+	}, [viewKey]);
+
+	useEffect(() => {
+		if (!toolsOpen) {
+			setDeveloperOpen(false);
+			return;
+		}
+		const close = () => setToolsOpen(false);
+		const outside = (event: PointerEvent) => {
+			if (
+				event.target instanceof Element &&
+				!toolbarRef.current?.contains(event.target) &&
+				!event.target.closest('[role="listbox"]')
+			)
+				close();
+		};
+		const handleEscape = (event: KeyboardEvent) => {
+			if (event.key !== "Escape" || event.defaultPrevented) return;
+			event.preventDefault();
+			close();
+			moreRef.current?.focus();
+		};
+		window.addEventListener("pointerdown", outside, true);
+		window.addEventListener("blur", close);
+		window.addEventListener("keydown", handleEscape);
+		return () => {
+			window.removeEventListener("pointerdown", outside, true);
+			window.removeEventListener("blur", close);
+			window.removeEventListener("keydown", handleEscape);
+		};
+	}, [toolsOpen]);
+
 	// 结构化快照与差分状态
 	const [snapshots, setSnapshots] = useState<MapSnapshotSummary[]>([]);
 	const [diffFromPath, setDiffFromPath] = useState<string>("");
@@ -736,6 +844,9 @@ export function AtlasComparePanel() {
 	const [bridgeStatus, setBridgeStatus] = useState<string>("等待沙盘连接");
 	const [selectionHint, setSelectionHint] = useState<string | null>(null);
 	const [bridgeBusy, setBridgeBusy] = useState(false);
+	const [blankSession, setBlankSession] = useState<string | null>(null);
+	const [failedPreview, setFailedPreview] = useState<string | null>(null);
+	const [fillPreview, setFillPreview] = useState(false);
 	const mountedRef = useRef(true);
 	const cwdRef = useRef(cwd);
 	cwdRef.current = cwd;
@@ -795,6 +906,7 @@ export function AtlasComparePanel() {
 
 	// 切换世界时清空桥接状态和快照列表；已确认的清空标记只写回原工作区。
 	useEffect(() => {
+		if (cwd !== cwdRef.current) return;
 		clearBridgeTimer();
 		worldGenRef.current += 1;
 		snapshotsSeqRef.current += 1;
@@ -810,6 +922,7 @@ export function AtlasComparePanel() {
 		setBridgeBusy(false);
 		setBridgeReady(false);
 		setBridgeStatus("等待沙盘连接");
+		setBlankSession(null);
 		setSelectionHint(null);
 		setSnapshots([]);
 		setDiffFromPath("");
@@ -858,6 +971,8 @@ export function AtlasComparePanel() {
 		}
 	}, [cwd]);
 
+	// A new overview can include disk changes even if the selected world is unchanged.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: overview refresh invalidates the separate snapshot index
 	useEffect(() => {
 		void reloadSnapshots();
 	}, [reloadSnapshots, overview]);
@@ -1054,17 +1169,22 @@ export function AtlasComparePanel() {
 	);
 
 	useEffect(() => {
-		if (mapMode !== "pixi-sandbox") return;
+		if (mapMode !== "pixi-sandbox") {
+			autoRestoredKeyRef.current = null;
+			setBlankSession(null);
+			return;
+		}
 		setBridgeReady(false);
 		setSelectionHint(null);
 		if (!isBuiltinSandbox) {
 			void probeSandboxTargets();
 		}
-	}, [mapMode, sanitizedPixiUrl, isBuiltinSandbox, probeSandboxTargets]);
+	}, [mapMode, isBuiltinSandbox, probeSandboxTargets]);
 
 	const activeProbe = sanitizedPixiUrl ? probeMap[sanitizedPixiUrl] : undefined;
 	const isHttpTarget = sanitizedPixiUrl ? isHttpSandboxUrl(sanitizedPixiUrl) : false;
-	const canMountIframe = Boolean(sanitizedPixiUrl) && (isBuiltinSandbox || !isHttpTarget || activeProbe?.reachable === true);
+	const canMountIframe =
+		Boolean(sanitizedPixiUrl) && (isBuiltinSandbox || !isHttpTarget || activeProbe?.reachable === true);
 
 	const iframeMountKey = `${sanitizedPixiUrl ?? ""}::${cwd ?? ""}::${pixiNonce}::${mapMode}::${canMountIframe ? "1" : "0"}`;
 	const bridgeToken = useMemo(() => {
@@ -1280,7 +1400,7 @@ export function AtlasComparePanel() {
 	);
 
 	const attemptAutoRestoreSnapshot = useCallback(
-		async (targetCwd: string) => {
+		async (targetCwd: string, canPreview: boolean) => {
 			const seq = ++autoRestoreSeqRef.current;
 			const requestWorldGen = worldGenRef.current;
 			const requestSessionKey = sandboxSessionKeyRef.current;
@@ -1307,7 +1427,10 @@ export function AtlasComparePanel() {
 					.filter(isSandboxLoadableSnapshot)
 					.sort((a, b) => b.modifiedAt - a.modifiedAt)[0];
 				const target = activeFile ?? latestLoadable;
-				if (!target) return;
+				if (!target) {
+					if (canPreview) setBlankSession(requestSessionKey);
+					return;
+				}
 				const raw = await getExecutionApi(targetCwd).wenyouReadMapSnapshotRaw({
 					cwd: targetCwd,
 					relPath: target.relPath,
@@ -1361,7 +1484,7 @@ export function AtlasComparePanel() {
 	useEffect(() => {
 		if (mapMode !== "pixi-sandbox" || !bridgeReady) return;
 		postBridgeContext(true);
-	}, [mapMode, bridgeReady, overview?.worldId, overview?.currentEra, postBridgeContext]);
+	}, [mapMode, bridgeReady, postBridgeContext]);
 
 	const handleIframeLoad = useCallback(() => {
 		if (!bridgeReadyRef.current) {
@@ -1454,6 +1577,8 @@ export function AtlasComparePanel() {
 					setBridgeReady(true);
 					postBridgeContext(true);
 					const empty = data.payload.activeMapId === null;
+					if (!empty || data.payload.intentionallyEmpty || data.payload.theaterCount > 0)
+						setBlankSession(null);
 					let intentionalClear = empty && data.payload.intentionallyEmpty === true;
 					if (pendingResetRef.current && data.type === "ready") {
 						if (data.requestId !== pendingResetRef.current) break;
@@ -1473,7 +1598,11 @@ export function AtlasComparePanel() {
 						autoRestoredKeyRef.current = restoreKey;
 						setSelectionHint(null);
 						setBridgeStatus("已清空当前沙盘");
-						if (cwd && matchesWorkspaceKey(data.payload.workspaceKey) && intentionallyEmptyKeyRef.current !== restoreKey) {
+						if (
+							cwd &&
+							matchesWorkspaceKey(data.payload.workspaceKey) &&
+							intentionallyEmptyKeyRef.current !== restoreKey
+						) {
 							intentionallyEmptyKeyRef.current = restoreKey;
 							void flushAutosave(cwd, WENYOU_EMPTY_SANDBOX_CONTENT);
 						}
@@ -1507,7 +1636,12 @@ export function AtlasComparePanel() {
 						autoRestoredKeyRef.current !== restoreKey
 					) {
 						autoRestoredKeyRef.current = restoreKey;
-						void attemptAutoRestoreSnapshot(cwd);
+						void attemptAutoRestoreSnapshot(
+							cwd,
+							isBuiltinSandbox &&
+								data.payload.theaterCount === 0 &&
+								matchesWorkspaceKey(data.payload.workspaceKey),
+						);
 					}
 					break;
 				}
@@ -1524,6 +1658,7 @@ export function AtlasComparePanel() {
 					const wasAutoLoad = silentAutoLoadRef.current;
 					silentAutoLoadRef.current = false;
 					if (data.payload.ok) {
+						setBlankSession(null);
 						const name = data.payload.mapName || data.payload.activeMapId || "快照";
 						setBridgeStatus(wasAutoLoad ? `已自动恢复沙盘：${name}` : `已载入沙盘：${name}`);
 						if (!wasAutoLoad) {
@@ -1549,8 +1684,10 @@ export function AtlasComparePanel() {
 					clearBridgeTimer();
 					setBridgeBusy(false);
 					if (data.payload.ok) {
+						setBlankSession(null);
 						const name = data.payload.mapName || data.payload.activeMapId || "图片战区";
-						const cellPart = typeof data.payload.cellCount === "number" ? `（${data.payload.cellCount} 格）` : "";
+						const cellPart =
+							typeof data.payload.cellCount === "number" ? `（${data.payload.cellCount} 格）` : "";
 						setBridgeStatus(`已导入图片沙盘：${name}${cellPart}`);
 						pushExtensionToast("info", `已将「${name}」载入动态沙盘${cellPart}`, "司命");
 					} else {
@@ -1561,7 +1698,11 @@ export function AtlasComparePanel() {
 					break;
 				}
 				case "autosave_project": {
-					if (!cwd || !matchesWorkspaceKey(data.payload.workspaceKey) || intentionallyEmptyKeyRef.current === restoreKey) {
+					if (
+						!cwd ||
+						!matchesWorkspaceKey(data.payload.workspaceKey) ||
+						intentionallyEmptyKeyRef.current === restoreKey
+					) {
 						break;
 					}
 					if (
@@ -1595,19 +1736,31 @@ export function AtlasComparePanel() {
 							content: data.payload.projectJson,
 						})
 						.then(async (saved) => {
-							if (!mountedRef.current || cwdRef.current !== targetCwd || worldGenRef.current !== exportWorldGen) {
+							if (
+								!mountedRef.current ||
+								cwdRef.current !== targetCwd ||
+								worldGenRef.current !== exportWorldGen
+							) {
 								return;
 							}
 							setBridgeStatus(`已存回 ${saved.relPath}`);
 							pushExtensionToast("info", `沙盘工程已存回 ${saved.relPath}`, "司命");
 							await refreshOverview(targetCwd, { silent: true });
-							if (!mountedRef.current || cwdRef.current !== targetCwd || worldGenRef.current !== exportWorldGen) {
+							if (
+								!mountedRef.current ||
+								cwdRef.current !== targetCwd ||
+								worldGenRef.current !== exportWorldGen
+							) {
 								return;
 							}
 							await reloadSnapshots();
 						})
 						.catch((err) => {
-							if (!mountedRef.current || cwdRef.current !== targetCwd || worldGenRef.current !== exportWorldGen) {
+							if (
+								!mountedRef.current ||
+								cwdRef.current !== targetCwd ||
+								worldGenRef.current !== exportWorldGen
+							) {
 								return;
 							}
 							const msg = err instanceof Error ? err.message : String(err);
@@ -1698,467 +1851,515 @@ export function AtlasComparePanel() {
 		setMapMode("pixi-sandbox");
 	};
 
+	const sandbox = mapMode === "pixi-sandbox";
+	const preview =
+		sandbox &&
+		isBuiltinSandbox &&
+		localWorkspace &&
+		bridgeReady &&
+		blankSession === sandboxSessionKeyRef.current &&
+		loadableSnapshots.length === 0 &&
+		leftMap &&
+		leftSrc
+			? { map: leftMap, src: leftSrc }
+			: null;
+	const canCreate =
+		preview && /\.(png|jpe?g|webp|svg|gif|bmp)$/i.test(preview.map.relPath) && failedPreview !== preview.src;
+	const imageOptions = maps.map((map) => ({
+		value: map.relPath,
+		label: map.name + (map.yearLabel ? ` (${map.yearLabel})` : ""),
+		description: formatFileSize(map.sizeBytes),
+	}));
+	const snapshotOptions = loadableSnapshots.map((item) => ({
+		value: item.relPath,
+		label: `${item.name} (${item.format === "fmg-map" ? ".map" : ".json"})`,
+		description: formatFileSize(item.sizeBytes),
+	}));
+	const groupedOptions = [
+		...(imageOptions.length && snapshotOptions.length
+			? [{ value: "heading-images", label: "静态地图", disabled: true }]
+			: []),
+		...imageOptions.map((item) => ({ ...item, value: `map:${item.value}` })),
+		...(snapshotOptions.length ? [{ value: "heading-maps", label: "沙盘地图", disabled: true }] : []),
+		...snapshotOptions.map((item) => ({ ...item, value: `snapshot:${item.value}` })),
+	];
+	const changeAsset = (value: string) => {
+		if (value.startsWith("snapshot:")) {
+			const path = value.slice("snapshot:".length);
+			if (sandbox) setSelectedSandboxSnapshot(path);
+			else openSnapshotInSandbox(path);
+		} else if (value.startsWith("map:")) {
+			setLeftMapPath(value.slice("map:".length));
+			if (sandbox) setMapMode("single");
+		}
+	};
+	const diffOptions = snapshots.map((item) => ({ value: item.relPath, label: item.name }));
+	const toolClass =
+		"inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded-md px-2 text-ui-12 text-ink-2 hover:bg-hover hover:text-ink disabled:opacity-40";
+	const actionClass =
+		"rounded-lg px-2.5 py-2 text-left text-ui-12 text-ink-2 hover:bg-hover hover:text-ink disabled:opacity-40";
+	const trouble = /失败|错误|超时/.test(bridgeStatus);
+	const connect = (url: string) => {
+		const valid = sanitizePixiSandboxUrl(url.trim());
+		setPixiUrl(url.trim());
+		if (!valid) return;
+		setPixiDraftUrl(valid);
+		setPixiNonce((n) => n + 1);
+		if (valid === sanitizedPixiUrl && isHttpSandboxUrl(valid)) void probeSandboxTargets(valid);
+	};
+
 	return (
-		<div className="flex h-full min-h-0 flex-col">
-			{/* 顶栏模式与缩放控件（嵌套 ≤3 层） */}
-			<div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5">
-				<div className="flex items-center gap-1 rounded-lg bg-hover p-0.5">
-					{MODES.map((m) => (
-						<button
-							key={m.id}
-							type="button"
-							onClick={() => setMapMode(m.id)}
-							className={`rounded-md px-2 py-1 text-ui-12 font-medium transition-colors ${
-								mapMode === m.id
-									? "bg-canvas text-ink shadow-soft"
-									: "text-ink-dim hover:text-ink"
-							}`}
-						>
-							{m.label}
-						</button>
-					))}
-				</div>
-
-				{mapMode !== "pixi-sandbox" && (
-					<div className="flex flex-wrap items-center gap-1.5">
-						{mapMode === "side-by-side" && (
-							<button
-								type="button"
-								onClick={() => {
-									const next = !syncViewport;
-									setSyncViewport(next);
-									if (next) setRightViewport(leftViewport);
-								}}
-								className={`rounded-lg border px-2 py-1 text-ui-11 font-medium transition-colors ${
-									syncViewport
-										? "border-accent/40 bg-accent/12 text-accent"
-										: "border-border text-ink-dim hover:bg-hover hover:text-ink"
-								}`}
-								title="开启后左右两图缩放与平移保持同步"
-							>
-								{syncViewport ? "视口同步：开" : "视口同步：关"}
-							</button>
-						)}
-						<div className="inline-flex items-center rounded-lg border border-border bg-surface text-ui-11">
-							<button
-								type="button"
-								onClick={() => adjustZoom(1 / 1.25)}
-								className="px-2 py-1 text-ink-2 hover:bg-hover hover:text-ink"
-								aria-label="缩小地图"
-							>
-								−
-							</button>
-							<span className="min-w-11 text-center font-mono text-ink">
-								{Math.round(leftViewport.scale * 100)}%
-							</span>
-							<button
-								type="button"
-								onClick={() => adjustZoom(1.25)}
-								className="px-2 py-1 text-ink-2 hover:bg-hover hover:text-ink"
-								aria-label="放大地图"
-							>
-								+
-							</button>
-						</div>
-						<button
-							type="button"
-							onClick={resetViewport}
-							className="rounded-lg border border-border px-2 py-1 text-ui-11 text-ink-2 transition-colors hover:bg-hover hover:text-ink"
-						>
-							复位
-						</button>
-						{localWorkspace && leftMap && leftSrc && (
-							<button
-								type="button"
-								onClick={handleEditImageInSandbox}
-								className="rounded-lg bg-ink px-2.5 py-1 text-ui-11 font-medium text-on-ink transition-opacity hover:opacity-90"
-								title="将当前静态地图作为高清底图送入内置动态沙盘，直接涂画势力、擦除旧字、摆放兵牌与公里测距"
-							>
-								在沙盘中编辑此图
-							</button>
-						)}
-						{localWorkspace && (
-							<button
-								type="button"
-								disabled={importingFile}
-								onClick={() => void handleImportMapFile()}
-								className="rounded-lg border border-border px-2 py-1 text-ui-11 text-ink-2 transition-colors hover:bg-hover hover:text-ink disabled:opacity-40"
-							>
-								{importingFile ? "导入中…" : "导入地图"}
-							</button>
-						)}
-					</div>
-				)}
-			</div>
-
-			{/* 地图选择器 / 沙盘地址条 */}
-			{mapMode === "pixi-sandbox" ? (
-				<div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border bg-hover/35 px-4 py-2">
-					{PIXI_SANDBOX_PRESET_URLS.map((preset) => {
-						const presetIsBuiltin = isBuiltinSandboxUrl(preset);
-						const normalized = new URL(preset).toString();
-						const port = presetIsBuiltin ? "" : new URL(preset).port;
-						const probe = probeMap[normalized];
-						const active = sanitizedPixiUrl === normalized;
-						return (
-							<button
-								key={preset}
-								type="button"
-								onClick={() => {
-									setPixiUrl(preset);
-									setPixiDraftUrl(preset);
-									setPixiNonce((n) => n + 1);
-								}}
-								className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-ui-11 transition-colors ${
-									presetIsBuiltin ? "font-medium" : "font-mono"
-								} ${
-									active
-										? "border-accent/50 bg-accent/12 text-accent"
-										: "border-border bg-surface text-ink-dim hover:text-ink"
-								}`}
-								title={
-									presetIsBuiltin
-										? "内置离线动态沙盘（开箱即用，无需外部进程）"
-										: probe?.reachable
-											? `外部开发服务在线 (${probe.latencyMs}ms)`
-											: "外部开发调试端口（未检测到运行中服务）"
-								}
-							>
-								<span
-									className={`h-1.5 w-1.5 rounded-full ${
-										presetIsBuiltin || probe?.reachable ? "bg-emerald-500" : "bg-ink-faint/50"
-									}`}
-								/>
-								{presetIsBuiltin ? "内置沙盘" : `:${port}`}
-							</button>
-						);
-					})}
-					<input
-						type="url"
-						value={pixiDraftUrl}
-						onChange={(e) => setPixiDraftUrl(e.target.value)}
-						onKeyDown={(e) => {
-							if (e.key === "Enter") {
-								const next = pixiDraftUrl.trim();
-								const valid = sanitizePixiSandboxUrl(next);
-								setPixiUrl(next);
-								if (valid) {
-									setPixiNonce((n) => n + 1);
-									if (isHttpSandboxUrl(valid)) void probeSandboxTargets(valid);
-								}
-							}
-						}}
-						placeholder={BUILTIN_PIXI_SANDBOX_URL}
-						className="min-w-0 flex-1 rounded-lg border border-border bg-surface px-2.5 py-1 font-mono text-ui-12 text-ink outline-none focus:border-accent"
-					/>
+		<div className="relative flex h-full min-h-0 flex-col">
+			<div
+				ref={toolbarRef}
+				className={
+					sandbox && isBuiltinSandbox
+						? "absolute top-2 left-2 z-20 flex h-9 w-[154px] items-center rounded-lg bg-surface/95 p-1 shadow-pop"
+						: "relative z-20 flex shrink-0 items-center gap-1 bg-canvas px-2 py-1"
+				}
+			>
+				<Select
+					ariaLabel="地图模式"
+					value={mapMode}
+					options={MODES.map((mode) => ({ value: mode.id, label: mode.label }))}
+					variant="ghost"
+					className="h-7 min-w-0 max-w-[92px] shrink px-1.5!"
+					onChange={(value) => setMapMode(value as WenyouMapMode)}
+				/>
+				{sandbox ? (
 					<button
 						type="button"
-						disabled={probing}
-						onClick={() => {
-							const next = pixiDraftUrl.trim();
-							const valid = sanitizePixiSandboxUrl(next);
-							setPixiUrl(next);
-							if (valid) {
-								setPixiNonce((n) => n + 1);
-								if (isHttpSandboxUrl(valid)) void probeSandboxTargets(valid);
-							}
-						}}
-						className="rounded-lg bg-ink px-2.5 py-1 text-ui-12 font-medium text-on-ink transition-opacity hover:opacity-90 disabled:opacity-50"
+						disabled={!bridgeReady || bridgeBusy || !cwd || !!preview}
+						onClick={handleExportSandboxToWorkspace}
+						className={`${toolClass} relative ml-auto w-7`}
+						title={`存回工作区 · ${bridgeStatus}`}
 					>
-						{probing ? "检测中…" : isBuiltinSandbox ? "刷新" : "连接"}
+						<DownloadIcon size={15} />
+						<span className="sr-only">存回工作区</span>
+						<span
+							aria-hidden
+							className={`absolute top-0.5 right-0.5 size-1.5 rounded-full ${trouble ? "bg-err" : bridgeBusy || !bridgeReady ? "bg-ink-faint" : "bg-ok"}`}
+						/>
 					</button>
-					{sanitizedPixiUrl && !isBuiltinSandbox && (
-						<button
-							type="button"
-							onClick={() => void getPi().openExternal({ url: sanitizedPixiUrl })}
-							className="rounded-lg border border-border px-2 py-1 text-ui-11 text-ink-2 transition-colors hover:bg-hover hover:text-ink"
-						>
-							外部打开
-						</button>
-					)}
-				</div>
-			) : (
-				(maps.length > 0 || loadableSnapshots.length > 0) && (
-					<div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-hover/35 px-4 py-2">
-						<select
-							aria-label="选择主图或左侧地图"
-							value={leftMap?.relPath ?? ""}
-							onChange={(e) => {
-								const nextVal = e.target.value;
-								if (nextVal.startsWith("snapshot:")) {
-									openSnapshotInSandbox(nextVal.slice("snapshot:".length));
-								} else if (nextVal) {
-									setLeftMapPath(nextVal);
-								}
-							}}
-							className="min-w-0 flex-1 rounded-lg border border-border bg-surface px-2 py-1 text-ui-12 text-ink outline-none focus:border-accent"
-						>
-							{maps.length === 0 && (
-								<option value="" disabled>
-									选择沙盘地图（.map / .json）在动态沙盘中查看…
-								</option>
-							)}
-							{maps.length > 0 && (
-								<optgroup label="静态地图（图片）">
-									{maps.map((m) => (
-										<option key={m.relPath} value={m.relPath}>
-											{m.name}
-											{m.yearLabel ? ` (${m.yearLabel})` : ""} · {formatFileSize(m.sizeBytes)}
-										</option>
-									))}
-								</optgroup>
-							)}
-							{loadableSnapshots.length > 0 && (
-								<optgroup label="沙盘地图（.map / .json · 选中自动打开动态沙盘）">
-									{loadableSnapshots.map((s) => (
-										<option key={s.relPath} value={`snapshot:${s.relPath}`}>
-											{s.name} ({s.format === "fmg-map" ? ".map" : ".json"}) · {formatFileSize(s.sizeBytes)}
-										</option>
-									))}
-								</optgroup>
-							)}
-						</select>
-						{localWorkspace && leftMap && (
-							<button
-								type="button"
-								disabled={deletingAsset}
-								onClick={() => void handleTrashMapAsset(leftMap.relPath, "map")}
-								className="shrink-0 rounded-lg border border-border px-2 py-1 text-ui-11 text-ink-dim transition-colors hover:border-err/40 hover:bg-err/10 hover:text-err disabled:opacity-40"
-								title="将当前选中的地图文件移入系统回收站（可随时恢复）"
-							>
-								删除此图
-							</button>
+				) : (
+					<>
+						{groupedOptions.length > 0 && (
+							<Select
+								ariaLabel="选择主图或左侧地图"
+								variant="ghost"
+								className="h-7 min-w-0 flex-1 px-1.5!"
+								value={leftMap ? `map:${leftMap.relPath}` : "选择地图"}
+								options={groupedOptions}
+								onChange={changeAsset}
+							/>
 						)}
-						{(mapMode === "side-by-side" || mapMode === "slider") && maps.length > 0 && (
+						{mapMode !== "single" && imageOptions.length > 0 && (
 							<>
 								<button
 									type="button"
 									onClick={swapMaps}
-									className="shrink-0 rounded-lg border border-border px-2 py-1 text-ui-11 text-ink-dim hover:bg-hover hover:text-ink"
+									className={`${toolClass} w-6`}
 									title="交换左右地图"
+									aria-label="交换左右地图"
 								>
 									⇄
 								</button>
-								<select
-									aria-label="选择右侧比对地图"
+								<Select
+									ariaLabel="选择右侧比对地图"
+									variant="ghost"
+									className="h-7 min-w-0 flex-1 px-1.5!"
 									value={rightMap?.relPath ?? ""}
-									onChange={(e) => setRightMapPath(e.target.value)}
-									className="min-w-0 flex-1 rounded-lg border border-border bg-surface px-2 py-1 text-ui-12 text-ink outline-none focus:border-accent"
-								>
-									{maps.map((m) => (
-										<option key={m.relPath} value={m.relPath}>
-											{m.name}
-											{m.yearLabel ? ` (${m.yearLabel})` : ""} · {formatFileSize(m.sizeBytes)}
-										</option>
-									))}
-								</select>
+									options={imageOptions}
+									onChange={setRightMapPath}
+								/>
 							</>
 						)}
-					</div>
-				)
-			)}
-
-			{/* 两期结构化快照差分摘要条（默认收起，单行扁平，视觉嵌套 ≤3 层） */}
-			{mapMode !== "pixi-sandbox" && snapshots.length >= 2 && (
-				<div className="shrink-0 border-b border-border bg-surface/60 px-4 py-1.5 text-ui-11">
-					<div className="flex items-center justify-between gap-2">
-						<span className="truncate text-ink-2">
-							{diffResult
-								? `领土变动 ${diffResult.changedCellCount} 格 · 易手城池 ${diffResult.transferredBurgs.length} 座 · 兵力净变 ${formatSigned(diffResult.netTotalPersonnel)}`
-								: diffError
-									? `快照差分失败：${diffError}`
-									: `已发现 ${snapshots.length} 份沙盘快照，可展开对比两期变迁`}
-						</span>
-						<button
-							type="button"
-							onClick={() => setDiffExpanded((v) => !v)}
-							className="shrink-0 rounded px-1.5 py-0.5 text-ui-11 font-medium text-accent hover:bg-hover"
-						>
-							{diffExpanded ? "收起" : "展开差分"}
-						</button>
-					</div>
-
-					{diffExpanded && (
-						<div className="mt-2 max-h-44 space-y-1.5 overflow-y-auto border-t border-border/70 pt-2">
-							<div className="flex items-center gap-1.5">
-								<select
-									aria-label="前期快照"
-									value={diffFromPath}
-									onChange={(e) => setDiffFromPath(e.target.value)}
-									className="min-w-0 flex-1 rounded border border-border bg-canvas px-1.5 py-0.5 text-ui-11 text-ink outline-none"
+						{leftMap && (
+							<>
+								<button
+									type="button"
+									onClick={() => adjustZoom(1 / 1.25)}
+									className={`${toolClass} w-6`}
+									aria-label="缩小地图"
 								>
-									{snapshots.map((s) => (
-										<option key={s.relPath} value={s.relPath}>
-											前：{s.name}
-										</option>
-									))}
-								</select>
-								<span className="text-ink-faint">→</span>
-								<select
-									aria-label="后期快照"
-									value={diffToPath}
-									onChange={(e) => setDiffToPath(e.target.value)}
-									className="min-w-0 flex-1 rounded border border-border bg-canvas px-1.5 py-0.5 text-ui-11 text-ink outline-none"
+									−
+								</button>
+								<button
+									type="button"
+									onClick={resetViewport}
+									title="复位缩放与位置"
+									className={`${toolClass} w-11 tabular-nums`}
 								>
-									{snapshots.map((s) => (
-										<option key={s.relPath} value={s.relPath}>
-											后：{s.name}
-										</option>
-									))}
-								</select>
-							</div>
-							{diffResult && (
-								<>
-									{diffResult.stateDeltas.slice(0, 6).map((st) => (
-										<div
-											key={st.stateId}
-											className="flex items-center justify-between gap-2 text-ui-11 text-ink-2"
-										>
-											<span className="truncate font-medium text-ink">{st.stateName}</span>
-											<span className="shrink-0 font-mono text-ink-dim">
-												地块 {formatSigned(st.netCells)}（+{st.gainedCells}/-{st.lostCells}）· 兵力{" "}
-												{formatSigned(st.netPersonnel)}
-											</span>
-										</div>
-									))}
-									{diffResult.transferredBurgs.slice(0, 6).map((b) => (
-										<div
-											key={`${b.burgId}-${b.toStateId}`}
-											className="flex items-center justify-between gap-2 text-ui-11 text-ink-dim"
-										>
-											<span className="truncate">
-												{b.burgName}（{b.sector}
-												{b.isCapital ? "·都" : ""}
-												{b.isPort ? "·港" : ""}）
-											</span>
-											<span className="shrink-0">
-												{b.fromStateName} → {b.toStateName}
-											</span>
-										</div>
-									))}
-								</>
-							)}
-						</div>
-					)}
-				</div>
-			)}
+									{Math.round(leftViewport.scale * 100)}%
+								</button>
+								<button
+									type="button"
+									onClick={() => adjustZoom(1.25)}
+									className={`${toolClass} w-6`}
+									aria-label="放大地图"
+								>
+									+
+								</button>
+								{mapMode === "single" && (
+									<button
+										type="button"
+										onClick={() => {
+											setFillSingle(!fillSingle);
+											resetViewport();
+										}}
+										className={toolClass}
+										title={fillSingle ? "查看完整地图" : "等比铺满视口，可拖动查看边缘"}
+									>
+										{fillSingle ? "全图" : "铺满"}
+									</button>
+								)}
+							</>
+						)}
+					</>
+				)}
+				<button
+					type="button"
+					aria-label="地图操作"
+					ref={moreRef}
+					aria-expanded={toolsOpen}
+					title="地图操作"
+					className={`${toolClass} ml-auto w-7 ${toolsOpen ? "bg-hover" : ""}`}
+					onClick={() => setToolsOpen(!toolsOpen)}
+				>
+					<MoreIcon size={16} />
+				</button>
 
-			{/* 主视口 */}
-			<div className="flex min-h-0 flex-1 flex-col gap-2 p-3">
-				{mapMode === "pixi-sandbox" ? (
-					<>
-						<div className="flex shrink-0 flex-wrap items-center justify-between gap-2 text-ui-11 text-ink-dim">
-							<span className="truncate">
-								{bridgeStatus}
-								{selectionHint ? ` · ${selectionHint}` : ""}
-							</span>
-							{canMountIframe && (
-								<div className="flex flex-wrap items-center gap-1.5">
-									{(loadableSnapshots.length > 0 || maps.length > 0) && (
-										<select
-											aria-label="选择要载入沙盘的工作区快照"
-											value={selectedSandboxSnapshot}
-											onChange={(e) => {
-												const val = e.target.value;
-												if (val.startsWith("map:")) {
-													setLeftMapPath(val.slice("map:".length));
-													setMapMode("single");
-												} else {
-													setSelectedSandboxSnapshot(val);
-												}
+				{toolsOpen && (
+					<section
+						aria-label="地图操作面板"
+						className={`absolute top-full z-30 mt-1 grid w-80 max-w-[calc(100vw-32px)] gap-1 overflow-y-auto rounded-xl bg-surface p-2 shadow-pop ${sandbox ? "left-0" : "right-2"}`}
+						style={{ maxHeight: "min(62vh, 440px)" }}
+					>
+						{sandbox ? (
+							<>
+								<div className="px-2.5 py-1.5 text-ui-11 break-all text-ink-dim">
+									{bridgeStatus}
+									{selectionHint ? ` · ${selectionHint}` : ""}
+								</div>
+								{canMountIframe && groupedOptions.length > 0 && (
+									<Select
+										ariaLabel="选择要载入沙盘的工作区快照"
+										value={selectedSandboxSnapshot ? `snapshot:${selectedSandboxSnapshot}` : "选择地图"}
+										options={groupedOptions}
+										onChange={changeAsset}
+									/>
+								)}
+								{canMountIframe && loadableSnapshots.length > 0 && (
+									<div className="flex justify-between">
+										<button
+											type="button"
+											disabled={!bridgeReady || bridgeBusy || !selectedSandboxSnapshot}
+											onClick={() => {
+												setToolsOpen(false);
+												void handleLoadSnapshotToSandbox();
 											}}
-											className="max-w-40 rounded border border-border bg-surface px-1.5 py-0.5 text-ui-11 text-ink outline-none"
+											className={`${actionClass} text-accent`}
 										>
-											{loadableSnapshots.length === 0 && (
-												<option value="" disabled>
-													暂无沙盘快照
-												</option>
-											)}
-											{loadableSnapshots.length > 0 && (
-												<optgroup label="沙盘地图（.map / .json）">
-													{loadableSnapshots.map((s) => (
-														<option key={s.relPath} value={s.relPath}>
-															{s.name} ({s.format === "fmg-map" ? ".map" : ".json"})
-														</option>
-													))}
-												</optgroup>
-											)}
-											{maps.length > 0 && (
-												<optgroup label="静态底图（切回单图查看）">
-													{maps.map((m) => (
-														<option key={m.relPath} value={`map:${m.relPath}`}>
-															{m.name}
-														</option>
-													))}
-												</optgroup>
-											)}
-										</select>
-									)}
-									{loadableSnapshots.length > 0 && (
-										<>
+											载入快照
+										</button>
+										{localWorkspace && selectedSandboxSnapshot && (
 											<button
 												type="button"
-												disabled={!bridgeReady || bridgeBusy || !selectedSandboxSnapshot}
-												onClick={() => void handleLoadSnapshotToSandbox()}
-												className="rounded border border-border px-2 py-0.5 text-ui-11 text-ink-2 hover:bg-hover hover:text-ink disabled:opacity-40"
+												disabled={deletingAsset}
+												onClick={() => void handleTrashMapAsset(selectedSandboxSnapshot, "snapshot")}
+												className={`${actionClass} hover:text-err`}
+												title="将选中快照移入系统回收站"
 											>
-												载入快照
+												删除快照
 											</button>
-											{localWorkspace && selectedSandboxSnapshot && (
-												<button
-													type="button"
-													disabled={deletingAsset}
-													onClick={() => void handleTrashMapAsset(selectedSandboxSnapshot, "snapshot")}
-													className="rounded border border-border px-2 py-0.5 text-ui-11 text-ink-dim hover:border-err/40 hover:bg-err/10 hover:text-err disabled:opacity-40"
-													title="将选中的 .map 或 .json 快照移入系统回收站"
-												>
-													删除快照
-												</button>
-											)}
-										</>
-									)}
+										)}
+									</div>
+								)}
+								{canMountIframe && (
 									<button
 										type="button"
 										disabled={!bridgeReady || bridgeBusy}
 										onClick={handleResetSandbox}
-										className="rounded border border-border px-2 py-0.5 text-ui-11 text-ink-dim hover:border-err/40 hover:bg-err/10 hover:text-err disabled:opacity-40"
-										title="清空当前沙盘中已载入的战区缓存与自动暂存"
+										className={`${actionClass} hover:text-err`}
+										title="清空当前战区缓存与自动暂存，保留历史快照"
 									>
 										清空沙盘
 									</button>
+								)}
+								<div className="fade-rule" />
+								<button
+									type="button"
+									className={actionClass}
+									aria-expanded={developerOpen}
+									onClick={() => setDeveloperOpen(!developerOpen)}
+								>
+									<GearIcon className="mr-1.5 inline" />
+									开发者设置
+								</button>
+								{developerOpen && (
+									<div className="grid gap-2 px-1 pb-1">
+										<div className="flex flex-wrap gap-1">
+											{PIXI_SANDBOX_PRESET_URLS.map((preset) => {
+												const url = new URL(preset);
+												const active = sanitizedPixiUrl === url.toString();
+												const probe = probeMap[url.toString()];
+												return (
+													<button
+														key={preset}
+														type="button"
+														className={`${toolClass} ${active ? "bg-hover text-accent" : ""}`}
+														aria-pressed={active}
+														onClick={() => connect(preset)}
+														title={probe?.reachable ? `在线 · ${probe.latencyMs}ms` : url.toString()}
+													>
+														{isBuiltinSandboxUrl(preset) ? "内置沙盘" : `:${url.port}`}
+													</button>
+												);
+											})}
+										</div>
+										<input
+											type="url"
+											aria-label="沙盘服务地址"
+											value={pixiDraftUrl}
+											onChange={(event) => setPixiDraftUrl(event.target.value)}
+											onKeyDown={(event) => {
+												if (event.key === "Enter") connect(pixiDraftUrl);
+											}}
+											placeholder={BUILTIN_PIXI_SANDBOX_URL}
+											className="min-w-0 rounded-lg bg-hover px-2 py-1.5 text-ui-12 text-ink"
+										/>
+										<div className="flex flex-wrap gap-1">
+											<button
+												type="button"
+												disabled={probing}
+												className={toolClass}
+												onClick={() => connect(pixiDraftUrl)}
+											>
+												{probing ? "检测中…" : isBuiltinSandboxUrl(pixiDraftUrl) ? "刷新" : "连接"}
+											</button>
+											<button
+												type="button"
+												disabled={!bridgeReady}
+												className={toolClass}
+												onClick={() => postBridgeContext(false)}
+											>
+												同步上下文
+											</button>
+											{sanitizedPixiUrl && !isBuiltinSandbox && (
+												<button
+													type="button"
+													onClick={() => void getPi().openExternal({ url: sanitizedPixiUrl })}
+													className={toolClass}
+												>
+													外部打开
+												</button>
+											)}
+										</div>
+									</div>
+								)}
+							</>
+						) : (
+							<>
+								{mapMode === "side-by-side" && (
 									<button
 										type="button"
-										disabled={!bridgeReady || bridgeBusy || !cwd}
-										onClick={handleExportSandboxToWorkspace}
-										className="rounded border border-border px-2 py-0.5 text-ui-11 text-ink-2 hover:bg-hover hover:text-ink disabled:opacity-40"
+										aria-pressed={syncViewport}
+										onClick={() => {
+											setSyncViewport(!syncViewport);
+											if (!syncViewport) setRightViewport(leftViewport);
+										}}
+										className={actionClass}
 									>
-										存回工作区
+										{syncViewport ? "取消同步缩放与平移" : "同步缩放与平移"}
 									</button>
+								)}
+								{localWorkspace && leftMap && leftSrc && (
 									<button
 										type="button"
-										disabled={!bridgeReady}
-										onClick={() => postBridgeContext(false)}
-										className="rounded border border-border px-2 py-0.5 text-ui-11 text-ink-dim hover:bg-hover hover:text-ink disabled:opacity-40"
+										onClick={handleEditImageInSandbox}
+										className={`${actionClass} text-accent`}
 									>
-										同步上下文
+										在沙盘中编辑此图
 									</button>
+								)}
+								{localWorkspace && (
+									<button
+										type="button"
+										disabled={importingFile}
+										onClick={() => void handleImportMapFile()}
+										className={actionClass}
+									>
+										{importingFile ? "导入中…" : "导入地图"}
+									</button>
+								)}
+								{localWorkspace && leftMap && (
+									<>
+										<button
+											type="button"
+											className={actionClass}
+											onClick={() => void handleRevealMapFile(leftMap.relPath)}
+										>
+											定位原图
+										</button>
+										<button
+											type="button"
+											disabled={deletingAsset}
+											onClick={() => void handleTrashMapAsset(leftMap.relPath, "map")}
+											className={`${actionClass} hover:text-err`}
+											title="将当前地图移入系统回收站"
+										>
+											删除此图
+										</button>
+									</>
+								)}
+								<div className="px-2.5 py-1 text-ui-11 text-ink-dim">
+									滚轮缩放 · 拖动平移 · 双击放大或复位
 								</div>
-							)}
-						</div>
+							</>
+						)}
+						{!sandbox && snapshots.length >= 2 && (
+							<>
+								<div className="fade-rule" />
+								<button
+									type="button"
+									className={actionClass}
+									aria-expanded={diffExpanded}
+									onClick={() => setDiffExpanded(!diffExpanded)}
+								>
+									{diffExpanded ? "收起差分" : "对比两期快照"}
+								</button>
+								{diffExpanded && (
+									<div className="grid gap-2 px-2.5 pb-1 text-ui-11 text-ink-2">
+										<div className="flex min-w-0 items-center gap-1">
+											<Select
+												ariaLabel="前期快照"
+												className="min-w-0 flex-1"
+												value={diffFromPath}
+												options={diffOptions}
+												onChange={setDiffFromPath}
+											/>
+											<span aria-hidden className="text-ink-faint">
+												→
+											</span>
+											<Select
+												ariaLabel="后期快照"
+												className="min-w-0 flex-1"
+												value={diffToPath}
+												options={diffOptions}
+												onChange={setDiffToPath}
+											/>
+										</div>
+										<p>
+											{diffResult
+												? `领土变动 ${diffResult.changedCellCount} 格 · 易手城池 ${diffResult.transferredBurgs.length} 座 · 兵力净变 ${formatSigned(diffResult.netTotalPersonnel)}`
+												: diffError
+													? `快照差分失败：${diffError}`
+													: "请选择两份不同的快照"}
+										</p>
+										{diffResult && (
+											<>
+												{diffResult.stateDeltas.slice(0, 6).map((st) => (
+													<div
+														key={st.stateId}
+														className="flex items-center justify-between gap-2 text-ui-11 text-ink-2"
+													>
+														<span className="truncate font-medium text-ink">{st.stateName}</span>
+														<span className="shrink-0 font-mono text-ink-dim">
+															地块 {formatSigned(st.netCells)}（+{st.gainedCells}/-{st.lostCells}）· 兵力{" "}
+															{formatSigned(st.netPersonnel)}
+														</span>
+													</div>
+												))}
+												{diffResult.transferredBurgs.slice(0, 6).map((b) => (
+													<div
+														key={`${b.burgId}-${b.toStateId}`}
+														className="flex items-center justify-between gap-2 text-ui-11 text-ink-dim"
+													>
+														<span className="truncate">
+															{b.burgName}（{b.sector}
+															{b.isCapital ? "·都" : ""}
+															{b.isPort ? "·港" : ""}）
+														</span>
+														<span className="shrink-0">
+															{b.fromStateName} → {b.toStateName}
+														</span>
+													</div>
+												))}
+											</>
+										)}
+									</div>
+								)}
+							</>
+						)}
+					</section>
+				)}
+			</div>
 
+			<div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+				{sandbox ? (
+					<>
+						{preview && (
+							<>
+								{failedPreview !== preview.src && (
+									<img
+										src={preview.src}
+										alt={preview.map.name}
+										onError={() => setFailedPreview(preview.src)}
+										className={`pointer-events-none absolute inset-0 h-full w-full ${fillPreview ? "object-cover" : "object-contain py-12"}`}
+									/>
+								)}
+								<div className="absolute right-2 bottom-2 z-10 flex max-w-[calc(100%-110px)] items-center gap-2 rounded-lg bg-surface/95 p-1 pl-2.5 text-ui-11 shadow-pop">
+									<span className="truncate text-ink-2" title={preview.map.name}>
+										{failedPreview === preview.src
+											? "无法预览，请导入其他地图"
+											: canCreate
+												? `底图预览 · ${preview.map.name}`
+												: "仅供预览，暂不支持此格式建图"}
+									</span>
+									{failedPreview !== preview.src && (
+										<button type="button" className="wy-btn shrink-0" onClick={() => setFillPreview(!fillPreview)}>
+											{fillPreview ? "全图" : "铺满"}
+										</button>
+									)}
+									{canCreate && (
+										<button
+											type="button"
+											className="wy-primary shrink-0"
+											disabled={bridgeBusy}
+											onClick={() =>
+												dispatchCreateImageTheater({
+													name: preview.map.name,
+													imageUrl: preview.src,
+													imageRelPath: preview.map.relPath,
+													gridPreset: "standard",
+												})
+											}
+										>
+											用此图建战区
+										</button>
+									)}
+								</div>
+							</>
+						)}
+						{canMountIframe && (trouble || bridgeBusy || selectionHint) && (
+							<div
+								role="status"
+								className={`pointer-events-none absolute bottom-14 left-2 z-10 max-w-[90%] rounded-md bg-surface/95 px-2 py-1 text-ui-11 shadow-soft ${trouble ? "text-err" : "text-ink-2"}`}
+							>
+								{trouble || bridgeBusy ? bridgeStatus : selectionHint}
+							</div>
+						)}
 						{!sanitizedPixiUrl || !effectiveIframeSrc ? (
 							<div className="flex flex-1 items-center justify-center rounded-xl border border-border bg-surface p-6 text-center text-ui-12 text-ink-dim">
-								仅支持内置沙盘（{BUILTIN_PIXI_SANDBOX_URL}）或本机/私有局域网 http:// / https:// 沙盘服务地址。
+								连接地址无效，请在地图操作的开发者设置中切回内置沙盘。
 							</div>
 						) : !canMountIframe ? (
 							<div className="flex flex-1 flex-col items-center justify-center gap-3 rounded-xl border border-border bg-surface p-6 text-center">
 								<p className="text-ui-13 font-medium text-ink">
-									{probing ? "正在探测外部调试沙盘服务…" : `未检测到外部调试沙盘（${sanitizedPixiUrl}）`}
+									{probing ? "正在探测外部调试沙盘服务…" : "未能连接外部沙盘"}
 								</p>
 								<p className="max-w-sm text-ui-12 text-ink-dim">
-									{activeProbe?.error ? `原因：${activeProbe.error}。` : ""}建议直接切回开箱即用的
-									<strong className="font-medium text-ink">「内置沙盘」</strong>
-									，或在 <code className="font-mono">packages/pixi-sandbox</code> 启动开发服务。
+									可切回内置沙盘，或在开发者设置里检查连接地址。
 								</p>
 								<div className="flex flex-wrap items-center justify-center gap-2">
 									<button
@@ -2197,16 +2398,15 @@ export function AtlasComparePanel() {
 								title="司命 Pixi 互动沙盘"
 								sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-modals"
 								onLoad={handleIframeLoad}
-								className="min-h-[300px] w-full flex-1 rounded-xl border border-border bg-surface"
+								className={`relative min-h-0 w-full flex-1 border-0 scheme-light dark:scheme-dark ${preview ? "bg-transparent" : "bg-[#201f1c]"}`}
 							/>
 						)}
 					</>
 				) : maps.length === 0 ? (
 					<div className="flex flex-1 flex-col items-center justify-center gap-3 px-4 text-center">
-						<p className="text-ui-14 font-medium text-ink">05-沙盘与图集/ 下暂无静态地图</p>
+						<p className="text-ui-14 font-medium text-ink">尚未导入地图</p>
 						<p className="max-w-sm text-ui-12 leading-relaxed text-ink-dim">
-							将战略态势图（PNG / JPG / WEBP / SVG）或沙盘快照（.json / .map）放入{" "}
-							<code className="font-mono">05-沙盘与图集/</code> 即可比对与查图。
+							导入图片进行对比，或打开 .map 和 .json 快照进入动态沙盘。
 						</p>
 						<div className="flex flex-wrap items-center justify-center gap-2">
 							{loadableSnapshots.length > 0 && (
@@ -2249,13 +2449,16 @@ export function AtlasComparePanel() {
 					<div className="flex flex-1 flex-col items-center justify-center gap-2.5 rounded-xl border border-border bg-surface p-6 text-center">
 						<p className="text-ui-13 font-medium text-ink">SSH 远端工作区暂不支持本地静态图片直读</p>
 						<p className="max-w-sm text-ui-12 leading-relaxed text-ink-dim">
-							当前工作区位于 SSH 远端环境，本地 <code className="font-mono">wenyou-asset://</code> 协议与「在沙盘中编辑此图」仅支持本机战役目录；你仍可使用上方的结构化快照差分或切换到「动态沙盘」载入 JSON / .map 工程。
+							远端可对比两期快照，或切换到动态沙盘载入工程。在本机打开世界后可以直接编辑图片。
 						</p>
 					</div>
 				) : mapMode === "single" ? (
 					<ZoomableMapStage
+						key={`left:${leftSrc}`}
 						src={leftSrc}
 						label={leftMap?.name ?? "主图"}
+						single
+						fill={fillSingle}
 						viewport={leftViewport}
 						onViewportChange={handleLeftViewport}
 						onRevealOriginal={leftMap ? () => void handleRevealMapFile(leftMap.relPath) : undefined}
@@ -2266,6 +2469,7 @@ export function AtlasComparePanel() {
 				) : mapMode === "side-by-side" ? (
 					<div className="grid min-h-0 flex-1 grid-cols-2 gap-2.5">
 						<ZoomableMapStage
+							key={`left:${leftSrc}`}
 							src={leftSrc}
 							label={leftMap?.name ?? "左图"}
 							viewport={leftViewport}
@@ -2276,6 +2480,7 @@ export function AtlasComparePanel() {
 							onSwitchToSandbox={() => setMapMode("pixi-sandbox")}
 						/>
 						<ZoomableMapStage
+							key={`right:${rightSrc}`}
 							src={rightSrc}
 							label={rightMap?.name ?? "右图"}
 							viewport={rightViewport}
@@ -2288,6 +2493,7 @@ export function AtlasComparePanel() {
 					</div>
 				) : (
 					<SliderCompareStage
+						key={JSON.stringify([leftSrc, rightSrc])}
 						leftSrc={leftSrc}
 						rightSrc={rightSrc}
 						leftLabel={leftMap?.name ?? "前期"}
@@ -2300,12 +2506,6 @@ export function AtlasComparePanel() {
 						hasSnapshots={loadableSnapshots.length > 0}
 						onSwitchToSandbox={() => setMapMode("pixi-sandbox")}
 					/>
-				)}
-
-				{mapMode !== "pixi-sandbox" && maps.length > 0 && (
-					<p className="shrink-0 text-center text-ui-11 text-ink-faint">
-						滚轮缩放（50%~500%）· 鼠标左键拖拽平移 · 双击切换 100%/200%
-					</p>
 				)}
 			</div>
 		</div>

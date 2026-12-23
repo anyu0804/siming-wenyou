@@ -74,7 +74,7 @@ export function ProjectRow({
 				<span className="grid h-4 w-4 shrink-0 place-items-center" aria-hidden="true">
 					{icon}
 				</span>
-				<span className="min-w-0 flex-1 truncate text-left font-medium">{label}</span>
+				<span className="wy-title min-w-0 flex-1 truncate text-left font-medium">{label}</span>
 				{environment && <RemoteEnvironmentIndicator environment={environment} />}
 				{pinned && (
 					<span className="grid h-4 w-4 shrink-0 place-items-center text-ink-faint" aria-hidden="true">

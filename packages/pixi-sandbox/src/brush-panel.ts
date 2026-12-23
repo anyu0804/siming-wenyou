@@ -1,3 +1,4 @@
+import { type ToolIcon, toolIcon } from './tool-icons';
 import { appStore, recomputeBurgTiers, type InteractionMode, type MapData, type ProvinceItem, type StateItem, type ViewMode } from './store';
 import { canRedo, canUndo, purgeEntityPaintHistory, redoPaint, undoPaint } from './map-renderer';
 import { canUndoRetouch, undoRetouch } from './retouch-layer';
@@ -18,11 +19,11 @@ const VIEWS: Array<{ mode: ViewMode; label: string }> = [
   { mode: 'province', label: '省份' },
 ];
 
-const TOOLS: Array<{ mode: InteractionMode; label: string; icon: string; hint: string }> = [
-  { mode: 'pan', label: '漫游', icon: '✋', hint: '拖动/缩放地图' },
-  { mode: 'brush-state', label: '刷政权', icon: '⚑', hint: '把地块划给当前势力' },
-  { mode: 'brush-province', label: '刷省份', icon: '⌗', hint: '把地块划给当前省份' },
-  { mode: 'burg-edit', label: '城市编辑', icon: '🏙', hint: '点击陆地新建城市 · 点击城市编辑属性 · 拖拽城市移位' },
+const TOOLS: Array<{ mode: InteractionMode; label: string; icon: ToolIcon; hint: string }> = [
+  { mode: 'pan', label: '漫游', icon: 'pan', hint: '拖动/缩放地图' },
+  { mode: 'brush-state', label: '刷政权', icon: 'flag', hint: '把地块划给当前势力' },
+  { mode: 'brush-province', label: '刷省份', icon: 'province', hint: '把地块划给当前省份' },
+  { mode: 'burg-edit', label: '城市编辑', icon: 'city', hint: '点击陆地新建城市 · 点击城市编辑属性 · 拖拽城市移位' },
 ];
 
 type EntityKind = 'state' | 'province';
@@ -54,6 +55,7 @@ export function initBrushPanel(rootEl: HTMLElement): void {
 
   const panel = document.createElement('div');
   panel.id = MODEL_KEY;
+  panel.hidden = true;
   panelEl = panel;
   panel.addEventListener('pointerdown', () => setInputOwner('map'));
 
@@ -102,7 +104,7 @@ function buildHeader(): HTMLDivElement {
 
   const subtitle = document.createElement('div');
   subtitle.className = 'bp-subtitle';
-  subtitle.textContent = '文游战略沙盘 v0.9.1';
+  subtitle.textContent = '选择工具后可收起画笔继续作业';
 
   header.append(title, subtitle);
   return header;
@@ -170,7 +172,7 @@ function buildToolSwitch(): HTMLDivElement {
 
     const icon = document.createElement('span');
     icon.className = 'bp-icon';
-    icon.textContent = tool.icon;
+    icon.innerHTML = toolIcon(tool.icon);
 
     const label = document.createElement('span');
     label.textContent = tool.label;
@@ -246,13 +248,13 @@ function buildEntityActionRow(kind: EntityKind): HTMLDivElement {
   const actions = kind === 'state'
     ? [
         { label: '+ 新建国家', title: '新建一个政权，并立即切换到涂刷政权模式', run: openCreateStateForm },
-        { label: '✎ 改名/色', title: '修改当前选中势力的名称与颜色', run: openEditStateForm },
-        { label: '🗑 删除', title: '删除当前选中势力，其地块回归中立地', run: deleteActiveState },
+        { label: '改名/色', title: '修改当前选中势力的名称与颜色', run: openEditStateForm },
+        { label: '删除', title: '删除当前选中势力，其地块回归中立地', run: deleteActiveState },
       ]
     : [
         { label: '+ 新建省份', title: '新建一个省份，并立即切换到涂刷省份模式', run: openCreateProvinceForm },
-        { label: '✎ 改名/色', title: '修改当前选中省份的名称、颜色与所属国家', run: openEditProvinceForm },
-        { label: '🗑 删除', title: '删除当前选中省份，其地块归还国家直辖', run: deleteActiveProvince },
+        { label: '改名/色', title: '修改当前选中省份的名称、颜色与所属国家', run: openEditProvinceForm },
+        { label: '删除', title: '删除当前选中省份，其地块归还国家直辖', run: deleteActiveProvince },
       ];
 
   for (const action of actions) {
@@ -322,7 +324,7 @@ function buildImageRetouchControls(): HTMLDivElement {
   eraseBtn.type = 'button';
   eraseBtn.className = 'bp-btn bp-btn-mini';
   eraseBtn.dataset.tool = 'retouch-erase';
-  eraseBtn.textContent = '🖌 修补擦字笔';
+  eraseBtn.textContent = '修补擦字笔';
   eraseBtn.title = '左键涂抹覆盖底图旧字 · 按住 Alt+左键可随时吸色';
   eraseBtn.addEventListener('click', () => {
     appStore.interactionMode = 'retouch-erase';
@@ -336,7 +338,7 @@ function buildImageRetouchControls(): HTMLDivElement {
   pickBtn.type = 'button';
   pickBtn.className = 'bp-btn bp-btn-mini';
   pickBtn.dataset.tool = 'retouch-pick';
-  pickBtn.textContent = '🧪 吸取底图色';
+  pickBtn.textContent = '吸取底图色';
   pickBtn.title = '点击底图吸取颜色（也可在擦字时按 Alt+左键吸色）';
   pickBtn.addEventListener('click', () => {
     appStore.interactionMode = 'retouch-pick';
@@ -731,7 +733,7 @@ function openCreateStateForm(): void {
     submitLabel: '确认新建',
     fields: [
       { key: 'name', label: '国名', kind: 'text', value: '新政权', required: true },
-      { key: 'color', label: '颜色', kind: 'color', value: '#7c3aed' },
+      { key: 'color', label: '颜色', kind: 'color', value: '#bd3d32' },
       {
         key: 'capital',
         label: '首都城市',
@@ -855,7 +857,7 @@ function openCreateProvinceForm(): void {
     fields: [
       { key: 'name', label: '省名', kind: 'text', value: '新省份', required: true },
       { key: 'state', label: '所属国家', kind: 'select', value: String(defaultStateId), options: stateOptions(mapData) },
-      { key: 'color', label: '颜色', kind: 'color', value: '#38bdf8' },
+      { key: 'color', label: '颜色', kind: 'color', value: '#668979' },
       {
         key: 'capital',
         label: '省首府城市',
@@ -1167,53 +1169,53 @@ function injectStyles(): void {
   #wenyou-brush-panel {
     position: fixed; left: 16px; top: 16px; width: 252px;
     max-height: calc(100vh - 32px); overflow-y: auto;
-    background: rgba(13, 19, 26, 0.92);
-    border: 1px solid rgba(148, 163, 184, 0.28);
+    background: rgba(41, 38, 32, 0.92);
+    border: 1px solid rgba(202, 185, 156, 0.28);
     border-radius: 14px; padding: 14px 14px 12px;
-    color: #e2e8f0; font-size: 12px; line-height: 1.45;
+    color: var(--ink-text); font-size: 12px; line-height: 1.45;
     box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
     backdrop-filter: blur(8px); z-index: 30;
   }
   #wenyou-brush-panel .bp-header { margin-bottom: 6px; }
-  #wenyou-brush-panel .bp-title { font-size: 14px; font-weight: 700; letter-spacing: .5px; color: #f8fafc; }
-  #wenyou-brush-panel .bp-subtitle { font-size: 10px; color: #7f94ad; letter-spacing: .4px; }
-  #wenyou-brush-panel .bp-summary { font-size: 11px; color: #93c5fd; font-variant-numeric: tabular-nums; padding: 2px 0 8px; border-bottom: 1px solid rgba(148,163,184,.18); margin-bottom: 10px; }
+  #wenyou-brush-panel .bp-title { font-family: var(--map-title); font-size: 15px; font-weight: 700; letter-spacing: .5px; color: var(--parchment); }
+  #wenyou-brush-panel .bp-subtitle { font-size: 10px; color: var(--ink-subtle); letter-spacing: .4px; }
+  #wenyou-brush-panel .bp-summary { font-size: 11px; color: var(--ink-highlight); font-variant-numeric: tabular-nums; padding: 2px 0 8px; border-bottom: 1px solid rgba(202, 185, 156,.18); margin-bottom: 10px; }
   #wenyou-brush-panel .bp-section { margin-bottom: 12px; }
-  #wenyou-brush-panel .bp-label { font-size: 10px; letter-spacing: 1.5px; text-transform: uppercase; color: #7f94ad; margin-bottom: 6px; }
+  #wenyou-brush-panel .bp-label { font-size: 10px; letter-spacing: 1.5px; text-transform: uppercase; color: var(--ink-subtle); margin-bottom: 6px; }
   #wenyou-brush-panel .bp-buttons { display: flex; gap: 6px; flex-wrap: wrap; }
-  #wenyou-brush-panel .bp-buttons-column { flex-direction: column; }
+  #wenyou-brush-panel .bp-buttons-column { display: grid; grid-template-columns: 1fr 1fr; }
   #wenyou-brush-panel .bp-btn {
     flex: 1 1 auto; min-width: 52px; padding: 6px 8px; cursor: pointer;
-    background: rgba(51, 65, 85, 0.55); color: #cbd5e1;
-    border: 1px solid rgba(148, 163, 184, 0.22); border-radius: 8px;
+    background: transparent; color: var(--ink-text);
+    border: none; border-radius: 5px;
     font-family: inherit; font-size: 12px; transition: all .12s ease;
   }
-  #wenyou-brush-panel .bp-btn:hover { background: rgba(71, 85, 105, 0.75); color: #f1f5f9; }
+  #wenyou-brush-panel .bp-btn:hover { background: rgba(94, 85, 72, 0.75); color: var(--parchment); }
   #wenyou-brush-panel .bp-btn:disabled { opacity: .4; cursor: default; }
-  #wenyou-brush-panel .bp-btn-active { background: #2563eb; border-color: #3b82f6; color: #f8fafc; box-shadow: 0 0 0 1px rgba(59,130,246,.5) inset; }
+  #wenyou-brush-panel .bp-btn-active { background: var(--ink-control); color: var(--ink-highlight); }
   #wenyou-brush-panel .bp-btn-tool { display: flex; align-items: center; gap: 8px; text-align: left; }
   #wenyou-brush-panel .bp-icon { font-size: 13px; opacity: .9; }
   #wenyou-brush-panel .bp-actions { display: flex; gap: 4px; margin: 0 0 6px; }
   #wenyou-brush-panel .bp-btn-mini { min-width: 0; padding: 4px 4px; font-size: 10.5px; border-radius: 6px; }
   #wenyou-brush-panel .bp-btn-mini[data-entity-action]:last-child:hover { background: rgba(153, 27, 27, .78); border-color: rgba(248,113,113,.55); color: #fee2e2; }
   #wenyou-brush-panel .bp-stack { display: flex; flex-direction: column; gap: 6px; }
-  #wenyou-brush-panel .bp-row { display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: #a9b6c7; }
+  #wenyou-brush-panel .bp-row { display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--ink-subtle); }
   #wenyou-brush-panel .bp-row-select { gap: 8px; }
-  #wenyou-brush-panel .bp-value { color: #f1f5f9; font-variant-numeric: tabular-nums; }
-  #wenyou-brush-panel input[type="range"] { width: 100%; accent-color: #3b82f6; }
+  #wenyou-brush-panel .bp-value { color: var(--parchment); font-variant-numeric: tabular-nums; }
+  #wenyou-brush-panel input[type="range"] { width: 100%; accent-color: var(--ink-accent); }
   #wenyou-brush-panel .bp-select {
-    flex: 1; min-width: 0; background: rgba(30, 41, 59, 0.9); color: #e2e8f0;
-    border: 1px solid rgba(148, 163, 184, 0.25); border-radius: 6px;
+    flex: 1; min-width: 0; background: rgba(77, 69, 58, 0.9); color: var(--ink-text);
+    border: 1px solid rgba(202, 185, 156, 0.25); border-radius: 6px;
     font-family: inherit; font-size: 11px; padding: 3px 4px; outline: none;
   }
-  #wenyou-brush-panel .bp-check { display: flex; align-items: center; gap: 6px; color: #a9b6c7; font-size: 11px; cursor: pointer; }
-  #wenyou-brush-panel .bp-check input { accent-color: #3b82f6; }
+  #wenyou-brush-panel .bp-check { display: flex; align-items: center; gap: 6px; color: var(--ink-subtle); font-size: 11px; cursor: pointer; }
+  #wenyou-brush-panel .bp-check input { accent-color: var(--ink-accent); }
   #wenyou-brush-panel .bp-retouch-color-wrap { display: flex; align-items: center; gap: 6px; }
-  #wenyou-brush-panel .bp-color-input { width: 28px; height: 22px; padding: 0; border: 1px solid rgba(148,163,184,.35); border-radius: 5px; background: transparent; cursor: pointer; }
+  #wenyou-brush-panel .bp-color-input { width: 28px; height: 22px; padding: 0; border: 1px solid rgba(202, 185, 156,.35); border-radius: 5px; background: transparent; cursor: pointer; }
   #wenyou-brush-panel .bp-hex { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; }
-  #wenyou-brush-panel .bp-retouch-tip { font-size: 10px; color: #7f94ad; line-height: 1.4; }
-  #wenyou-brush-panel .bp-status { margin-top: 4px; padding-top: 8px; border-top: 1px solid rgba(148,163,184,.18); font-size: 11px; color: #8fa4bb; white-space: pre-line; }
-  #wenyou-brush-panel .bp-hint { margin-top: 4px; font-size: 10px; color: #64748b; line-height: 1.5; }
+  #wenyou-brush-panel .bp-retouch-tip { font-size: 10px; color: var(--ink-subtle); line-height: 1.4; }
+  #wenyou-brush-panel .bp-status { margin-top: 4px; padding-top: 8px; border-top: 1px solid rgba(202, 185, 156,.18); font-size: 11px; color: var(--ink-subtle); white-space: pre-line; }
+  #wenyou-brush-panel .bp-hint { margin-top: 4px; font-size: 10px; color: var(--ink-subtle); line-height: 1.5; }
 
   .bp-modal-overlay {
     position: fixed; inset: 0; z-index: 80; display: flex; align-items: center; justify-content: center;
@@ -1221,19 +1223,19 @@ function injectStyles(): void {
   }
   .bp-modal {
     width: 320px; max-width: calc(100vw - 48px); outline: none;
-    background: rgba(15, 23, 34, 0.98); border: 1px solid rgba(148, 163, 184, 0.32);
-    border-radius: 14px; padding: 16px; color: #e2e8f0;
+    background: rgba(41, 38, 32, 0.98); border: 1px solid rgba(202, 185, 156, 0.32);
+    border-radius: 14px; padding: 16px; color: var(--ink-text);
     font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; font-size: 12px;
     box-shadow: 0 24px 56px rgba(0, 0, 0, 0.6);
   }
-  .bp-modal .bp-modal-title { font-size: 13px; font-weight: 700; color: #f8fafc; margin-bottom: 12px; }
+  .bp-modal .bp-modal-title { font-size: 13px; font-weight: 700; color: var(--parchment); margin-bottom: 12px; }
   .bp-modal .bp-modal-form { display: flex; flex-direction: column; gap: 8px; }
-  .bp-modal .bp-modal-row { display: flex; align-items: center; gap: 10px; font-size: 11px; color: #a9b6c7; }
+  .bp-modal .bp-modal-row { display: flex; align-items: center; gap: 10px; font-size: 11px; color: var(--ink-subtle); }
   .bp-modal .bp-modal-row > span { flex: 0 0 68px; }
   .bp-modal .bp-select,
   .bp-modal .bp-modal-input {
-    flex: 1; min-width: 0; background: rgba(30, 41, 59, 0.95); color: #e2e8f0;
-    border: 1px solid rgba(148, 163, 184, 0.28); border-radius: 6px;
+    flex: 1; min-width: 0; background: rgba(77, 69, 58, 0.95); color: var(--ink-text);
+    border: 1px solid rgba(202, 185, 156, 0.28); border-radius: 6px;
     font-family: inherit; font-size: 11px; padding: 4px 5px; outline: none;
   }
   .bp-modal .bp-modal-input[type="color"] { height: 24px; padding: 1px 2px; cursor: pointer; }
@@ -1241,13 +1243,13 @@ function injectStyles(): void {
   .bp-modal .bp-modal-actions { display: flex; gap: 8px; margin-top: 6px; }
   .bp-modal .bp-btn {
     flex: 1; padding: 6px 8px; cursor: pointer;
-    background: rgba(51, 65, 85, 0.6); color: #cbd5e1;
-    border: 1px solid rgba(148, 163, 184, 0.24); border-radius: 8px;
+    background: rgba(77, 69, 58, 0.6); color: var(--ink-text);
+    border: 1px solid rgba(202, 185, 156, 0.24); border-radius: 8px;
     font-family: inherit; font-size: 12px;
   }
-  .bp-modal .bp-btn:hover { background: rgba(71, 85, 105, 0.8); color: #f1f5f9; }
-  .bp-modal .bp-btn-primary { background: #2563eb; border-color: #3b82f6; color: #f8fafc; }
-  .bp-modal .bp-btn-primary:hover { background: #1d4ed8; }
+  .bp-modal .bp-btn:hover { background: rgba(94, 85, 72, 0.8); color: var(--parchment); }
+  .bp-modal .bp-btn-primary { background: var(--ink-accent); border-color: var(--ink-accent); color: var(--parchment); }
+  .bp-modal .bp-btn-primary:hover { background: #8b3021; }
   `;
   document.head.appendChild(style);
 }

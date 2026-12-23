@@ -1,4 +1,9 @@
-import { LOCAL_ENVIRONMENT, type NtqqStatusSnapshot, type ProviderInfo, type UpstreamModelInfo } from "@percho/shared";
+import {
+	LOCAL_ENVIRONMENT,
+	type NtqqStatusSnapshot,
+	type ProviderInfo,
+	type UpstreamModelInfo,
+} from "@percho/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { getPi } from "../../api";
@@ -8,6 +13,7 @@ import { useSessionsStore } from "../../stores/sessions";
 import { useLocalSettingsStore } from "../../stores/settings";
 import { useUiPreferencesStore } from "../../stores/ui-preferences";
 import { LoginDialog } from "../settings/providers/LoginDialog";
+import { Select } from "../ui/Select";
 import { NtqqConfigSection } from "./NtqqConfigSection";
 
 type ModelAuthMode = "api" | "oauth" | "custom";
@@ -26,8 +32,7 @@ const FEATURED_API_PROVIDERS = [
 	"qwen-token-plan-cn",
 ] as const;
 
-const INPUT_CLASS =
-	"w-full rounded-lg border border-border bg-canvas px-3 py-1.5 text-ui-12 text-ink outline-none focus:border-accent disabled:opacity-50";
+const INPUT_CLASS = "wy-field w-full";
 
 function stripInvokePrefix(err: unknown): string {
 	const raw = err instanceof Error ? err.message : String(err);
@@ -76,21 +81,19 @@ export function sanitizeBaseUrlInput(raw: string): string {
 }
 
 /**
- * 司命两步首次启动向导：
+ * 按需打开的模型与本机群聊配置：
  *   第 1 步：选择填写 API Key / 自定义中转站 或 接入订阅账号（复用底层原生认证与 OAuth）
  *   第 2 步：填写本人 QQ 号并探测本机 NTQQ 只读消息库与密钥
  *
  * 视觉严格沿用 SettingsDialog / StartupSheet 的配色、字号与浅嵌套规范（z-50，LoginDialog z-[60] 浮于其上）。
  */
 export function WelcomeOnboardingDialog() {
-	const onboardingCompleted = useUiPreferencesStore((s) => s.onboardingCompleted);
 	const onboardingForceOpen = useUiPreferencesStore((s) => s.onboardingForceOpen);
 	const initialStep = useUiPreferencesStore((s) => s.onboardingInitialStep);
 	const closeOnboarding = useUiPreferencesStore((s) => s.closeOnboarding);
 	const settingsOpen = useLocalSettingsStore((s) => s.open);
 
-	const visible = onboardingForceOpen || !onboardingCompleted;
-	if (!visible) return null;
+	if (!onboardingForceOpen) return null;
 
 	return (
 		<EnvironmentContext.Provider value={LOCAL_ENVIRONMENT}>
@@ -181,10 +184,7 @@ function WelcomeOnboardingBody({
 
 	// 仅展示真正支持官方 OAuth / 订阅账号登录的服务商；
 	// DeepSeek 等仅支持 API Key 的服务商虽带有 SDK 通用 apiKey.login 交互输 Key 钩子，但不属于订阅账号登录，归入「填写 API Key」页签。
-	const oauthProviders = useMemo(
-		() => providers.filter((p) => !p.custom && Boolean(p.oauth)),
-		[providers],
-	);
+	const oauthProviders = useMemo(() => providers.filter((p) => !p.custom && Boolean(p.oauth)), [providers]);
 
 	const selectedProvider = useMemo(
 		() => providers.find((p) => p.id === selectedProviderId) ?? featuredProviders[0] ?? providers[0] ?? null,
@@ -343,15 +343,17 @@ function WelcomeOnboardingBody({
 				className="fixed inset-0 z-50 flex items-center justify-center bg-ink/20 px-4"
 				role="dialog"
 				aria-modal="true"
-				aria-label="司命初次配置向导"
+				aria-label="司命接入设置"
 			>
-				<div className="flex max-h-[min(86vh,680px)] w-[660px] max-w-full flex-col overflow-hidden rounded-2xl border border-border bg-surface text-ink shadow-dialog">
+				<div className="flex max-h-[min(86vh,680px)] w-[660px] max-w-full flex-col overflow-hidden rounded-2xl bg-surface text-ink shadow-dialog">
 					{/* 顶栏 */}
-					<div className="flex shrink-0 items-start justify-between gap-4 border-b border-border px-6 pt-5 pb-4">
+					<div className="flex shrink-0 items-start justify-between gap-4 fade-rule px-6 pt-5 pb-4">
 						<div>
-							<h2 className="text-ui-16 font-semibold text-ink">欢迎使用司命</h2>
+							<h2 className="wy-title text-ui-18 font-semibold text-ink">司命接入设置</h2>
 							<p className="mt-1 text-ui-12 text-ink-dim">
-								两步完成模型接入与 QQ 号绑定，随时可在「设置」中修改
+								{step === 1
+									? "起草国策、研判局势时使用模型。查档与看图可直接离线进行。"
+									: "仅在本机同步群聊时需要绑定 QQ。"}
 							</p>
 						</div>
 						<button
@@ -359,12 +361,12 @@ function WelcomeOnboardingBody({
 							onClick={onClose}
 							className="shrink-0 rounded-lg px-2.5 py-1 text-ui-12 text-ink-dim transition-colors hover:bg-hover hover:text-ink"
 						>
-							先跳过
+							关闭
 						</button>
 					</div>
 
 					{/* 两步导航条 */}
-					<div className="flex shrink-0 items-center gap-2 border-b border-border bg-canvas/50 px-6 py-2.5 text-ui-12">
+					<div className="flex shrink-0 items-center gap-2 fade-rule bg-canvas/50 px-6 py-2.5 text-ui-12">
 						<button
 							type="button"
 							onClick={() => setStep(1)}
@@ -375,9 +377,9 @@ function WelcomeOnboardingBody({
 							<span
 								className={`inline-flex h-4 w-4 items-center justify-center rounded-full font-mono text-ui-10 ${
 									configuredProviders.length > 0
-										? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+										? "bg-hover text-ok"
 										: step === 1
-											? "bg-ink text-on-ink"
+											? "bg-accent/10 text-accent"
 											: "bg-hover text-ink-dim"
 								}`}
 							>
@@ -396,9 +398,9 @@ function WelcomeOnboardingBody({
 							<span
 								className={`inline-flex h-4 w-4 items-center justify-center rounded-full font-mono text-ui-10 ${
 									ntqqSnapshot?.config.qqUin
-										? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+										? "bg-hover text-ok"
 										: step === 2
-											? "bg-ink text-on-ink"
+											? "bg-accent/10 text-accent"
 											: "bg-hover text-ink-dim"
 								}`}
 							>
@@ -413,11 +415,12 @@ function WelcomeOnboardingBody({
 						{step === 1 ? (
 							<div className="space-y-4">
 								{configuredProviders.length > 0 && (
-									<div className="flex items-center justify-between gap-2 rounded-xl bg-emerald-500/10 px-3.5 py-2 text-ui-12 text-emerald-700 dark:text-emerald-300">
+									<div className="flex items-center justify-between gap-2 rounded-xl bg-hover px-3.5 py-2 text-ui-12 text-ink-2">
 										<span className="truncate">
-											已接入：{configuredProviders.map((p) => p.name).join("、")}（共 {configuredModelCount} 个模型）
+											已接入：{configuredProviders.map((p) => p.name).join("、")}（共 {configuredModelCount}{" "}
+											个模型）
 										</span>
-										<span className="shrink-0 text-ui-11">可直接下一步</span>
+										<span className="shrink-0 text-ui-11">可返回工作台</span>
 									</div>
 								)}
 
@@ -458,64 +461,45 @@ function WelcomeOnboardingBody({
 														key={p.id}
 														type="button"
 														onClick={() => setSelectedProviderId(p.id)}
-														className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-ui-12 transition-colors ${
-															active
-																? "border-ink bg-ink text-on-ink"
-																: "border-border bg-canvas text-ink-2 hover:bg-hover hover:text-ink"
-														}`}
+														className="wy-btn"
+														aria-pressed={active}
 													>
-														{p.configured && (
-															<span
-																className={`h-1.5 w-1.5 rounded-full ${
-																	active ? "bg-emerald-300" : "bg-emerald-500"
-																}`}
-															/>
-														)}
+														{p.configured && <span className="h-1.5 w-1.5 rounded-full bg-ok" />}
 														<span>{p.name}</span>
 													</button>
 												);
 											})}
 											{otherBuiltinProviders.length > 0 && (
-												<select
-													aria-label="选择其他内置模型服务商"
-													value={
-														otherBuiltinProviders.some((p) => p.id === selectedProvider?.id)
-															? selectedProvider?.id
-															: ""
-													}
-													onChange={(e) => {
-														if (e.target.value) setSelectedProviderId(e.target.value);
+												<Select
+													ariaLabel="选择其他内置模型服务商"
+													variant="ghost"
+													value={otherBuiltinProviders.find((p) => p.id === selectedProvider?.id)?.id ?? ""}
+													options={[
+														{ value: "", label: "更多服务商…" },
+														...otherBuiltinProviders.map((p) => ({
+															value: p.id,
+															label: p.configured ? p.name + " (已配置)" : p.name,
+														})),
+													]}
+													onChange={(id) => {
+														if (id) setSelectedProviderId(id);
 													}}
-													className="rounded-lg border border-border bg-canvas px-2.5 py-1 text-ui-12 text-ink-dim outline-none focus:border-accent"
-												>
-													<option value="">更多服务商…</option>
-													{otherBuiltinProviders.map((p) => (
-														<option key={p.id} value={p.id}>
-															{p.name}
-															{p.configured ? " (已配置)" : ""}
-														</option>
-													))}
-												</select>
+												/>
 											)}
 										</div>
 
 										{selectedProvider && (
-											<div className="space-y-3 rounded-xl border border-border bg-canvas/50 p-4">
+											<div className="space-y-3 rounded-xl bg-canvas/50 p-4">
 												<div className="flex items-center justify-between gap-2">
 													<div>
-														<span className="text-ui-13 font-medium text-ink">
-															{selectedProvider.name}
-														</span>
+														<span className="text-ui-13 font-medium text-ink">{selectedProvider.name}</span>
 														<span className="ml-2 text-ui-11 text-ink-faint">
 															{selectedProvider.models.length} 个内置模型
 														</span>
 													</div>
 													<span
-														className={`rounded-full px-2 py-0.5 text-ui-10 ${
-															selectedProvider.configured
-																? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
-																: "bg-hover text-ink-faint"
-														}`}
+														className="wy-status text-ui-11"
+														data-tone={selectedProvider.configured ? "ok" : undefined}
 													>
 														{selectedProvider.configured ? "已配置" : "未配置"}
 													</span>
@@ -550,7 +534,7 @@ function WelcomeOnboardingBody({
 														type="button"
 														disabled={savingApi}
 														onClick={() => void handleSaveBuiltinApi()}
-														className="rounded-lg bg-ink px-3.5 py-1.5 text-ui-12 font-medium text-on-ink transition-colors hover:bg-ink-2 disabled:opacity-40"
+														className="wy-primary"
 													>
 														{savingApi ? "保存中…" : "保存配置"}
 													</button>
@@ -559,7 +543,7 @@ function WelcomeOnboardingBody({
 															type="button"
 															disabled={currentTestResult === "testing" || savingApi}
 															onClick={() => void handleTestBuiltinApi()}
-															className="rounded-lg border border-border bg-surface px-3 py-1.5 text-ui-12 text-ink-2 transition-colors hover:bg-hover hover:text-ink disabled:opacity-40"
+															className="wy-btn"
 														>
 															{currentTestResult === "testing" ? "测试中…" : "测试连接"}
 														</button>
@@ -569,9 +553,7 @@ function WelcomeOnboardingBody({
 												{currentTestResult && currentTestResult !== "testing" && (
 													<p
 														className={`rounded-lg px-3 py-1.5 text-ui-11 ${
-															currentTestResult.ok
-																? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-																: "bg-err/10 text-err"
+															currentTestResult.ok ? "text-ok" : "bg-err/10 text-err"
 														}`}
 													>
 														{currentTestResult.ok
@@ -582,9 +564,7 @@ function WelcomeOnboardingBody({
 												{apiFeedback && (
 													<p
 														className={`rounded-lg px-3 py-1.5 text-ui-11 ${
-															apiFeedback.kind === "error"
-																? "bg-err/10 text-err"
-																: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+															apiFeedback.kind === "error" ? "bg-err/10 text-err" : "text-ok"
 														}`}
 													>
 														{apiFeedback.text}
@@ -596,16 +576,19 @@ function WelcomeOnboardingBody({
 								) : authMode === "oauth" ? (
 									<div className="space-y-2.5">
 										<p className="text-ui-12 text-ink-dim">
-											仅列出支持官方 OAuth 浏览器授权或设备码登录的订阅服务商（如 ChatGPT、Claude、GitHub Copilot、Kimi Code）。DeepSeek 等未开放官方 OAuth 账号登录的服务商，请切换到「填写 API Key」页签接入。
+											仅列出支持官方 OAuth 浏览器授权或设备码登录的订阅服务商（如 ChatGPT、Claude、GitHub
+											Copilot、Kimi Code）。DeepSeek 等未开放官方 OAuth 账号登录的服务商，请切换到「填写 API
+											Key」页签接入。
 										</p>
 										{oauthProviders.length === 0 ? (
-											<p className="rounded-xl border border-border bg-canvas/50 px-4 py-6 text-center text-ui-12 text-ink-faint">
-												当前目录暂未检测到支持 OAuth 登录的服务商，可切换到「填写 API Key」或「自定义中转站」。
+											<p className="rounded-xl bg-canvas/50 px-4 py-6 text-center text-ui-12 text-ink-faint">
+												当前目录暂未检测到支持 OAuth 登录的服务商，可切换到「填写 API
+												Key」或「自定义中转站」。
 											</p>
 										) : (
 											<div
 												data-oauth-provider-list=""
-												className="divide-y divide-border rounded-xl border border-border bg-canvas/50"
+												className="divide-y divide-border rounded-xl bg-canvas/50"
 											>
 												{oauthProviders.map((provider) => (
 													<div
@@ -614,15 +597,10 @@ function WelcomeOnboardingBody({
 													>
 														<div className="min-w-0">
 															<div className="flex items-center gap-2">
-																<span className="text-ui-13 font-medium text-ink">
-																	{provider.name}
-																</span>
+																<span className="text-ui-13 font-medium text-ink">{provider.name}</span>
 																<span
-																	className={`rounded-full px-2 py-0.5 text-ui-10 ${
-																		provider.configured
-																			? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
-																			: "bg-hover text-ink-faint"
-																	}`}
+																	className="wy-status text-ui-11"
+																	data-tone={provider.configured ? "ok" : undefined}
 																>
 																	{provider.configured ? "已接入" : "未登录"}
 																</span>
@@ -637,7 +615,7 @@ function WelcomeOnboardingBody({
 															type="button"
 															disabled={loginActive}
 															onClick={() => void startProviderLogin(provider)}
-															className="shrink-0 rounded-lg border border-border bg-surface px-3 py-1.5 text-ui-12 font-medium text-ink transition-colors hover:bg-hover disabled:opacity-40"
+															className="wy-btn"
 														>
 															{provider.configured ? "重新登录" : "登录账号"}
 														</button>
@@ -647,7 +625,7 @@ function WelcomeOnboardingBody({
 										)}
 									</div>
 								) : (
-									<div className="space-y-3 rounded-xl border border-border bg-canvas/50 p-4">
+									<div className="space-y-3 rounded-xl bg-canvas/50 p-4">
 										<p className="text-ui-12 text-ink-dim">
 											支持任意 OpenAI 兼容接口（硅基流动、火山方舟、阿里百炼、自建 OneAPI/NewAPI 中转站等）。
 										</p>
@@ -685,7 +663,7 @@ function WelcomeOnboardingBody({
 													type="button"
 													disabled={fetchingUpstream || !customBaseUrl.trim()}
 													onClick={() => void handleFetchUpstreamModels()}
-													className="shrink-0 rounded-lg border border-border bg-surface px-3 py-1.5 text-ui-12 text-ink-2 transition-colors hover:bg-hover hover:text-ink disabled:opacity-40"
+													className="wy-btn"
 												>
 													{fetchingUpstream ? "拉取中…" : "拉取模型"}
 												</button>
@@ -699,11 +677,8 @@ function WelcomeOnboardingBody({
 														key={m.id}
 														type="button"
 														onClick={() => setCustomModelId(m.id)}
-														className={`rounded-md border px-2 py-0.5 font-mono text-ui-11 transition-colors ${
-															customModelId === m.id
-																? "border-ink bg-ink text-on-ink"
-																: "border-border bg-surface text-ink-dim hover:text-ink"
-														}`}
+														className="wy-btn font-mono"
+														aria-pressed={customModelId === m.id}
 													>
 														{m.id}
 													</button>
@@ -716,7 +691,7 @@ function WelcomeOnboardingBody({
 												type="button"
 												disabled={savingCustom}
 												onClick={() => void handleSaveCustomRelay()}
-												className="rounded-lg bg-ink px-3.5 py-1.5 text-ui-12 font-medium text-on-ink transition-colors hover:bg-ink-2 disabled:opacity-40"
+												className="wy-primary"
 											>
 												{savingCustom ? "保存中…" : "保存中转站"}
 											</button>
@@ -725,9 +700,7 @@ function WelcomeOnboardingBody({
 										{customFeedback && (
 											<p
 												className={`rounded-lg px-3 py-1.5 text-ui-11 ${
-													customFeedback.kind === "error"
-														? "bg-err/10 text-err"
-														: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+													customFeedback.kind === "error" ? "bg-err/10 text-err" : "text-ok"
 												}`}
 											>
 												{customFeedback.text}
@@ -739,8 +712,9 @@ function WelcomeOnboardingBody({
 						) : (
 							<div className="space-y-3">
 								<p className="rounded-lg bg-hover/50 px-3 py-2 text-ui-12 text-ink-dim">
-									已内置运行环境，日常游玩与抓群无需安装 Python 或 Git；使用老版 QQ / TIM 时也可直接从消息管理器导出{" "}
-									<code className="font-mono">.txt</code> 放入世界目录 <code className="font-mono">00-群聊收集/</code> 离线导入。
+									已内置运行环境，日常游玩与抓群无需安装 Python 或 Git；使用老版 QQ / TIM
+									时也可直接从消息管理器导出 <code className="font-mono">.txt</code> 放入世界目录{" "}
+									<code className="font-mono">00-群聊收集/</code> 离线导入。
 								</p>
 								<NtqqConfigSection
 									onDraftQqChange={(val) => {
@@ -753,7 +727,7 @@ function WelcomeOnboardingBody({
 					</div>
 
 					{/* 底栏操作 */}
-					<div className="flex shrink-0 items-center justify-between gap-3 border-t border-border bg-canvas/40 px-6 py-3.5">
+					<div className="flex shrink-0 items-center justify-between gap-3 bg-canvas/40 px-6 py-3.5">
 						{step === 1 ? (
 							<>
 								<button
@@ -761,24 +735,16 @@ function WelcomeOnboardingBody({
 									onClick={onClose}
 									className="rounded-lg px-2.5 py-1.5 text-ui-12 text-ink-dim transition-colors hover:bg-hover hover:text-ink"
 								>
-									稍后在设置中配置
+									返回工作台
 								</button>
-								<button
-									type="button"
-									onClick={() => setStep(2)}
-									className="rounded-lg bg-ink px-4 py-1.5 text-ui-12 font-medium text-on-ink transition-colors hover:bg-ink-2"
-								>
-									下一步：绑定 QQ 号
+								<button type="button" onClick={() => setStep(2)} className="wy-btn">
+									绑定本人 QQ 号（可选）
 								</button>
 							</>
 						) : (
 							<>
-								<button
-									type="button"
-									onClick={() => setStep(1)}
-									className="rounded-lg border border-border bg-surface px-3 py-1.5 text-ui-12 text-ink-2 transition-colors hover:bg-hover hover:text-ink"
-								>
-									上一步
+								<button type="button" onClick={() => setStep(1)} className="wy-btn">
+									模型设置
 								</button>
 								<div className="flex items-center gap-2">
 									<button
@@ -792,7 +758,7 @@ function WelcomeOnboardingBody({
 										type="button"
 										disabled={finishing}
 										onClick={() => void handleFinish()}
-										className="rounded-lg bg-ink px-4 py-1.5 text-ui-12 font-medium text-on-ink transition-colors hover:bg-ink-2 disabled:opacity-40"
+										className="wy-primary"
 									>
 										{finishing ? "保存中…" : "完成并进入工作台"}
 									</button>

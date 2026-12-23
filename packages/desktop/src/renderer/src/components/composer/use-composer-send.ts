@@ -1,5 +1,8 @@
 import {
 	type ComposerDocument,
+	environmentEntityRef,
+	environmentKey,
+	LOCAL_ENVIRONMENT,
 	composerDocumentFromText,
 	composerDocumentText,
 	normalizeComposerDocument,
@@ -8,6 +11,9 @@ import { useEffect, useRef, useState } from "react";
 import { getPi } from "../../api";
 import { getExecutionApi } from "../../environment-api";
 import { useT } from "../../i18n";
+import { selectActiveCwd } from "../../lib/active-cwd";
+import { WENYOU_QUICK_CARDS } from "../../lib/wenyou-actions";
+import { useUiPreferencesStore } from "../../stores/ui-preferences";
 import {
 	appendDraftInput,
 	type DraftEntry,
@@ -209,11 +215,21 @@ export function useComposerSend(options: UseComposerSendOptions) {
 		// 选区引用置于正文前；文件和 skill 保留在正文原位置。
 		const quoteBlock = buildQuoteBlock(quotes);
 		const body = text.trim();
-		let content = [quoteBlock, slashCommand ? `/${slashCommand}${body ? ` ${body}` : ""}` : body]
+		const sessions = useSessionsStore.getState();
+		const task = currentDraft.wenyouAction;
+		const instruction =
+			task && task.cwd === selectActiveCwd(sessions)
+				? WENYOU_QUICK_CARDS.find((item) => item.id === task.id)?.prompt
+				: undefined;
+		let content = [instruction, quoteBlock, slashCommand ? `/${slashCommand}${body ? ` ${body}` : ""}` : body]
 			.filter(Boolean)
 			.join("\n\n");
 		const hasReferences = currentDraft.document.parts.some((p) => p.type !== "text");
-		const prefix = [quoteBlock ? `${quoteBlock}\n\n` : "", slashCommand ? `/${slashCommand} ` : ""].join("");
+		const prefix = [
+			instruction ? `${instruction}\n\n` : "",
+			quoteBlock ? `${quoteBlock}\n\n` : "",
+			slashCommand ? `/${slashCommand} ` : "",
+		].join("");
 		const document = hasReferences
 			? normalizeComposerDocument({
 					version: 1,
@@ -239,6 +255,20 @@ export function useComposerSend(options: UseComposerSendOptions) {
 			showFeedback(t("composer.queueFull"), "warn");
 			return;
 		}
+		// 本地查询资料不需要模型。仅在发送前发现本机确无凭据时引导配置，草稿保留。
+		const environment = options.activeSessionId
+			? environmentEntityRef(options.activeSessionId).environment
+			: (sessions.newSessionDraft?.environment ?? LOCAL_ENVIRONMENT);
+		const catalog = sessions.modelsByEnvironment[environmentKey(environment)];
+		if (
+			environment.kind === "local" &&
+			catalog &&
+			!catalog.some((m) => m.authed) &&
+			!/^\/(?:settings|name|export)(?:\s|$)/.test(content)
+		) {
+			useUiPreferencesStore.getState().openOnboarding(1);
+			return;
+		}
 		// 同步锁：`sending` 下一帧才生效，挡不住「draft 页要先 await 转正」这个窗口里的第二次触发
 		// （两次 Enter 会共享同一次 createSession，然后各自 prompt 一遍 = 同一句话发两次）
 		if (!sendGuard.current.tryAcquire()) return;
@@ -252,11 +282,34 @@ export function useComposerSend(options: UseComposerSendOptions) {
 	};
 
 	const restoreQueue = async (sessionId: string) => {
+		const sessions = useSessionsStore.getState();
+		const cwd = sessions.sessions.find((s) => s.sessionId === sessionId)?.cwd;
 		const cleared = await getExecutionApi(sessionId).clearQueue({ sessionId });
 		const inputs =
 			cleared.followUpInputs ??
 			cleared.followUp.map((text) => ({ document: composerDocumentFromText(text), images: [] }));
-		useDraftStore.getState().updateDraft(sessionId, (d) => inputs.reduce(appendDraftInput, d));
+		useDraftStore.getState().updateDraft(sessionId, (d) => {
+			// 取回单个排队任务时恢复指令标签，保留用户补充、图片和文件引用。
+			const input = inputs[0];
+			const first = input?.document.parts[0];
+			if (cwd && !d.wenyouAction && inputs.length === 1 && input && first?.type === "text") {
+				const card = WENYOU_QUICK_CARDS.find(
+					({ prompt }) => first.text === prompt || first.text.startsWith(prompt + "\n\n"),
+				);
+				if (card) {
+					const rest = first.text.slice(card.prompt.length + 2);
+					const document = normalizeComposerDocument({
+						version: 1,
+						parts: [{ type: "text", text: rest }, ...input.document.parts.slice(1)],
+					});
+					return {
+						...appendDraftInput(d, { ...input, document }),
+						wenyouAction: { id: card.id, cwd },
+					};
+				}
+			}
+			return inputs.reduce(appendDraftInput, d);
+		});
 	};
 	/** 清队列成功后才回填，保留新编辑；所有异步结果都绑定原目标。 */
 	const handleStop = async () => {

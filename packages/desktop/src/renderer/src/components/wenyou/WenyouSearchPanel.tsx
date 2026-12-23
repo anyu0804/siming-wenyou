@@ -5,7 +5,9 @@ import { useSessionWorkspaceStore } from "../../stores/session-workspace";
 import { useSessionsStore } from "../../stores/sessions";
 import { fillWenyouPrompt, useWenyouCanvasStore } from "../../stores/wenyou-canvas";
 import { CloseIcon, SearchIcon } from "../icons";
-import { formatShortTime } from "./wenyou-helpers";
+import { Select } from "../ui/Select";
+import { parseSourceLinkSegments } from "./SourceNotes";
+import { formatMessageTime } from "./wenyou-helpers";
 import type {
 	WenyouBulletinAnchor,
 	WenyouExtendedExecApi,
@@ -23,32 +25,21 @@ const SCOPE_OPTIONS: ReadonlyArray<{ value: WenyouSearchScope; label: string }> 
 	{ value: "sessions", label: "历史会话" },
 ];
 
-const CATEGORY_META: Record<WenyouSearchHit["category"], { label: string; className: string }> = {
-	evidence: {
-		label: "群聊",
-		className: "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300",
-	},
-	briefing: {
-		label: "局势",
-		className: "border-accent/30 bg-accent/10 text-accent",
-	},
-	ledger: {
-		label: "台账",
-		className: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
-	},
-	canon: {
-		label: "设定",
-		className: "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
-	},
-	policy: {
-		label: "国策",
-		className: "border-purple-500/30 bg-purple-500/10 text-purple-700 dark:text-purple-300",
-	},
-	session: {
-		label: "会话",
-		className: "border-border bg-hover text-ink-2",
-	},
+const CATEGORY_LABEL: Record<WenyouSearchHit["category"], string> = {
+	evidence: "群聊",
+	briefing: "局势",
+	ledger: "台账",
+	canon: "设定",
+	policy: "国策",
+	session: "会话",
 };
+
+function snippetForReading(hit: WenyouSearchHit) {
+	if (hit.category === "session" || hit.category === "evidence") return hit.snippet;
+	return parseSourceLinkSegments(hit.snippet)
+		.map((part) => (part.kind === "text" ? part.text : ""))
+		.join("");
+}
 
 function escapeRegExp(raw: string): string {
 	return raw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -62,17 +53,19 @@ export function renderHighlightedSnippet(snippet: string, query: string): ReactN
 		.filter((t) => t.length > 0);
 	if (tokens.length === 0) return snippet;
 	const pattern = new RegExp(`(${tokens.map(escapeRegExp).join("|")})`, "gi");
-	const parts = snippet.split(pattern);
-	const lowerTokens = new Set(tokens.map((t) => t.toLowerCase()));
-	return parts.map((part, idx) =>
-		lowerTokens.has(part.toLowerCase()) ? (
-			<mark key={idx} className="rounded bg-accent/20 px-0.5 font-medium text-ink">
-				{part}
-			</mark>
-		) : (
-			<Fragment key={idx}>{part}</Fragment>
-		),
-	);
+	const parts: ReactNode[] = [];
+	let offset = 0;
+	for (const match of snippet.matchAll(pattern)) {
+		parts.push(snippet.slice(offset, match.index));
+		parts.push(
+			<mark key={match.index} className="rounded bg-accent/20 px-0.5 font-medium text-ink">
+				{match[0]}
+			</mark>,
+		);
+		offset = match.index + match[0].length;
+	}
+	parts.push(snippet.slice(offset));
+	return parts;
 }
 
 function buildQuotePromptForHit(hit: WenyouSearchHit): string {
@@ -94,10 +87,7 @@ function buildQuotePromptForBulletin(item: WenyouBulletinAnchor): string {
 	return `请结合 [${item.sourceId}]（${item.sender} @ ${item.groupName}）：「${excerpt}」帮我梳理要点。`;
 }
 
-/**
- * 右侧文游工作台「全景搜索模式」（0 Token 搜情况 + 搜历史会话）。
- * 严控容器嵌套 ≤ 3 层：顶栏纯分割线，结果区单层轻边框列表。
- */
+/** 全景搜索，默认展示本地群聊概况。 */
 export function WenyouSearchPanel() {
 	const cwd = useWenyouCanvasStore((s) => s.cwd);
 	const totalEvidenceHint = useWenyouCanvasStore((s) => s.overview?.totalEvidenceCount ?? 0);
@@ -135,7 +125,7 @@ export function WenyouSearchPanel() {
 		inputRef.current?.focus();
 	}, []);
 
-	// 空词默认态：加载 0 Token 本地世界概况
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 导入新消息时即使世界目录未变化也要重读本地概况。
 	useEffect(() => {
 		if (!cwd) {
 			setLocalStats(null);
@@ -264,10 +254,12 @@ export function WenyouSearchPanel() {
 				if (alreadyOpen) {
 					sessionsStore.switchSession(alreadyOpen.sessionId);
 					if (alreadyOpen.sessionFile) {
-						useSessionWorkspaceStore.getState().addMember(
-							{ file: alreadyOpen.sessionFile, sessionId: alreadyOpen.sessionId },
-							{ activate: true },
-						);
+						useSessionWorkspaceStore
+							.getState()
+							.addMember(
+								{ file: alreadyOpen.sessionFile, sessionId: alreadyOpen.sessionId },
+								{ activate: true },
+							);
 					}
 					return;
 				}
@@ -277,10 +269,12 @@ export function WenyouSearchPanel() {
 						: environmentEntityKey(env, hit.sessionFile);
 					const result = await sessionsStore.openFromHistory(targetFile);
 					if (result?.ok && result.meta?.sessionFile) {
-						useSessionWorkspaceStore.getState().addMember(
-							{ file: result.meta.sessionFile, sessionId: result.meta.sessionId },
-							{ activate: result.latest },
-						);
+						useSessionWorkspaceStore
+							.getState()
+							.addMember(
+								{ file: result.meta.sessionFile, sessionId: result.meta.sessionId },
+								{ activate: result.latest },
+							);
 					}
 				}
 			} catch (err) {
@@ -294,83 +288,61 @@ export function WenyouSearchPanel() {
 	return (
 		<div className="flex h-full min-h-0 flex-col" data-wenyou-search-panel="">
 			{/* 顶区：搜索输入 + 范围过滤 + 过滤水群 */}
-			<div className="shrink-0 space-y-2.5 border-b border-border px-4 py-3">
-				<div className="flex items-center gap-2">
-					<div className="relative flex min-w-0 flex-1 items-center">
-						<SearchIcon size={13} className="pointer-events-none absolute left-2.5 text-ink-faint" />
-						<input
-							ref={inputRef}
-							type="text"
-							aria-label="全景搜索（0 Token）"
-							value={query}
-							onChange={(e) => setQuery(e.target.value)}
-							placeholder="搜群聊原话、局势、设定、国策或历史会话（0 Token）…"
-							className="w-full rounded-lg border border-border bg-surface py-1.5 pr-8 pl-8 text-ui-12 text-ink outline-none focus:border-accent"
-						/>
-						{query && (
-							<button
-								type="button"
-								aria-label="清空搜索词"
-								onClick={() => {
-									setQuery("");
-									inputRef.current?.focus();
-								}}
-								className="absolute right-2 rounded p-0.5 text-ink-faint hover:bg-hover hover:text-ink"
-							>
-								<CloseIcon size={10} />
-							</button>
-						)}
-					</div>
-					<button
-						type="button"
-						onClick={closeSearch}
-						title="返回原页签 (Esc)"
-						className="shrink-0 rounded-lg border border-border px-2.5 py-1.5 text-ui-11 text-ink-2 transition-colors hover:bg-hover hover:text-ink"
-					>
-						返回
-					</button>
+			<div className="wy-toolbar">
+				<div className="relative flex min-w-32 flex-1 items-center">
+					<SearchIcon size={13} className="pointer-events-none absolute left-2.5 text-ink-faint" />
+					<input
+						ref={inputRef}
+						type="text"
+						aria-label="全景搜索"
+						value={query}
+						onChange={(e) => setQuery(e.target.value)}
+						placeholder="查原话、局势、档案或会话…"
+						className="wy-field w-full min-w-0"
+						style={{ paddingInline: "1.875rem" }}
+					/>
+					{query && (
+						<button
+							type="button"
+							aria-label="清空搜索词"
+							onClick={() => {
+								setQuery("");
+								inputRef.current?.focus();
+							}}
+							className="absolute right-2 rounded p-0.5 text-ink-faint hover:bg-hover hover:text-ink"
+						>
+							<CloseIcon size={10} />
+						</button>
+					)}
 				</div>
-
-				<div className="flex flex-wrap items-center justify-between gap-2">
-					<div className="flex flex-wrap items-center gap-1">
-						{SCOPE_OPTIONS.map((opt) => {
-							const active = scope === opt.value;
-							return (
-								<button
-									key={opt.value}
-									type="button"
-									aria-pressed={active}
-									onClick={() => setScope(opt.value)}
-									className={`rounded-full border px-2.5 py-0.5 text-ui-11 transition-colors ${
-										active
-											? "border-accent bg-accent/12 font-medium text-accent"
-											: "border-border text-ink-dim hover:bg-hover hover:text-ink"
-									}`}
-								>
-									{opt.label}
-								</button>
-							);
-						})}
-					</div>
-					<label className="flex cursor-pointer items-center gap-1.5 text-ui-11 text-ink-dim hover:text-ink">
-						<input
-							type="checkbox"
-							checked={excludeNoise}
-							onChange={(e) => setExcludeNoise(e.target.checked)}
-							className="accent-ink"
-						/>
-						<span>过滤水群</span>
-					</label>
-				</div>
+				<Select
+					variant="ghost"
+					value={scope}
+					options={SCOPE_OPTIONS}
+					ariaLabel="搜索范围"
+					onChange={(value) => setScope(value as WenyouSearchScope)}
+				/>
+				<label className="flex cursor-pointer items-center gap-1.5 text-ui-11 text-ink-dim hover:text-ink">
+					<input
+						type="checkbox"
+						checked={excludeNoise}
+						onChange={(e) => setExcludeNoise(e.target.checked)}
+						className="accent-ink"
+					/>
+					<span>过滤水群</span>
+				</label>
+				<button type="button" onClick={closeSearch} title="返回原页签 (Esc)" className="wy-btn">
+					返回
+				</button>
 			</div>
 
 			{/* 主体滚动区 */}
 			<div className="min-h-0 flex-1 overflow-y-auto px-4 py-3.5">
 				{!trimmedQuery ? (
-					/* 空词默认态：0 Token 本地世界概况 */
+					/* 空词默认态：本地世界概况 */
 					<div className="space-y-4">
 						{loadingStats && !localStats ? (
-							<p className="py-10 text-center text-ui-12 text-ink-faint">正在读取本地世界概况（0 Token）…</p>
+							<p className="py-10 text-center text-ui-12 text-ink-faint">正在读取本地世界概况…</p>
 						) : statsError ? (
 							<p className="rounded-lg bg-err/10 px-3 py-2 text-ui-12 text-err">
 								读取本地概况失败：{statsError}
@@ -378,17 +350,15 @@ export function WenyouSearchPanel() {
 						) : !localStats || localStats.totalEvidenceCount === 0 ? (
 							<div className="py-10 text-center text-ui-12 text-ink-faint">
 								<p className="text-ui-13 font-medium text-ink">暂无本地群聊记录</p>
-								<p className="mt-1">
-									请先在「局势书与台账」绑定并同步 QQ 群，或把导出聊天记录放入{" "}
-									<code className="font-mono">00-群聊收集/</code>；也可直接输入关键词搜索设定、国策与历史会话。
-								</p>
+								<p className="mt-1">先在局势书中绑定并扫描 QQ 群。也可直接搜索设定、国策与历史会话。</p>
 							</div>
 						) : (
 							<>
 								{/* 1. 简明统计条（1层轻边框） */}
-								<div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-border bg-surface px-3.5 py-2.5 text-ui-12 text-ink-2">
+								<div className="wy-card flex flex-wrap items-center gap-x-3 gap-y-1 px-3.5 py-2.5 text-ui-12 text-ink-2">
 									<span>
-										已入库 <strong className="font-mono text-ink">{localStats.totalEvidenceCount}</strong> 条消息
+										已入库 <strong className="font-mono text-ink">{localStats.totalEvidenceCount}</strong>{" "}
+										条消息
 									</span>
 									<span className="text-ink-faint">/</span>
 									<span>
@@ -399,14 +369,16 @@ export function WenyouSearchPanel() {
 									<span>
 										覆盖 <strong className="font-mono text-ink">{localStats.groups.length}</strong> 个群
 									</span>
-									<span className="ml-auto text-ui-10 text-ink-faint">0 Token 本地索引</span>
+									<span className="ml-auto text-ui-10 text-ink-faint">仅在本地搜索</span>
 								</div>
 
 								{/* 2. 疑似裁判/骰娘与活跃成员 */}
 								{localStats.topSpeakers.length > 0 && (
 									<section className="space-y-2">
 										<div className="flex items-center justify-between gap-2">
-											<h3 className="text-ui-12 font-semibold text-ink">疑似裁判 / 骰娘与活跃成员</h3>
+											<h3 className="wy-title text-ui-14 font-semibold text-ink">
+												疑似裁判 / 骰娘与活跃成员
+											</h3>
 											<span className="text-ui-10 text-ink-faint">点击人名直接检索发言</span>
 										</div>
 										<div className="flex flex-wrap items-center gap-1.5">
@@ -415,37 +387,38 @@ export function WenyouSearchPanel() {
 													key={`${speaker.sender}-${speaker.senderId ?? ""}`}
 													type="button"
 													onClick={() => setQuery(speaker.sender)}
-													className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-1 text-ui-11 text-ink transition-colors hover:border-accent hover:bg-accent/8"
+													className="wy-btn"
 													title={`搜索 ${speaker.sender} 的发言（共 ${speaker.messageCount} 条，长文 ${speaker.longPostCount} 条）`}
 												>
 													{speaker.roleHint === "gm_candidate" && (
-														<span className="rounded bg-amber-500/15 px-1 text-ui-10 font-medium text-amber-700 dark:text-amber-300">
+														<span className="wy-status" data-tone="warn">
 															裁判?
 														</span>
 													)}
 													{speaker.roleHint === "dice_candidate" && (
-														<span className="rounded bg-sky-500/15 px-1 text-ui-10 font-medium text-sky-700 dark:text-sky-300">
+														<span className="wy-status" data-tone="accent">
 															骰娘?
 														</span>
 													)}
 													<span>{speaker.sender}</span>
-													<span className="font-mono text-ui-10 text-ink-faint">
-														{speaker.messageCount}
-													</span>
+													<span className="tabular-nums text-ui-11 text-ink-dim">{speaker.messageCount}</span>
 												</button>
 											))}
 										</div>
 									</section>
 								)}
 
-								{/* 3. 高密度长公报与设定原帖快跳 */}
+								{/* 3. 公报与设定原帖 */}
 								{localStats.topBulletins.length > 0 && (
-									<section className="space-y-2 border-t border-border pt-3.5">
+									<section className="space-y-2 pt-2">
+										<div className="fade-rule mb-3" />
 										<div className="flex items-center justify-between gap-2">
-											<h3 className="text-ui-12 font-semibold text-ink">高密度长公报与设定原帖快跳</h3>
+											<h3 className="wy-title text-ui-14 font-semibold text-ink">
+												高密度长公报与设定原帖快跳
+											</h3>
 											<span className="text-ui-10 text-ink-faint">点击直看前后原文</span>
 										</div>
-										<div className="divide-y divide-border rounded-xl border border-border bg-surface">
+										<div className="wy-card overflow-hidden">
 											{localStats.topBulletins.map((item) => {
 												const shortPreview =
 													item.preview.length > 80 ? `${item.preview.slice(0, 80)}…` : item.preview;
@@ -462,21 +435,21 @@ export function WenyouSearchPanel() {
 															<div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-ui-11">
 																<span className="font-medium text-ink">{item.sender}</span>
 																<span className="text-ink-faint">{item.groupName}</span>
-																<span className="font-mono text-ui-10 text-ink-faint">
-																	{formatShortTime(item.timestamp)}
+																<span className="tabular-nums text-ui-11 text-ink-dim">
+																	{formatMessageTime(item.timestamp)}
 																</span>
-																<span className="font-mono text-ui-10 text-ink-faint">
+																<span className="tabular-nums text-ui-11 text-ink-dim">
 																	{item.charCount} 字
 																</span>
 															</div>
-															<p className="mt-1 line-clamp-2 text-ui-12 leading-relaxed text-ink-2">
+															<p className="mt-1 line-clamp-2 text-ui-13 leading-relaxed text-ink-2">
 																{shortPreview}
 															</p>
 														</button>
 														<button
 															type="button"
 															onClick={() => fillWenyouPrompt(buildQuotePromptForBulletin(item))}
-															className="shrink-0 rounded-md border border-border px-2 py-0.5 text-ui-10 text-ink-dim transition-colors hover:border-border-strong hover:bg-hover hover:text-ink"
+															className="wy-btn shrink-0"
 															title="引用此条原文到聊天输入框"
 														>
 															引用
@@ -496,15 +469,13 @@ export function WenyouSearchPanel() {
 						<div className="flex items-center justify-between gap-2 text-ui-11 text-ink-dim">
 							<span>
 								{searching
-									? "正在本地检索（0 Token）…"
+									? "正在本地检索…"
 									: searchResult
-										? `共命中 ${searchResult.totalMatched} 条（0 Token 本地检索）`
+										? `共命中 ${searchResult.totalMatched} 条`
 										: "输入关键词开始检索"}
 							</span>
 							{searchResult && searchResult.hits.length < searchResult.totalMatched && (
-								<span className="text-ui-10 text-ink-faint">
-									展示前 {searchResult.hits.length} 条
-								</span>
+								<span className="text-ui-10 text-ink-faint">展示前 {searchResult.hits.length} 条</span>
 							)}
 						</div>
 
@@ -517,9 +488,9 @@ export function WenyouSearchPanel() {
 								未找到与「{trimmedQuery}」匹配的记录，可尝试切换范围或取消「过滤水群」。
 							</div>
 						) : searchResult && searchResult.hits.length > 0 ? (
-							<div className="divide-y divide-border rounded-xl border border-border bg-surface">
+							<div className="wy-card overflow-hidden">
 								{searchResult.hits.map((hit) => {
-									const badge = CATEGORY_META[hit.category] ?? CATEGORY_META.evidence;
+									const badge = CATEGORY_LABEL[hit.category];
 									return (
 										<div
 											key={hit.id}
@@ -531,29 +502,27 @@ export function WenyouSearchPanel() {
 												className="min-w-0 flex-1 text-left"
 											>
 												<div className="flex flex-wrap items-center gap-1.5 text-ui-11">
-													<span
-														className={`shrink-0 rounded-full border px-1.5 py-0.2 text-ui-10 font-medium ${badge.className}`}
-													>
-														{badge.label}
-													</span>
+													<span className="wy-status shrink-0">{badge}</span>
 													<span className="truncate font-medium text-ink">{hit.title}</span>
-													{hit.subtitle && (
-														<span className="truncate text-ink-faint">{hit.subtitle}</span>
-													)}
+													{hit.subtitle &&
+														hit.subtitle !== hit.artifactId &&
+														hit.subtitle !== hit.relPath && (
+															<span className="truncate text-ink-faint">{hit.subtitle}</span>
+														)}
 													{hit.timestamp && (
-														<span className="ml-auto shrink-0 font-mono text-ui-10 text-ink-faint">
-															{formatShortTime(hit.timestamp)}
+														<span className="ml-auto shrink-0 tabular-nums text-ui-11 text-ink-dim">
+															{formatMessageTime(hit.timestamp)}
 														</span>
 													)}
 												</div>
-												<p className="mt-1 line-clamp-3 break-words text-ui-12 leading-relaxed text-ink-2">
-													{renderHighlightedSnippet(hit.snippet, trimmedQuery)}
+												<p className="mt-1 line-clamp-3 break-words text-ui-13 leading-relaxed text-ink-2">
+													{renderHighlightedSnippet(snippetForReading(hit), trimmedQuery)}
 												</p>
 											</button>
 											<button
 												type="button"
 												onClick={() => fillWenyouPrompt(buildQuotePromptForHit(hit))}
-												className="shrink-0 rounded-md border border-border px-2 py-0.5 text-ui-10 text-ink-dim transition-colors hover:border-border-strong hover:bg-hover hover:text-ink"
+												className="wy-btn shrink-0"
 												title="引用此条证据到聊天输入框"
 											>
 												引用

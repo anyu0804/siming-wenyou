@@ -13,10 +13,10 @@ import {
 	resolveRealPathInsideWorkspace,
 } from "@percho/backend";
 import { IpcChannels, WENYOU_CHANNELS, WENYOU_DESKTOP_CHANNELS } from "@percho/shared";
-import { BrowserWindow, dialog, shell } from "electron";
+import { app, BrowserWindow, dialog, shell } from "electron";
 import { registerAllowedAssetWorkspace } from "../wenyou-protocol";
 import { probeLocalSandbox } from "../wenyou-sandbox-probe";
-import { createWorldDirectory, defaultWorldsRootDir } from "../wenyou-world-dir";
+import { createWorldDirectory, defaultWorldsRootDir, ensureDemoCampaign } from "../wenyou-world-dir";
 import { registerInvokeHandlers } from "./invoke";
 import { sendToRenderer } from "./send";
 
@@ -205,6 +205,15 @@ export function registerWenyouIpc(backend: PiBackend): void {
 		},
 
 		wenyouGetDefaultWorldsDir: async () => defaultWorldsRootDir(),
+
+		wenyouOpenDemoCampaign: async () => {
+			const source = app.isPackaged
+				? join(process.resourcesPath, "demo-campaign")
+				: join(__dirname, "../../../../fixtures/demo-campaign");
+			const cwd = await ensureDemoCampaign(source);
+			registerAllowedAssetWorkspace(cwd);
+			return cwd;
+		},
 
 		wenyouCreateWorldDir: async (args) => {
 			const source = selectedChatExport;

@@ -1,4 +1,6 @@
 import {
+	appendComposerDocument,
+	composerDocumentFromText,
 	BUILTIN_PIXI_SANDBOX_URL,
 	type PendingRulingItem,
 	type PendingRulingStatus,
@@ -17,13 +19,24 @@ import {
 	sanitizePixiSandboxUrl,
 } from "../components/wenyou/wenyou-helpers";
 import { getExecutionApi } from "../environment-api";
-import { COMPOSER_FOCUS_EVENT, newSessionDraftKey, useDraftStore, withDraftText } from "./drafts";
+import { selectActiveCwd } from "../lib/active-cwd";
+import type { QuickPromptCard } from "../lib/wenyou-actions";
+import { COMPOSER_FOCUS_EVENT, newSessionDraftKey, useDraftStore } from "./drafts";
 import { useSessionsStore } from "./sessions";
 import { pushExtensionToast } from "./toasts";
 
 export const WENYOU_CANVAS_MIN_WIDTH = 380;
 export const WENYOU_CANVAS_MAX_WIDTH = 1040;
 export const WENYOU_CANVAS_DEFAULT_WIDTH = 560;
+
+const LAYOUT_KEY = "wenyou.canvas.layout";
+function prefersDesk(): boolean {
+	try {
+		return localStorage.getItem(LAYOUT_KEY) !== "chat";
+	} catch {
+		return true;
+	}
+}
 
 const WIDTH_STORAGE_KEY = "wenyou.canvas.width";
 const PIXI_URL_STORAGE_KEY = "wenyou.canvas.pixiUrl";
@@ -167,6 +180,7 @@ function trackPendingRulingBaseline(
 }
 
 interface WenyouCanvasState {
+	worldTitles: Readonly<Record<string, string>>;
 	open: boolean;
 	maximized: boolean;
 	width: number;
@@ -267,7 +281,8 @@ interface WenyouCanvasState {
 
 export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 	open: false,
-	maximized: false,
+	maximized: prefersDesk(),
+	worldTitles: {},
 	width: readStoredWidth(),
 	activeTab: "briefing",
 	cwd: null,
@@ -317,8 +332,15 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 
 	setCreateWorldDialogOpen: (createWorldDialogOpen) => set({ createWorldDialogOpen }),
 
-	setMaximized: (maximized) => set({ maximized }),
-	toggleMaximized: () => set((s) => ({ maximized: !s.maximized })),
+	setMaximized: (maximized) => {
+		set({ maximized });
+		try {
+			localStorage.setItem(LAYOUT_KEY, maximized ? "desk" : "chat");
+		} catch {
+			// 仍可在本次会话内切换。
+		}
+	},
+	toggleMaximized: () => get().setMaximized(!get().maximized),
 
 	previewWidth: (width) => set({ width: clampWidth(width) }),
 
@@ -404,9 +426,7 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 				status: input.status,
 				...(input.note !== undefined && input.note.trim() ? { note: input.note.trim() } : {}),
 			});
-			set((state) =>
-				state.overview ? { overview: { ...state.overview, pendingRulings } } : {},
-			);
+			set((state) => (state.overview ? { overview: { ...state.overview, pendingRulings } } : {}));
 		} catch (error) {
 			pushExtensionToast(
 				"error",
@@ -430,6 +450,7 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 		if (cwd) seenPendingIdsByCwd.delete(seenPendingKey(cwd));
 		set({
 			cwd,
+			...(cwd ? {} : { open: false }),
 			overview: null,
 			loading: false,
 			error: null,
@@ -495,7 +516,15 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 					state.rightMapPath && overview.maps.some((m) => m.relPath === state.rightMapPath)
 						? state.rightMapPath
 						: (overview.maps[1]?.relPath ?? overview.maps[0]?.relPath ?? null);
+				const entering = !state.overview?.initialized && overview.initialized;
+				const worldTitles =
+					overview.initialized && state.worldTitles[cwd] !== overview.worldTitle
+						? { ...state.worldTitles, [cwd]: overview.worldTitle }
+						: state.worldTitles;
 				return {
+					worldTitles,
+					...(entering && state.maximized ? { open: true, unreadCount: 0 } : {}),
+					...(opts?.silent && !state.overview && !overview.initialized ? { open: false } : {}),
 					overview,
 					loading: false,
 					error: null,
@@ -526,7 +555,12 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 				...(currentEra?.trim() ? { currentEra: currentEra.trim() } : {}),
 			});
 			if (seq !== initCampaignRequestSeq || !sameDirectoryPath(get().cwd, targetCwd)) return;
-			set({ overview, loading: false, error: null });
+			set((state) => ({
+				overview,
+				worldTitles: { ...state.worldTitles, [targetCwd]: overview.worldTitle },
+				loading: false,
+				error: null,
+			}));
 			pushExtensionToast("info", `已初始化标准文游工作区：${overview.worldTitle}`, "司命");
 		} catch (error) {
 			if (seq !== initCampaignRequestSeq || !sameDirectoryPath(get().cwd, targetCwd)) return;
@@ -808,7 +842,7 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 					if (!acceptedPixiUrl) {
 						pushExtensionToast(
 							"warning",
-							"已忽略未确认的外部沙盘地址，如需连接请在沙盘地址栏手动确认",
+							"已忽略未确认的外部沙盘地址，如需连接请在沙盘开发者设置中手动确认",
 							"司命",
 						);
 					}
@@ -832,15 +866,38 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 	},
 }));
 
-/** 将自然语言快捷指令填入当前输入框、聚焦 Composer，并可选同步打开文游画布对应页签 */
+/** 快捷卡与玩家的草稿分开保存。直到点击发送，才在当前世界展开实际指令。 */
+export function selectWenyouAction(card: QuickPromptCard): void {
+	const sessions = useSessionsStore.getState();
+	const cwd = selectActiveCwd(sessions);
+	if (!cwd || !sameDirectoryPath(cwd, useWenyouCanvasStore.getState().cwd)) return;
+	const key = sessions.activeSessionId ?? newSessionDraftKey(sessions.newSessionDraft?.environment, cwd);
+	useDraftStore.getState().updateDraft(key, (entry) => ({
+		...entry,
+		wenyouAction: { id: card.id, cwd },
+	}));
+	const canvas = useWenyouCanvasStore.getState();
+	canvas.setActiveTab(card.tab);
+	if (canvas.open && canvas.maximized && window.innerWidth <= 760) canvas.setOpen(false);
+	else if (!canvas.open && window.innerWidth > 760) canvas.setOpen(true);
+	window.dispatchEvent(new CustomEvent(COMPOSER_FOCUS_EVENT, { detail: { moveToEnd: true } }));
+}
+
+/** 其他入口仍允许审阅预填文本，保留已有草稿与附件。 */
 export function fillWenyouPrompt(prompt: string, tab?: WenyouCanvasTab): void {
 	const sessions = useSessionsStore.getState();
 	const activeSessionId = sessions.activeSessionId;
 	const draftConfig = sessions.newSessionDraft;
 	const draftKey = activeSessionId ?? newSessionDraftKey(draftConfig?.environment, draftConfig?.cwd);
-	useDraftStore.getState().updateDraft(draftKey, (entry) => withDraftText(entry, prompt));
+	useDraftStore.getState().updateDraft(draftKey, (entry) => ({
+		...entry,
+		wenyouAction: undefined,
+		document: appendComposerDocument(entry.document, composerDocumentFromText(prompt)),
+	}));
 	window.dispatchEvent(new CustomEvent(COMPOSER_FOCUS_EVENT, { detail: { moveToEnd: true } }));
-	if (tab) {
+	if (window.innerWidth <= 760 && useWenyouCanvasStore.getState().maximized) {
+		useWenyouCanvasStore.getState().setOpen(false);
+	} else if (tab) {
 		const canvas = useWenyouCanvasStore.getState();
 		canvas.setActiveTab(tab);
 		canvas.setOpen(true);

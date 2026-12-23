@@ -12,6 +12,7 @@ import { EnvironmentContext } from "../../environment-context";
 import { useActiveModelInfo, useSessionReadOnly } from "../../hooks/use-session-state";
 import { useT } from "../../i18n";
 import { selectActiveCwd } from "../../lib/active-cwd";
+import { WENYOU_QUICK_CARDS } from "../../lib/wenyou-actions";
 import { prepareImageAttachment } from "../../lib/image-attachment";
 import {
 	COMPOSER_FOCUS_EVENT,
@@ -102,6 +103,10 @@ export function Composer({ centered = false }: { centered?: boolean }) {
 	const draft = useDraftStore((s) => s.bySession[draftKey] ?? EMPTY_DRAFT);
 	const failedDraft = useDraftStore((s) => s.failedBySession[draftKey]);
 	const { document, images, slashCommand, quotes } = draft;
+	const shortcut =
+		draft.wenyouAction?.cwd === cwd
+			? WENYOU_QUICK_CARDS.find((item) => item.id === draft.wenyouAction?.id)
+			: undefined;
 	const text = draftText(draft);
 	const updateDraft = useDraftStore((s) => s.updateDraft);
 	const setText = (updater: string | ((prev: string) => string)) => {
@@ -149,7 +154,12 @@ export function Composer({ centered = false }: { centered?: boolean }) {
 	/** 压缩进行中：禁发（SDK 拒绝压缩中的 prompt；提前拦截保住草稿，warn 提示代替报错丢文本） */
 	const compacting = useTranscriptStore((s) => selectTranscript(s, activeSessionId).compacting);
 	/** 输入框有内容：streaming 中按钮从停止切回发送（入队后文本清空自动切回停止） */
-	const hasContent = Boolean(text.trim()) || images.length > 0 || Boolean(slashCommand) || quotes.length > 0;
+	const hasContent =
+		Boolean(shortcut) ||
+		Boolean(text.trim()) ||
+		images.length > 0 ||
+		Boolean(slashCommand) ||
+		quotes.length > 0;
 
 	const send = useComposerSend({
 		draftKey,
@@ -452,10 +462,20 @@ export function Composer({ centered = false }: { centered?: boolean }) {
 				/>
 				{/* biome-ignore lint/a11y/noStaticElementInteractions: 点留白 = 聚焦正文（与直接点正文等价，纯便利）；
 				    不给盒子加 role/ tabIndex，那会让读屏多出一个空的可聚焦区域 */}
-				<div
-					onMouseDown={handleComposerMouseDown}
-					className="rounded-[20px] border-[0.5px] border-border bg-surface shadow-soft"
-				>
+				<div onMouseDown={handleComposerMouseDown} className="rounded-[20px] bg-surface shadow-soft">
+					{shortcut && (
+						<div className="px-3 pt-2">
+							<button
+								type="button"
+								className="wy-btn"
+								aria-pressed="true"
+								aria-label={t("emptyState.removeAction") + " · " + shortcut.title}
+								onClick={() => updateDraft(draftKey, (entry) => ({ ...entry, wenyouAction: undefined }))}
+							>
+								{shortcut.title} <span aria-hidden="true">×</span>
+							</button>
+						</div>
+					)}
 					{/* 引用胶囊区：独占顶部一行贴边（专为选中引用留的位置，不占正文宽度） */}
 					{quotes.length > 0 && (
 						<div className="flex flex-wrap items-center gap-1.5 px-3 pt-2">
@@ -540,7 +560,7 @@ export function Composer({ centered = false }: { centered?: boolean }) {
 						) : (
 							<button
 								type="button"
-								className="flex h-8 w-8 items-center justify-center rounded-full bg-ink text-on-ink transition-colors hover:bg-ink-2 disabled:opacity-30"
+								className="flex h-8 w-8 items-center justify-center rounded-full bg-accent text-on-accent transition-opacity hover:opacity-85 disabled:opacity-30"
 								disabled={readOnly || !hasContent || sending}
 								onClick={() => void sendWhenReady()}
 								aria-label={t("composer.send")}

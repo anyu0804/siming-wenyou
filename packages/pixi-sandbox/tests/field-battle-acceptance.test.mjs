@@ -1,3 +1,4 @@
+import { openDrawer } from './tool-drawers.mjs';
 // FB-V · 战场快照 v0.6.0 独立验收（11 组场景）
 // 运行：node tests/field-battle-acceptance.test.mjs
 // 证据输出：.tmp-build/fb/（截图 PNG、关键 JSON、失败断言原文）
@@ -349,7 +350,7 @@ await fs.rm(output, { recursive: true, force: true });
 await fs.mkdir(output, { recursive: true });
 await server.listen();
 await page.goto(BASE);
-await page.waitForSelector('#theater-select');
+await page.waitForSelector('#toggle-theater-files');
 // 空沙盘启动：先导入固定 fixture 建区
 await page.locator('input[type=file][accept=".map"]').setInputFiles({ name: '战场.map', mimeType: 'text/plain',
   buffer: Buffer.from(await fs.readFile(new URL('./fixtures/fmg-legacy-default.map', import.meta.url), 'utf8')) });
@@ -375,6 +376,7 @@ await scenario('涂选', async () => {
   await dump('s1-cells.json', cells);
 
   await step('P', '进入涂选模式后面板可见、计数为 0', async () => {
+    await openDrawer(page, 'tactical-toolbar-panel');
     await page.locator('#tactical-add-fieldbattle').click();
     assert.equal(await inPage(() => window.__fb.store.appStore.interactionMode), 'fieldbattle-paint');
     const visible = await inPage(() => document.querySelector('#fieldbattle-paint-panel')?.offsetParent !== null);
@@ -685,7 +687,9 @@ await scenario('反向隔离', async () => {
   if (!setup) return;
 
   const opened = await step('W1', '打开战场窗口（优先 UI 按键；未接线时直接调用 openFieldBattleWindow）', async () => {
+    await openDrawer(page, 'wenyou-brush-panel');
     await page.locator('#view-toggle-field-battles').check();
+    await page.locator('#toggle-wenyou-brush-panel').click();
     await page.waitForTimeout(200);
     const hasButton = await page.locator('.fieldbattle-button').count();
     if (hasButton > 0) {
@@ -1405,6 +1409,7 @@ await scenario('战区切换', async () => {
   await step('D', '旧编辑不写入另一战区；切回后原战场逐值恢复', async () => {
     const onB = await inPage(() => JSON.stringify(structuredClone(window.__fb.store.appStore.fieldBattles.map(b => b.id))));
     assert.equal(onB, '[]', `新战区不得带入旧战区战场，实际 ${onB}（战场数组应随战区隔离）`);
+    await openDrawer(page, 'theater-files');
     await page.selectOption('#theater-select', mapId);
     await page.waitForFunction(expected => window.__fb.store.appStore.mapId === expected && !window.__fb.store.appStore.isSwitchingMap, mapId, { timeout: 60000 });
     const back = await inPage(() => JSON.stringify(structuredClone(window.__fb.store.appStore.fieldBattles.map(b => b.id))));
@@ -1421,6 +1426,7 @@ await scenario('存档', async () => {
     // 场景 9 若在切换回程中超时中断，会停在第二战区；先恢复到原战区再断言
     const current = await inPage(() => window.__fb.store.appStore.mapId);
     if (current !== mapId) {
+      await openDrawer(page, 'theater-files');
       await page.selectOption('#theater-select', mapId);
       await page.waitForFunction(expected => window.__fb.store.appStore.mapId === expected && !window.__fb.store.appStore.isSwitchingMap, mapId, { timeout: 60000 });
     }
@@ -1431,7 +1437,7 @@ await scenario('存档', async () => {
 
   await step('D', '刷新后 fieldBattles 逐值一致', async () => {
     await page.reload();
-    await page.waitForSelector('#theater-select');
+    await page.waitForSelector('#toggle-theater-files');
     await mods();
     await inPage(async () => {
       const { appStore: s } = window.__fb.store;
@@ -1446,8 +1452,10 @@ await scenario('存档', async () => {
     const ids = await page.locator('#theater-select option').evaluateAll(opts => opts.map(o => o.value));
     const other = ids.find(v => v !== mapId);
     if (!other) { current.note = '只有单个战区，本步以场景 9 的往返为准'; return; }
+    await openDrawer(page, 'theater-files');
     await page.selectOption('#theater-select', other);
     await page.waitForFunction(expected => window.__fb.store.appStore.mapId === expected && !window.__fb.store.appStore.isSwitchingMap, other, { timeout: 60000 });
+    await openDrawer(page, 'theater-files');
     await page.selectOption('#theater-select', mapId);
     await page.waitForFunction(expected => window.__fb.store.appStore.mapId === expected && !window.__fb.store.appStore.isSwitchingMap, mapId, { timeout: 60000 });
     const after = await inPage(() => JSON.stringify(structuredClone(window.__fb.store.appStore.fieldBattles)));
@@ -1457,6 +1465,7 @@ await scenario('存档', async () => {
   let projectJson = null;
   await step('D', '导出工程包含 fieldBattles 且逐值一致', async () => {
     const download = page.waitForEvent('download');
+    await openDrawer(page, 'theater-files');
     await page.locator('#export-project').click();
     const file = await download;
     await file.saveAs(outPath('s10-project.json'));

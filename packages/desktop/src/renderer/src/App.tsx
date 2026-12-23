@@ -43,6 +43,7 @@ import { initTaskNotificationNavigation } from "./stores/task-notification-navig
 import { backgroundImageUrl, useThemeStore } from "./stores/theme";
 import { useTranscriptStore } from "./stores/transcript";
 import { useUiPreferencesStore } from "./stores/ui-preferences";
+import { useWenyouCanvasStore } from "./stores/wenyou-canvas";
 import { initUpdateStore } from "./stores/update";
 
 /**
@@ -133,6 +134,7 @@ export default function App() {
 		useInteractionStore.getState().removeTrust(requestId);
 	};
 
+	const desk = useWenyouCanvasStore((s) => s.open && s.maximized && s.overview?.initialized);
 	const bgImage = useThemeStore((s) => s.background.image);
 	const bgDim = useThemeStore((s) => s.background.dim);
 
@@ -146,7 +148,7 @@ export default function App() {
 			)}
 			<div className="relative z-10 flex h-full flex-col">
 				<SessionTabBar />
-				<div className="relative flex min-h-0 flex-1">
+				<div className="wy-workspace relative flex min-h-0 flex-1" data-layout={desk ? "desk" : "chat"}>
 					<Sidebar />
 					{/* 聊天页容器：会话推/出过渡的动画主体（lib/session-page-slide.ts 认 data-session-page 找它，
 					   用 data-session-id 判定「新内容已上屏」）。顶栏与左栏不在此容器内 ⇒ 导航时保持静态 */}

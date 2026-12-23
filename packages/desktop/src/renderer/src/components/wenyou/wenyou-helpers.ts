@@ -91,6 +91,20 @@ export function formatShortTime(iso: string | undefined): string {
 	return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+const messageDate = new Intl.DateTimeFormat("zh-CN", {
+	year: "numeric",
+	month: "short",
+	day: "numeric",
+	hour: "2-digit",
+	minute: "2-digit",
+	hour12: false,
+});
+
+export function formatMessageTime(iso: string): string {
+	const time = Date.parse(iso);
+	return Number.isFinite(time) ? messageDate.format(time) : "";
+}
+
 export function formatFileSize(bytes: number): string {
 	if (!Number.isFinite(bytes) || bytes < 0) return "0 B";
 	if (bytes < 1024) return `${bytes} B`;

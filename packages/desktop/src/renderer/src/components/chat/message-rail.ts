@@ -1,4 +1,5 @@
 import { type ChatRow, previewExcerpt, type SessionNavigationEntry } from "@percho/shared";
+import { visibleWenyouText, WENYOU_QUICK_CARDS } from "../../lib/wenyou-actions";
 
 /**
  * 对话 Minimap 的数据与几何（#110）。
@@ -21,6 +22,15 @@ export interface RailNode {
 }
 
 export const RAIL_EXCERPT_CHARS = 120;
+const taskExcerpts = WENYOU_QUICK_CARDS.map(({ title, prompt }) => ({
+	title,
+	prefix: previewExcerpt(prompt, RAIL_EXCERPT_CHARS),
+}));
+function navigationExcerpt(text: string) {
+	if (!text.startsWith("请")) return text;
+	const task = taskExcerpts.find(({ prefix }) => text === prefix || text.startsWith(prefix + " "));
+	return task ? task.title + text.slice(task.prefix.length) : text;
+}
 /** 少于这么多条用户消息时不显示（pi-gna: RAIL_MIN_ITEMS = 4） */
 export const RAIL_MIN_NODES = 4;
 /** 悬停放大影响的最远距离（pi-gna: nearDistance，0–3） */
@@ -29,10 +39,11 @@ export const NEAR_RANGE = 3;
 // 已提交消息不可变，按对象而非 entryId 缓存：重装/分支换代可复用 ID，但正文可能不同。
 // WeakMap 不延长历史消息的生命周期；流式行每次创建新对象，自然重新计算。
 const excerpts = new WeakMap<object, { excerpt: string; hasText: boolean }>();
-const excerptOf = (message: { text: string }) => {
+const excerptOf = (message: { text: string; kind: "user" | "assistant" }) => {
 	let cached = excerpts.get(message);
 	if (!cached) {
-		cached = { excerpt: previewExcerpt(message.text, RAIL_EXCERPT_CHARS), hasText: !!message.text.trim() };
+		const text = message.kind === "user" ? visibleWenyouText(message.text) : message.text;
+		cached = { excerpt: previewExcerpt(text, RAIL_EXCERPT_CHARS), hasText: !!text.trim() };
 		excerpts.set(message, cached);
 	}
 	return cached;
@@ -72,7 +83,7 @@ export function railNodes(
 	if (cut <= 0) return loaded;
 	const unloaded = navigation.slice(0, cut).map((entry) => ({
 		key: `nav:${entry.entryId}`,
-		excerpt: entry.excerpt,
+		excerpt: navigationExcerpt(entry.excerpt),
 		reply: entry.reply || undefined,
 		index: -1,
 		entryId: entry.entryId,

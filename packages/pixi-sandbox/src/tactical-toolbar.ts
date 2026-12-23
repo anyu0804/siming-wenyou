@@ -22,18 +22,20 @@ import {
 import { FIELD_BATTLE_DOM } from './field-battle-types';
 import { setInputOwner } from './input-owner';
 
+import { toolIcon } from './tool-icons';
+
 const PANEL_ID = 'tactical-toolbar-panel';
 const STYLE_ID = 'tactical-toolbar-style';
 
 const PALETTE: { name: string; value: string }[] = [
-  { name: '赤红', value: '#ef4444' },
-  { name: '烈焰橙', value: '#f97316' },
-  { name: '鎏金', value: '#eab308' },
-  { name: '青碧', value: '#22d3ee' },
-  { name: '苍穹蓝', value: '#3b82f6' },
-  { name: '紫罗兰', value: '#a855f7' },
-  { name: '雪白', value: '#f8fafc' },
-  { name: '玄铁', value: '#334155' },
+  { name: '朱砂', value: '#bd3d32' },
+  { name: '赭石', value: '#b57249' },
+  { name: '秋金', value: '#cfac64' },
+  { name: '竹青', value: '#668979' },
+  { name: '黛蓝', value: '#516d82' },
+  { name: '藕灰', value: '#967c83' },
+  { name: '羊皮', value: '#f2e5c8' },
+  { name: '松烟', value: '#282624' },
 ];
 
 let panelEl: HTMLDivElement | null = null;
@@ -69,6 +71,7 @@ export function initTacticalToolbar(rootEl: HTMLElement): void {
 
   const panel = document.createElement('div');
   panel.id = PANEL_ID;
+  panel.hidden = true;
   panel.className = 'tac-panel';
   panel.addEventListener('pointerdown', () => setInputOwner('map'));
   panel.innerHTML = `
@@ -78,12 +81,12 @@ export function initTacticalToolbar(rootEl: HTMLElement): void {
     </div>
 
     <div class="tac-modes">
-      <button type="button" class="tac-mode" data-mode="pan">✋ 漫游</button>
-      <button type="button" class="tac-mode" data-mode="tactical-frontline">〰 手绘战线</button>
-      <button type="button" class="tac-mode" data-mode="tactical-arrow">➤ 包抄箭头</button>
-      <button type="button" class="tac-mode" data-mode="tactical-select">◈ 选择编辑</button>
-      <button type="button" class="tac-mode" data-mode="tactical-measure">📏 测距尺</button>
-      <button type="button" id="tactical-add-fieldbattle" class="tac-mode" data-mode="fieldbattle-paint">⚔ 涂选战场</button>
+      <button type="button" class="tac-mode" data-mode="pan">${toolIcon('pan')} 漫游</button>
+      <button type="button" class="tac-mode" data-mode="tactical-frontline">${toolIcon('frontline')} 手绘战线</button>
+      <button type="button" class="tac-mode" data-mode="tactical-arrow">${toolIcon('arrow')} 包抄箭头</button>
+      <button type="button" class="tac-mode" data-mode="tactical-select">${toolIcon('select')} 选择编辑</button>
+      <button type="button" class="tac-mode" data-mode="tactical-measure">${toolIcon('ruler')} 测距尺</button>
+      <button type="button" id="tactical-add-fieldbattle" class="tac-mode" data-mode="fieldbattle-paint">${toolIcon('battle')} 涂选战场</button>
     </div>
 
     <div id="fieldbattle-paint-panel" class="tac-sec" style="display: none;">
@@ -192,7 +195,9 @@ export function initTacticalToolbar(rootEl: HTMLElement): void {
         mode === 'fieldbattle-paint'
       ) {
         if (!appStore.mapData) {
-          statusEl.textContent = mode === 'tactical-measure' ? '请先导入底图后再测距' : '请先导入 .map 底图后再标绘';
+          statusEl.textContent = document.body.classList.contains('embedded-empty')
+            ? '请先用底图建战区，或导入地图'
+            : '请先导入地图，再进行测距或标绘';
           return;
         }
         if (appStore.selectedTacticalId !== null) {
@@ -423,6 +428,7 @@ export function initTacticalToolbar(rootEl: HTMLElement): void {
       btn.className = 'tac-swatch';
       btn.dataset.color = color.value;
       btn.title = color.name;
+      btn.setAttribute('aria-label', color.name);
       btn.style.background = color.value;
       btn.addEventListener('click', () => {
         appStore.tacticalColor = color.value;
@@ -601,12 +607,12 @@ function ensureStyles() {
       overflow-y: auto;
       padding: 14px 14px 12px;
       border-radius: 14px;
-      background: linear-gradient(160deg, rgba(15, 23, 42, 0.96), rgba(9, 14, 24, 0.95));
-      border: 1px solid rgba(148, 163, 184, 0.28);
+      background: linear-gradient(160deg, rgba(41, 38, 32, 0.96), rgba(41, 38, 32, 0.95));
+      border: 1px solid rgba(202, 185, 156, 0.28);
       box-shadow: 0 18px 50px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.05);
       backdrop-filter: blur(14px);
       -webkit-backdrop-filter: blur(14px);
-      color: #e2e8f0;
+      color: var(--ink-text);
       font-family: "Microsoft YaHei", "PingFang SC", -apple-system, BlinkMacSystemFont, sans-serif;
       font-size: 12px;
       line-height: 1.4;
@@ -616,21 +622,22 @@ function ensureStyles() {
     .tac-panel::-webkit-scrollbar { width: 5px; }
     .tac-panel::-webkit-scrollbar-track { background: transparent; }
     .tac-panel::-webkit-scrollbar-thumb {
-      background: rgba(148, 163, 184, 0.3);
+      background: rgba(202, 185, 156, 0.3);
       border-radius: 3px;
     }
     .tac-head { padding-bottom: 2px; }
     .tac-title {
       font-size: 15px;
       font-weight: 700;
-      letter-spacing: 3px;
-      color: #f8fafc;
+      font-family: var(--map-title);
+      letter-spacing: .05em;
+      color: var(--parchment);
     }
     .tac-sub {
       margin-top: 4px;
       font-size: 10px;
       line-height: 1.5;
-      color: #7c8ba1;
+      color: var(--ink-subtle);
       letter-spacing: 0.2px;
     }
     .tac-modes {
@@ -642,9 +649,13 @@ function ensureStyles() {
     .tac-mode {
       height: 30px;
       border-radius: 8px;
-      border: 1px solid rgba(148, 163, 184, 0.2);
-      background: rgba(30, 41, 59, 0.55);
-      color: #cbd5e1;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 9px;
+      border: 0;
+      background: transparent;
+      color: var(--ink-text);
       font-size: 11px;
       font-family: inherit;
       cursor: pointer;
@@ -652,42 +663,35 @@ function ensureStyles() {
       white-space: nowrap;
     }
     .tac-mode:hover {
-      background: rgba(51, 65, 85, 0.8);
-      border-color: rgba(148, 163, 184, 0.48);
+      background: rgba(77, 69, 58, 0.8);
+      border-color: rgba(202, 185, 156, 0.48);
     }
     .tac-mode.active {
-      background: linear-gradient(135deg, rgba(239, 68, 68, 0.96), rgba(185, 28, 28, 0.92));
-      border-color: #f87171;
-      color: #ffffff;
-      box-shadow: 0 0 14px rgba(239, 68, 68, 0.34);
-    }
-    #tactical-add-fieldbattle.active {
-      background: linear-gradient(135deg, rgba(59, 130, 246, 0.96), rgba(29, 78, 216, 0.92));
-      border-color: #93c5fd;
-      color: #ffffff;
-      box-shadow: 0 0 14px rgba(59, 130, 246, 0.4);
+      background: var(--ink-control);
+      color: var(--ink-highlight);
+      border-color: transparent;
     }
     #fieldbattle-paint-panel {
-      background: rgba(14, 165, 233, 0.08);
-      border: 1px solid rgba(56, 189, 248, 0.3);
+      background: rgba(204, 99, 76, 0.08);
+      border: 1px solid rgba(204, 99, 76, 0.3);
       border-radius: 8px;
       padding: 10px;
       margin-top: 10px;
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25), inset 0 0 12px rgba(56, 189, 248, 0.05);
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25), inset 0 0 12px rgba(204, 99, 76, 0.05);
     }
     #fieldbattle-paint-count {
-      color: #38bdf8;
+      color: var(--ink-highlight);
       font-weight: 700;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 11px;
     }
     #fieldbattle-paint-name:focus {
-      border-color: rgba(56, 189, 248, 0.8) !important;
-      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.2) !important;
+      border-color: rgba(204, 99, 76, 0.8) !important;
+      box-shadow: 0 0 0 2px rgba(204, 99, 76, 0.2) !important;
     }
     .tac-paint-tip {
       font-size: 10px;
-      color: #94a3b8;
+      color: var(--ink-subtle);
       margin-top: 6px;
       line-height: 1.4;
       text-align: center;
@@ -695,7 +699,7 @@ function ensureStyles() {
     .tac-sec {
       margin-top: 11px;
       padding-top: 10px;
-      border-top: 1px solid rgba(148, 163, 184, 0.13);
+      border-top: 1px solid rgba(202, 185, 156, 0.13);
     }
     .tac-sec-title {
       display: flex;
@@ -704,29 +708,29 @@ function ensureStyles() {
       margin-bottom: 7px;
       font-size: 10px;
       letter-spacing: 1.4px;
-      color: #94a3b8;
+      color: var(--ink-subtle);
     }
     .tac-mini {
       font-size: 9px;
       letter-spacing: 0.5px;
-      color: #64748b;
+      color: var(--ink-subtle);
     }
     .tac-width-val {
-      color: #f8fafc;
+      color: var(--parchment);
       font-size: 11px;
       font-variant-numeric: tabular-nums;
     }
     .tac-swatches {
       display: grid;
-      grid-template-columns: repeat(8, 24px);
+      grid-template-columns: repeat(8, minmax(0, 1fr));
       gap: 5px;
       margin-bottom: 9px;
     }
     .tac-swatch {
-      width: 24px;
-      height: 24px;
+      width: min(100%, 21px);
+      aspect-ratio: 1;
       padding: 0;
-      border-radius: 7px;
+      border-radius: 50%;
       border: 2px solid transparent;
       cursor: pointer;
       box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.38);
@@ -734,7 +738,7 @@ function ensureStyles() {
     }
     .tac-swatch:hover { transform: translateY(-1px); }
     .tac-swatch.active {
-      border-color: #f8fafc;
+      border-color: var(--parchment);
       box-shadow: 0 0 0 2px rgba(248, 250, 252, 0.18);
     }
     .tac-range {
@@ -745,7 +749,7 @@ function ensureStyles() {
       margin: 3px 0 10px;
       border-radius: 2px;
       outline: none;
-      background: linear-gradient(90deg, #ef4444, #f59e0b);
+      background: var(--ink-line);
       cursor: pointer;
     }
     .tac-range::-webkit-slider-thumb {
@@ -754,8 +758,8 @@ function ensureStyles() {
       width: 13px;
       height: 13px;
       border-radius: 50%;
-      background: #f8fafc;
-      border: 2px solid #ef4444;
+      background: var(--parchment);
+      border: 2px solid var(--ink-accent);
       box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
       cursor: pointer;
     }
@@ -763,8 +767,8 @@ function ensureStyles() {
       width: 11px;
       height: 11px;
       border-radius: 50%;
-      background: #f8fafc;
-      border: 2px solid #ef4444;
+      background: var(--parchment);
+      border: 2px solid var(--ink-accent);
       box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
       cursor: pointer;
     }
@@ -773,26 +777,26 @@ function ensureStyles() {
       height: 28px;
       padding: 0 9px;
       border-radius: 7px;
-      border: 1px solid rgba(148, 163, 184, 0.22);
-      background: rgba(15, 23, 42, 0.72);
-      color: #e2e8f0;
+      border: 1px solid rgba(202, 185, 156, 0.22);
+      background: rgba(41, 38, 32, 0.72);
+      color: var(--ink-text);
       font-size: 11px;
       font-family: inherit;
       outline: none;
       transition: border-color 0.14s, box-shadow 0.14s;
     }
-    .tac-input::placeholder { color: #64748b; }
+    .tac-input::placeholder { color: var(--ink-subtle); }
     .tac-input:focus {
-      border-color: rgba(239, 68, 68, 0.72);
-      box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.14);
+      border-color: rgba(204, 99, 76, 0.72);
+      box-shadow: 0 0 0 2px rgba(204, 99, 76, 0.14);
     }
     .tac-seg {
       display: flex;
       gap: 4px;
       padding: 3px;
       border-radius: 8px;
-      border: 1px solid rgba(148, 163, 184, 0.14);
-      background: rgba(15, 23, 42, 0.62);
+      border: 1px solid rgba(202, 185, 156, 0.14);
+      background: rgba(41, 38, 32, 0.62);
     }
     .tac-seg button {
       flex: 1;
@@ -801,18 +805,18 @@ function ensureStyles() {
       border: 0;
       border-radius: 6px;
       background: transparent;
-      color: #94a3b8;
+      color: var(--ink-subtle);
       font-size: 11px;
       font-family: inherit;
       cursor: pointer;
       transition: background 0.14s, color 0.14s, box-shadow 0.14s;
       white-space: nowrap;
     }
-    .tac-seg button:hover { color: #e2e8f0; }
+    .tac-seg button:hover { color: var(--ink-text); }
     .tac-seg button.active {
-      background: rgba(239, 68, 68, 0.22);
+      background: rgba(204, 99, 76, 0.22);
       color: #fecaca;
-      box-shadow: inset 0 0 0 1px rgba(239, 68, 68, 0.45);
+      box-shadow: inset 0 0 0 1px rgba(204, 99, 76, 0.45);
     }
     .tac-seg-3 button { font-size: 10px; }
     .tac-check {
@@ -821,14 +825,14 @@ function ensureStyles() {
       gap: 7px;
       margin-top: 8px;
       font-size: 11px;
-      color: #cbd5e1;
+      color: var(--ink-text);
       cursor: pointer;
     }
     .tac-check input {
       width: 13px;
       height: 13px;
       margin: 0;
-      accent-color: #ef4444;
+      accent-color: var(--ink-accent);
       cursor: pointer;
     }
     .tac-actions {
@@ -841,28 +845,21 @@ function ensureStyles() {
       height: 30px;
       padding: 0;
       border-radius: 7px;
-      border: 1px solid rgba(148, 163, 184, 0.22);
-      background: rgba(30, 41, 59, 0.65);
-      color: #cbd5e1;
+      border: none;
+      background: transparent;
+      color: var(--ink-text);
       font-size: 11px;
       font-family: inherit;
       cursor: pointer;
       transition: background 0.14s, opacity 0.14s;
     }
-    .tac-actions button:hover:not(:disabled) { background: rgba(51, 65, 85, 0.88); }
+    .tac-actions button:hover:not(:disabled) { background: rgba(77, 69, 58, 0.88); }
     .tac-actions button:disabled { opacity: 0.34; cursor: not-allowed; }
-    .tac-actions button.primary {
-      background: linear-gradient(135deg, rgba(59, 130, 246, 0.95), rgba(37, 99, 235, 0.9));
-      border-color: #60a5fa;
-      color: #ffffff;
-    }
-    .tac-actions button.primary:hover:not(:disabled) {
-      background: linear-gradient(135deg, rgba(96, 165, 250, 1), rgba(59, 130, 246, 0.95));
-      box-shadow: 0 0 10px rgba(59, 130, 246, 0.4);
-    }
+    .tac-actions button.primary { background: var(--ink-accent); color: var(--parchment); }
+    .tac-actions button.primary:hover:not(:disabled) { background: #8b3021; }
     .tac-actions button.danger {
       color: #fca5a5;
-      border-color: rgba(239, 68, 68, 0.3);
+      border-color: rgba(204, 99, 76, 0.3);
     }
     .tac-actions button.danger:hover:not(:disabled) {
       background: rgba(127, 29, 29, 0.35);
@@ -871,7 +868,7 @@ function ensureStyles() {
       margin-top: 10px;
       font-size: 10px;
       line-height: 1.6;
-      color: #7c8ba1;
+      color: var(--ink-subtle);
       word-break: break-all;
     }
   `;

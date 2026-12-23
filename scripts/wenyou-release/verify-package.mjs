@@ -56,6 +56,27 @@ const REQUIRED_WENYOU_SKILLS_FILES = [
 	"wenyou-worldbuilding/SKILL.md",
 ];
 
+// 仅允许随包公开的示例材料，避免把夹具中的 private/ 主持私档一并分发。
+const DEMO_CAMPAIGN_FILES = [
+	"manifest.json",
+	"world-state.json",
+	".wenyou/evidence.jsonl",
+	".wenyou/cursors.json",
+	"00-群聊收集/主群_group-main-1001.txt",
+	"00-群聊收集/内阁群_group-cabinet-1003.txt",
+	"00-群聊收集/骰子群_group-dice-1002.json",
+	"01-设定与国力实册/北周国力实册.md",
+	"01-设定与国力实册/天下诸侯与条约总览.md",
+	"02-局势简报与台账/briefings/briefing-001-景平六年春临河渡对峙首报.json",
+	"02-局势简报与台账/briefings/briefing-001-景平六年春临河渡对峙首报.md",
+	"02-局势简报与台账/rolling-ledger.json",
+	"03-国策与文书/001-景平六年春北周整军理财疏.docx",
+	"03-国策与文书/001-景平六年春北周整军理财疏.md",
+	"04-编年史与条约/001-景平五年秋河朔盟约.md",
+	"05-沙盘与图集/景平五年秋-河朔态势图.svg",
+	"05-沙盘与图集/景平六年春-河朔态势图.svg",
+];
+
 const REQUIRED_PI_PACKAGE_FILES = [
 	"pi-package/dist/core/export-html/template.html",
 	"pi-package/dist/core/export-html/vendor/marked-cjk-friendly.min.js",
@@ -982,9 +1003,29 @@ export function validateIcoHas256Frame(buffer, label = "resources/wenyou-pro.ico
 	};
 }
 
+async function verifyDemoCampaign(resourcesDir, version) {
+	const root = join(resourcesDir, "demo-campaign");
+	const [major, minor] = (version ?? "0.0.0").split(".").map(Number);
+	if (major === 0 && minor < 5 && !existsSync(root)) return null;
+	await assertDirectoryExists(root, "resources/demo-campaign");
+	if ((await lstat(root)).isSymbolicLink()) throw new Error("Forbidden symlink: resources/demo-campaign");
+	for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
+		const path = normalizeSlashes(relative(root, join(entry.parentPath, entry.name)));
+		if (entry.isDirectory() && DEMO_CAMPAIGN_FILES.some((file) => file.startsWith(`${path}/`))) continue;
+		if (!entry.isFile() || !DEMO_CAMPAIGN_FILES.includes(path)) {
+			throw new Error(`Forbidden resource in demo-campaign: ${path}`);
+		}
+	}
+	for (const file of DEMO_CAMPAIGN_FILES) {
+		await assertNonEmptyFile(join(root, file), `resources/demo-campaign/${file}`);
+	}
+	return { checkedFiles: [...DEMO_CAMPAIGN_FILES] };
+}
+
 export async function verifyExtraResources(resourcesDir, options = {}) {
 	const platform = options.platform !== undefined ? validateVerifyPlatform(options.platform) : "win";
 	await assertDirectoryExists(resourcesDir, "resources");
+	const demoCampaign = await verifyDemoCampaign(resourcesDir, options.version);
 	const pixiSandbox = await verifyPixiSandbox(resourcesDir);
 	const ntqqVfs = await verifyNtqqVfs(resourcesDir, { platform });
 
@@ -1089,6 +1130,7 @@ export async function verifyExtraResources(resourcesDir, options = {}) {
 
 	return {
 		pixiSandbox,
+		...(demoCampaign ? { demoCampaign } : {}),
 		ntqqVfs,
 		skills: [...REQUIRED_WENYOU_SKILLS_FILES],
 		otherFiles: [...otherFiles],
@@ -1313,7 +1355,7 @@ export async function verifyUnpackedApp(appDir, version, options = {}) {
 
 	const archivePath = join(resourcesDir, "app.asar");
 	const asarReport = await verifyAppAsar(archivePath, version, options);
-	const extraResources = await verifyExtraResources(resourcesDir, { platform: "win" });
+	const extraResources = await verifyExtraResources(resourcesDir, { platform: "win", version });
 	const locales = await verifyUnpackedLocales(appDir);
 
 	return {
@@ -1355,7 +1397,7 @@ export async function verifyLinuxUnpackedApp(appDir, version, options = {}) {
 
 	const archivePath = join(resourcesDir, "app.asar");
 	const asarReport = await verifyAppAsar(archivePath, version, options);
-	const extraResources = await verifyExtraResources(resourcesDir, { platform: "linux" });
+	const extraResources = await verifyExtraResources(resourcesDir, { platform: "linux", version });
 	const locales = await verifyUnpackedLocales(appDir);
 
 	return {
@@ -1401,7 +1443,7 @@ export async function verifyMacAppBundle(appBundlePath, version, options = {}) {
 
 	const archivePath = join(resourcesDir, "app.asar");
 	const asarReport = await verifyAppAsar(archivePath, version, options);
-	const extraResources = await verifyExtraResources(resourcesDir, { platform: "mac" });
+	const extraResources = await verifyExtraResources(resourcesDir, { platform: "mac", version });
 
 	return {
 		appBundle: sanitizePathForDisplay(appBundlePath),

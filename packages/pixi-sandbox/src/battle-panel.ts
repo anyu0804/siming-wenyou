@@ -35,11 +35,11 @@ function ensureBattlePanelStyles(): void {
       bottom: 20px;
       width: min(640px, 78vw);
       z-index: 120;
-      background: linear-gradient(180deg, rgba(15, 23, 42, 0.96) 0%, rgba(10, 15, 26, 0.98) 100%);
-      color: #e2e8f0;
-      border: 1px solid rgba(56, 189, 248, 0.32);
+      background: linear-gradient(180deg, rgba(41, 38, 32, 0.96) 0%, rgba(41, 38, 32, 0.98) 100%);
+      color: var(--ink-text);
+      border: 1px solid rgba(204, 99, 76, 0.32);
       border-radius: 12px;
-      box-shadow: 0 25px 60px -10px rgba(0, 0, 0, 0.85), 0 0 24px rgba(56, 189, 248, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      box-shadow: 0 25px 60px -10px rgba(0, 0, 0, 0.85), 0 0 24px rgba(204, 99, 76, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.08);
       backdrop-filter: blur(16px);
       -webkit-backdrop-filter: blur(16px);
       overflow-y: auto;
@@ -51,14 +51,14 @@ function ensureBattlePanelStyles(): void {
       width: 6px;
     }
     #battle-panel::-webkit-scrollbar-track {
-      background: rgba(15, 23, 42, 0.4);
+      background: rgba(41, 38, 32, 0.4);
     }
     #battle-panel::-webkit-scrollbar-thumb {
-      background: rgba(56, 189, 248, 0.25);
+      background: rgba(204, 99, 76, 0.25);
       border-radius: 3px;
     }
     #battle-panel::-webkit-scrollbar-thumb:hover {
-      background: rgba(56, 189, 248, 0.5);
+      background: rgba(204, 99, 76, 0.5);
     }
 
     /* 顶栏 */
@@ -66,7 +66,7 @@ function ensureBattlePanelStyles(): void {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      border-bottom: 1px solid rgba(56, 189, 248, 0.2);
+      border-bottom: 1px solid rgba(204, 99, 76, 0.2);
       padding-bottom: 10px;
       margin-bottom: 10px;
     }
@@ -78,7 +78,7 @@ function ensureBattlePanelStyles(): void {
     .bp-title {
       font-size: 15px;
       font-weight: 700;
-      color: #f8fafc;
+      color: var(--parchment);
       letter-spacing: 0.5px;
       margin: 0;
       display: flex;
@@ -88,9 +88,9 @@ function ensureBattlePanelStyles(): void {
     .bp-title-tag {
       font-size: 10px;
       font-weight: 700;
-      color: #38bdf8;
-      background: rgba(14, 165, 233, 0.15);
-      border: 1px solid rgba(56, 189, 248, 0.35);
+      color: var(--ink-highlight);
+      background: rgba(204, 99, 76, 0.15);
+      border: 1px solid rgba(204, 99, 76, 0.35);
       border-radius: 4px;
       padding: 1px 6px;
     }
@@ -100,9 +100,9 @@ function ensureBattlePanelStyles(): void {
       align-items: center;
     }
     .bp-btn-icon {
-      background: rgba(30, 41, 59, 0.7);
-      border: 1px solid rgba(148, 163, 184, 0.25);
-      color: #94a3b8;
+      background: rgba(77, 69, 58, 0.7);
+      border: 1px solid rgba(202, 185, 156, 0.25);
+      color: var(--ink-subtle);
       font-size: 11px;
       padding: 3px 8px;
       border-radius: 6px;
@@ -113,18 +113,18 @@ function ensureBattlePanelStyles(): void {
       transition: all 0.15s;
     }
     .bp-btn-icon:hover:not(:disabled) {
-      background: rgba(51, 65, 85, 0.9);
-      color: #f8fafc;
-      border-color: #38bdf8;
+      background: rgba(77, 69, 58, 0.9);
+      color: var(--parchment);
+      border-color: var(--ink-highlight);
     }
     .bp-btn-icon:disabled {
       opacity: 0.35;
       cursor: not-allowed;
     }
     .bp-btn-close {
-      background: rgba(30, 41, 59, 0.6);
-      border: 1px solid rgba(148, 163, 184, 0.2);
-      color: #94a3b8;
+      background: rgba(77, 69, 58, 0.6);
+      border: 1px solid rgba(202, 185, 156, 0.2);
+      color: var(--ink-subtle);
       font-size: 13px;
       width: 24px;
       height: 24px;
@@ -136,8 +136,8 @@ function ensureBattlePanelStyles(): void {
       transition: all 0.15s;
     }
     .bp-btn-close:hover {
-      background: rgba(239, 68, 68, 0.25);
-      border-color: rgba(239, 68, 68, 0.5);
+      background: rgba(204, 99, 76, 0.25);
+      border-color: rgba(204, 99, 76, 0.5);
       color: #fca5a5;
     }
 
@@ -147,8 +147,8 @@ function ensureBattlePanelStyles(): void {
       gap: 6px;
       margin-bottom: 10px;
       padding: 3px;
-      background: rgba(15, 23, 42, 0.6);
-      border: 1px solid rgba(148, 163, 184, 0.15);
+      background: rgba(41, 38, 32, 0.6);
+      border: 1px solid rgba(202, 185, 156, 0.15);
       border-radius: 8px;
     }
     .bp-tab-btn {
@@ -157,7 +157,7 @@ function ensureBattlePanelStyles(): void {
       background: transparent;
       border: 1px solid transparent;
       border-radius: 6px;
-      color: #94a3b8;
+      color: var(--ink-subtle);
       font-size: 12px;
       font-weight: 600;
       cursor: pointer;
@@ -165,29 +165,29 @@ function ensureBattlePanelStyles(): void {
       transition: all 0.15s;
     }
     .bp-tab-btn:hover {
-      color: #f8fafc;
-      background: rgba(30, 41, 59, 0.5);
+      color: var(--parchment);
+      background: rgba(77, 69, 58, 0.5);
     }
     .bp-tab-btn.active {
-      background: linear-gradient(135deg, rgba(2, 132, 199, 0.35) 0%, rgba(14, 165, 233, 0.22) 100%);
-      color: #38bdf8;
-      border-color: rgba(56, 189, 248, 0.45);
+      background: linear-gradient(135deg, rgba(2, 132, 199, 0.35) 0%, rgba(204, 99, 76, 0.22) 100%);
+      color: var(--ink-highlight);
+      border-color: rgba(204, 99, 76, 0.45);
       box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
     }
     .bp-tab-demo {
       flex: 0 0 auto;
       font-size: 11px;
       padding: 5px 10px;
-      color: #cbd5e1;
-      background: rgba(30, 41, 59, 0.4);
-      border: 1px dashed rgba(148, 163, 184, 0.25);
+      color: var(--ink-text);
+      background: rgba(77, 69, 58, 0.4);
+      border: 1px dashed rgba(202, 185, 156, 0.25);
       border-radius: 6px;
       cursor: pointer;
       transition: all 0.15s;
     }
     .bp-tab-demo:hover {
-      border-color: #38bdf8;
-      color: #f8fafc;
+      border-color: var(--ink-highlight);
+      color: var(--parchment);
     }
 
     /* 状态与交互提示 */
@@ -195,49 +195,49 @@ function ensureBattlePanelStyles(): void {
       display: flex;
       gap: 8px;
       align-items: flex-start;
-      background: rgba(14, 165, 233, 0.08);
-      border: 1px solid rgba(56, 189, 248, 0.2);
+      background: rgba(204, 99, 76, 0.08);
+      border: 1px solid rgba(204, 99, 76, 0.2);
       border-radius: 6px;
       padding: 7px 10px;
       font-size: 11px;
-      color: #94a3b8;
+      color: var(--ink-subtle);
       line-height: 1.5;
       margin-bottom: 10px;
     }
     .bp-tips-bar strong {
-      color: #7dd3fc;
+      color: var(--ink-highlight);
     }
     #battle-status {
       font-size: 11px;
       line-height: 1.4;
-      color: #38bdf8;
+      color: var(--ink-highlight);
       margin-bottom: 8px;
       padding: 0;
       transition: all 0.2s;
     }
     #battle-status:not(:empty) {
       padding: 6px 10px;
-      background: rgba(14, 165, 233, 0.12);
-      border-left: 3px solid #38bdf8;
+      background: rgba(204, 99, 76, 0.12);
+      border-left: 3px solid var(--ink-highlight);
       border-radius: 4px;
     }
 
     /* 模块卡片 */
     .bp-card {
-      background: rgba(15, 23, 42, 0.45);
-      border: 1px solid rgba(148, 163, 184, 0.16);
+      background: rgba(41, 38, 32, 0.45);
+      border: 1px solid rgba(202, 185, 156, 0.16);
       border-radius: 8px;
       padding: 10px 12px;
       margin-bottom: 10px;
       transition: border-color 0.15s;
     }
     .bp-card:hover {
-      border-color: rgba(56, 189, 248, 0.25);
+      border-color: rgba(204, 99, 76, 0.25);
     }
     .bp-card-title {
       font-size: 11.5px;
       font-weight: 700;
-      color: #7dd3fc;
+      color: var(--ink-highlight);
       margin-bottom: 8px;
       display: flex;
       align-items: center;
@@ -255,13 +255,13 @@ function ensureBattlePanelStyles(): void {
     .bp-field-label {
       font-size: 11px;
       font-weight: 600;
-      color: #94a3b8;
+      color: var(--ink-subtle);
       letter-spacing: 0.2px;
     }
     .bp-input, .bp-select {
-      background: rgba(30, 41, 59, 0.7);
-      color: #f8fafc;
-      border: 1px solid rgba(148, 163, 184, 0.25);
+      background: rgba(77, 69, 58, 0.7);
+      color: var(--parchment);
+      border: 1px solid rgba(202, 185, 156, 0.25);
       border-radius: 6px;
       padding: 5px 8px;
       font-size: 11.5px;
@@ -270,11 +270,11 @@ function ensureBattlePanelStyles(): void {
       transition: border-color 0.15s, box-shadow 0.15s;
     }
     .bp-input:focus, .bp-select:focus {
-      border-color: #38bdf8;
-      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.2);
+      border-color: var(--ink-highlight);
+      box-shadow: 0 0 0 2px rgba(204, 99, 76, 0.2);
     }
     .bp-input::placeholder {
-      color: #64748b;
+      color: var(--ink-subtle);
     }
 
     /* 按钮样式 */
@@ -294,43 +294,43 @@ function ensureBattlePanelStyles(): void {
       white-space: nowrap;
     }
     .bp-btn-primary {
-      background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%);
+      background: linear-gradient(135deg, var(--ink-accent) 0%, #8b3021 100%);
       color: #ffffff;
-      border: 1px solid #38bdf8;
+      border: 1px solid var(--ink-highlight);
       box-shadow: 0 2px 5px rgba(2, 132, 199, 0.35);
       font-weight: 600;
     }
     .bp-btn-primary:hover {
-      box-shadow: 0 0 8px rgba(56, 189, 248, 0.5);
+      box-shadow: 0 0 8px rgba(204, 99, 76, 0.5);
       transform: translateY(-1px);
     }
     .bp-btn-secondary {
-      background: rgba(30, 41, 59, 0.75);
-      color: #cbd5e1;
-      border: 1px solid rgba(148, 163, 184, 0.28);
+      background: rgba(77, 69, 58, 0.75);
+      color: var(--ink-text);
+      border: 1px solid rgba(202, 185, 156, 0.28);
     }
     .bp-btn-secondary:hover {
-      background: rgba(51, 65, 85, 0.9);
+      background: rgba(77, 69, 58, 0.9);
       color: #ffffff;
-      border-color: rgba(148, 163, 184, 0.5);
+      border-color: rgba(202, 185, 156, 0.5);
     }
     .bp-btn-danger {
-      background: rgba(239, 68, 68, 0.15);
+      background: rgba(204, 99, 76, 0.15);
       color: #fca5a5;
-      border: 1px solid rgba(239, 68, 68, 0.35);
+      border: 1px solid rgba(204, 99, 76, 0.35);
     }
     .bp-btn-danger:hover {
-      background: rgba(239, 68, 68, 0.3);
+      background: rgba(204, 99, 76, 0.3);
       color: #ffffff;
-      border-color: #ef4444;
+      border-color: var(--ink-accent);
     }
 
     /* 战役部队多选列表 */
     #battle-units {
       width: 100%;
-      background: rgba(15, 23, 42, 0.75);
-      color: #e2e8f0;
-      border: 1px solid rgba(56, 189, 248, 0.25);
+      background: rgba(41, 38, 32, 0.75);
+      color: var(--ink-text);
+      border: 1px solid rgba(204, 99, 76, 0.25);
       border-radius: 6px;
       padding: 4px;
       font-size: 11.5px;
@@ -343,7 +343,7 @@ function ensureBattlePanelStyles(): void {
       margin-bottom: 2px;
     }
     #battle-units option:checked {
-      background: linear-gradient(90deg, #0284c7 0%, #0369a1 100%);
+      background: linear-gradient(90deg, var(--ink-accent) 0%, #8b3021 100%);
       color: #ffffff;
       font-weight: 600;
     }
@@ -352,12 +352,12 @@ function ensureBattlePanelStyles(): void {
     #battle-draw-controls {
       position: sticky;
       bottom: 0;
-      background: linear-gradient(180deg, rgba(30, 58, 138, 0.95) 0%, rgba(15, 23, 42, 0.98) 100%);
-      border: 1px solid #38bdf8;
+      background: linear-gradient(180deg, rgba(30, 58, 138, 0.95) 0%, rgba(41, 38, 32, 0.98) 100%);
+      border: 1px solid var(--ink-highlight);
       border-radius: 8px;
       padding: 10px 12px;
       margin-top: 10px;
-      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.6), 0 0 12px rgba(56, 189, 248, 0.3);
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.6), 0 0 12px rgba(204, 99, 76, 0.3);
       display: flex;
       flex-direction: column;
       gap: 8px;
@@ -382,19 +382,17 @@ export function initBattlePanel(root: HTMLElement, canvas: HTMLCanvasElement, wo
   entry.id = 'battle-open';
   entry.type = 'button';
   entry.textContent = '战役';
-  entry.style.cssText = 'padding:5px 12px;white-space:nowrap;background:linear-gradient(135deg,#0284c7 0%,#0369a1 100%);color:white;border:1px solid #38bdf8;border-radius:7px;cursor:pointer;font-weight:600;box-shadow:0 2px 6px rgba(0,0,0,0.3);';
   const panel = document.createElement('section');
   panel.id = 'battle-panel';
   panel.hidden = true;
   panel.innerHTML = `
     <header class="bp-header">
       <div class="bp-title-wrap">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--ink-highlight)" stroke-width="2">
           <circle cx="12" cy="12" r="10"></circle>
           <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"></polygon>
         </svg>
         <span class="bp-title">战役制图与战术标绘</span>
-        <span class="bp-title-tag">HUD</span>
       </div>
       <div class="bp-header-actions">
         <button id="battle-undo" class="bp-btn-icon" title="撤销操作">↩ 撤销</button>
@@ -404,10 +402,9 @@ export function initBattlePanel(root: HTMLElement, canvas: HTMLCanvasElement, wo
     </header>
 
     <div class="bp-tips-bar">
-      <span>💡</span>
       <div style="flex:1;">
         <div><strong>交互提示</strong>：地图点击选择部队，Shift 多选；拖动移动，Alt 旋转；中/右键漫游地图。</div>
-        <div style="color:#64748b;font-size:10px;margin-top:2px;">拆分部队：选中部队 → 打开兵牌设计器 → 拆分已保存部队。</div>
+        <div style="color:var(--ink-subtle);font-size:10px;margin-top:2px;">拆分部队：选中部队 → 打开兵牌设计器 → 拆分已保存部队。</div>
       </div>
     </div>
 
@@ -423,14 +420,14 @@ export function initBattlePanel(root: HTMLElement, canvas: HTMLCanvasElement, wo
       <!-- 卡片 1: 战场与尺度 -->
       <div class="bp-card">
         <div class="bp-card-title">
-          <span>📍 战场与空间尺度</span>
+          <span>战场与空间尺度</span>
         </div>
         <div style="display:grid;grid-template-columns:1fr auto;gap:8px;margin-bottom:8px;align-items:flex-end;">
           <div class="bp-field" style="margin-bottom:0;">
             <label class="bp-field-label" for="battlefield-select">当前战场</label>
             <select id="battlefield-select" class="bp-select"></select>
           </div>
-          <button id="battle-export" class="bp-btn bp-btn-secondary" title="导出包含标定尺度与假设说明的战场高清 PNG">📸 导出战场 PNG</button>
+          <button id="battle-export" class="bp-btn bp-btn-secondary" title="导出包含标定尺度与假设说明的战场高清 PNG">导出战场 PNG</button>
         </div>
         <div style="display:grid;grid-template-columns:1fr auto auto;gap:8px;margin-bottom:8px;align-items:flex-end;">
           <div class="bp-field" style="margin-bottom:0;">
@@ -448,13 +445,13 @@ export function initBattlePanel(root: HTMLElement, canvas: HTMLCanvasElement, wo
           <button id="battle-calibrate" class="bp-btn bp-btn-secondary">选两点标定</button>
           <button id="battle-uncalibrate" class="bp-btn bp-btn-secondary">设为未校准</button>
         </div>
-        <div id="battle-scale" style="font-size:11px;color:#7dd3fc;background:rgba(15,23,42,0.6);border:1px dashed rgba(56,189,248,0.25);border-radius:4px;padding:4px 8px;"></div>
+        <div id="battle-scale" style="font-size:11px;color:var(--ink-highlight);background:rgba(41, 38, 32,0.6);border:1px dashed rgba(204, 99, 76,0.25);border-radius:4px;padding:4px 8px;"></div>
       </div>
 
       <!-- 卡片 2: 方案与依据 -->
       <div class="bp-card">
         <div class="bp-card-title">
-          <span>📜 作战方案与假设依据</span>
+          <span>作战方案与假设依据</span>
         </div>
         <div class="bp-field">
           <label class="bp-field-label" for="battle-note">来源或假设说明</label>
@@ -482,7 +479,7 @@ export function initBattlePanel(root: HTMLElement, canvas: HTMLCanvasElement, wo
       <!-- 卡片 3: 战术地形 -->
       <div class="bp-card">
         <div class="bp-card-title">
-          <span>🏔️ 战术地形标绘</span>
+          <span>战术地形标绘</span>
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
           <div class="bp-field" style="margin-bottom:0;">
@@ -524,14 +521,14 @@ export function initBattlePanel(root: HTMLElement, canvas: HTMLCanvasElement, wo
       <!-- 卡片 4: 部队部署与正面阵形 -->
       <div class="bp-card">
         <div class="bp-card-title">
-          <span>⚔️ 部队部署与正面阵形</span>
+          <span>部队部署与正面阵形</span>
         </div>
         <div class="bp-field">
           <label class="bp-field-label" for="battle-units">部队列表 (按住 Shift/Ctrl 多选)</label>
           <select id="battle-units" multiple size="5"></select>
         </div>
         <div style="margin-bottom:8px;">
-          <button id="battle-place" class="bp-btn bp-btn-secondary" style="width:100%;">🎯 点击地图定位所选单个部队</button>
+          <button id="battle-place" class="bp-btn bp-btn-secondary" style="width:100%;">点击地图定位所选单个部队</button>
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:6px;margin-bottom:8px;">
           <div class="bp-field" style="margin-bottom:0;">
@@ -568,16 +565,16 @@ export function initBattlePanel(root: HTMLElement, canvas: HTMLCanvasElement, wo
             <select id="battle-zone" class="bp-select"><option value="">当前战场边界</option></select>
           </div>
         </div>
-        <div style="font-size:10.5px;color:#94a3b8;margin-bottom:8px;">正面与纵深为地图单位。布阵时沿所画正面线依次排列所选部队。</div>
+        <div style="font-size:10.5px;color:var(--ink-subtle);margin-bottom:8px;">正面与纵深为地图单位。布阵时沿所画正面线依次排列所选部队。</div>
         <div style="display:flex;gap:8px;margin-bottom:10px;">
-          <button id="battle-deploy" class="bp-btn bp-btn-primary" style="flex:1;">🚩 画正面并布阵</button>
+          <button id="battle-deploy" class="bp-btn bp-btn-primary" style="flex:1;">画正面并布阵</button>
           <button id="battle-rotate-left" class="bp-btn bp-btn-secondary" title="逆时针旋转 15 度">⟲ -15°</button>
           <button id="battle-rotate-right" class="bp-btn bp-btn-secondary" title="顺时针旋转 15 度">⟳ +15°</button>
         </div>
 
-        <div id="battle-unit-badge-settings" style="background:rgba(15,23,42,0.6);border:1px solid rgba(56,189,248,0.2);border-radius:6px;padding:8px 10px;">
-          <div style="font-weight:600;color:#38bdf8;font-size:11px;margin-bottom:3px;">兵牌分档与自定义 (v0.5.1)</div>
-          <div id="battle-selected-echelon-info" style="color:#7dd3fc;margin-bottom:6px;font-size:11px;">未选中部队</div>
+        <div id="battle-unit-badge-settings" style="background:rgba(41, 38, 32,0.6);border:1px solid rgba(204, 99, 76,0.2);border-radius:6px;padding:8px 10px;">
+          <div style="font-weight:600;color:var(--ink-highlight);font-size:11px;margin-bottom:3px;">兵牌分档与自定义</div>
+          <div id="battle-selected-echelon-info" style="color:var(--ink-highlight);margin-bottom:6px;font-size:11px;">未选中部队</div>
           <div style="display:flex;gap:6px;">
             <button id="battle-auto-echelon" type="button" class="bp-btn bp-btn-secondary" style="flex:1;font-size:11px;">按人数匹配编制</button>
             <button id="battle-open-custom-badge" type="button" class="bp-btn bp-btn-primary" style="flex:1;font-size:11px;">打开兵牌设计器</button>
@@ -588,12 +585,11 @@ export function initBattlePanel(root: HTMLElement, canvas: HTMLCanvasElement, wo
       <!-- 浮动绘制控制条 -->
       <div id="battle-draw-controls" hidden>
         <div style="display:flex;align-items:center;gap:8px;">
-          <span style="font-size:14px;">✏️</span>
-          <strong id="battle-draw-help" style="color:#f8fafc;font-size:12px;flex:1;"></strong>
+          <strong id="battle-draw-help" style="color:var(--parchment);font-size:12px;flex:1;"></strong>
         </div>
         <div style="display:flex;gap:8px;justify-content:flex-end;">
-          <button id="battle-draw-finish" class="bp-btn bp-btn-primary">✔ 完成绘制</button>
-          <button id="battle-draw-cancel" class="bp-btn bp-btn-secondary">✕ 取消绘制</button>
+          <button id="battle-draw-finish" class="bp-btn bp-btn-primary">完成绘制</button>
+          <button id="battle-draw-cancel" class="bp-btn bp-btn-secondary">取消绘制</button>
         </div>
       </div>
     </div>

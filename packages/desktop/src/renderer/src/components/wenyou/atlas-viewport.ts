@@ -31,6 +31,13 @@ export const MAX_SCALE = 5;
 export const WHEEL_ZOOM_STEP = 1.14;
 export const ASPECT_MISMATCH_THRESHOLD = 0.01;
 
+/** Keep the complete image available for panning when filling a differently shaped viewport. */
+export function fillImageFactor(image: ImageDimensions, viewport: ImageDimensions): number {
+	if (Math.min(image.width, image.height, viewport.width, viewport.height) <= 0) return 1;
+	const ratio = (image.width * viewport.height) / (image.height * viewport.width);
+	return Math.max(ratio, 1 / ratio);
+}
+
 export function clampScale(scale: number): number {
 	if (!Number.isFinite(scale)) return 1;
 	return Math.round(Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale)) * 100) / 100;

@@ -11,7 +11,7 @@
   <a href="https://github.com/anyu0804/siming-wenyou/releases"><img src="https://img.shields.io/github/v/release/anyu0804/siming-wenyou?style=flat-square" alt="Release"></a>
   <a href="https://github.com/anyu0804/siming-wenyou/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/siming-wenyou/ci.yml?label=CI&style=flat-square" alt="CI"></a>
   <a href="https://github.com/anyu0804/siming-wenyou/actions/workflows/wenyou-release.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/siming-wenyou/wenyou-release.yml?label=Release%20Build&style=flat-square" alt="Release Build"></a>
-  <img src="https://img.shields.io/badge/version-v0.4.0-C83E37?style=flat-square" alt="Version v0.4.0">
+  <img src="https://img.shields.io/badge/version-v0.5.0-C83E37?style=flat-square" alt="Version v0.5.0">
   <img src="https://img.shields.io/badge/node-%3E%3D22.19-339933?logo=nodedotjs&style=flat-square" alt="Node >=22.19">
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue?style=flat-square" alt="Windows | macOS | Linux">
 </p>
@@ -31,11 +31,20 @@ Siming keeps each campaign as local files. The setting dossier, the map state an
 
 Website (Chinese): <https://anyu0804.cv/>
 
+## 0.5.0 · Campaign desk
+
+The campaign desk now takes up about two thirds of the workspace, with chat on the right. Select **对话为主** to switch back to a larger chat pane. Siming remembers your choice.
+
+- **Start with a campaign.** Select **打开示例世界** to open a writable copy of the demo. Read the archives, trace a report or use the sandbox without a model key.
+- **Check the record.** Hover over a numbered footnote for the speaker and original message. Select it to read the surrounding discussion.
+- **Use the map.** Open one tool drawer at a time for theaters, units, brushes, annotations or battles. Preview an existing map before turning it into a theater.
+- **Resume a world.** Open the existing campaign directory directly. For a new campaign, choose a source and then set up the archive.
+
 ## What it does
 
 ### Chat archive with sources
 
-Import group chat logs and Siming builds a setting dossier and a chronicle. Key events carry a source ID; click it to see the original message with a few lines of context. If one group has run several campaigns, each gets its own archive.
+Import group chat logs and Siming builds a setting dossier and a chronicle. Hover over a footnote to see the original message or select it to read the surrounding discussion. If one group has run several campaigns, each gets its own archive.
 
 - On Windows with the new desktop QQ (9.9+), Siming syncs read-only from the local client and never modifies QQ's data.
 - With legacy QQ, TIM, macOS or Linux, import chat logs you've already exported (`.txt` / `.json`). Importing doesn't spend any model tokens.

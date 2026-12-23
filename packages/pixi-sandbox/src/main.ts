@@ -1,3 +1,5 @@
+import './sandbox.css';
+import { initToolDock } from './tool-dock';
 import { Application, CullerPlugin, extensions } from 'pixi.js';
 import { worldViewport, fieldBattleOverlay } from './map-viewport';
 import { isFieldBattleOwner, isTextInput, setInputOwner } from './input-owner';
@@ -48,7 +50,7 @@ async function bootstrap() {
 
   await app.init({
     resizeTo: window,
-    background: 0x0d131a,
+    background: 0x201f1c,
     antialias: true,
     // 高 DPR 屏（>2）填充率开销按平方增长，渲染分辨率封顶 2x
     resolution: Math.min(window.devicePixelRatio || 1, 2),
@@ -65,39 +67,47 @@ async function bootstrap() {
   app.stage.addChild(worldViewport);
 
   function emitViewportChanged(): void {
+    const fit = document.getElementById('sandbox-fit');
+    if (fit && fit.getAttribute('aria-label') !== (framing === 'fit' ? '铺满' : '全图')) {
+      const label = framing === 'fit' ? '铺满' : '全图';
+      fit.title = label;
+      fit.setAttribute('aria-label', label);
+      fit.querySelector('span')!.textContent = label;
+    }
     appStore.emit('viewport:changed', {
       scale: worldViewport.scale.x, x: worldViewport.x, y: worldViewport.y,
       width: window.innerWidth, height: window.innerHeight,
     });
   }
 
-  // 居中适配 1440x888 地图
+  // 浮动工具不占据地图宽度。保留全图视图，缩放/拖动后保持手动取景。
+  let framing: 'fill' | 'fit' | 'manual' = 'fill';
   let fitScale = 1;
   let viewportWidth = window.innerWidth;
   let viewportHeight = window.innerHeight;
-  const fitViewport = (reset = true) => {
+  const fitViewport = (view: typeof framing = 'fill') => {
+    framing = view;
     const centerX = (viewportWidth / 2 - worldViewport.x) / worldViewport.scale.x;
     const centerY = (viewportHeight / 2 - worldViewport.y) / worldViewport.scale.y;
     viewportWidth = window.innerWidth;
     viewportHeight = window.innerHeight;
     const mapW = appStore.mapData?.width || 1440;
     const mapH = appStore.mapData?.height || 888;
-    const padX = 560; // 给左右工具栏留出舒适空间
-    const padY = 48;
-    const availW = Math.max(400, window.innerWidth - padX);
-    const availH = Math.max(300, window.innerHeight - padY);
-    const scale = Math.min(availW / mapW, availH / mapH, 1.25);
-    fitScale = scale;
-    if (!reset && worldViewport.scale.x >= fitScale) {
+    const header = Math.min(52, viewportHeight * 0.2);
+    fitScale = Math.min(viewportWidth / mapW, (viewportHeight - header) / mapH);
+    if (view === 'manual' && worldViewport.scale.x >= fitScale) {
       worldViewport.position.set(viewportWidth / 2 - centerX * worldViewport.scale.x,
         viewportHeight / 2 - centerY * worldViewport.scale.y);
       emitViewportChanged();
       return;
     }
+    if (view === 'manual') framing = 'fit';
+    const fill = framing === 'fill';
+    const scale = fill ? Math.max(viewportWidth / mapW, viewportHeight / mapH) : fitScale;
     worldViewport.scale.set(scale);
     worldViewport.position.set(
       (window.innerWidth - mapW * scale) / 2,
-      (window.innerHeight - mapH * scale) / 2
+      (viewportHeight + (fill ? 0 : header) - mapH * scale) / 2
     );
     appStore.emit('viewport:zoom', worldViewport.scale.x);
     emitViewportChanged();
@@ -110,7 +120,7 @@ async function bootstrap() {
     resizeQueued = true;
     requestAnimationFrame(() => {
       resizeQueued = false;
-      fitViewport(false);
+      fitViewport(framing);
     });
   });
 
@@ -169,6 +179,7 @@ async function bootstrap() {
 
   window.addEventListener('pointermove', (e: PointerEvent) => {
     if (!isPanning) return;
+    framing = 'manual';
     const dx = e.clientX - panStartX;
     const dy = e.clientY - panStartY;
     worldViewport.position.set(viewStartX + dx, viewStartY + dy);
@@ -195,14 +206,13 @@ async function bootstrap() {
       appStore.emit('viewport:interaction');
       const factor = e.deltaY < 0 ? 1.12 : 0.89;
       const oldScale = worldViewport.scale.x;
-      // 下限锁定在适配倍率（地图始终铺满可用区，不再缩出大片背景），
-      // 上限 32 倍用于查看城市级细节；缩到底时回到居中适配视图
-      const newScale = Math.max(fitScale, Math.min(32, oldScale * factor));
-      if (newScale <= fitScale) {
-        fitViewport();
-        return;
-      }
-      const mouseX = e.clientX;
+    const newScale = Math.max(fitScale, Math.min(Math.max(32, fitScale * 4), oldScale * factor));
+    if (newScale <= fitScale) {
+      fitViewport('fit');
+      return;
+    }
+    framing = 'manual';
+    const mouseX = e.clientX;
       const mouseY = e.clientY;
       const localX = (mouseX - worldViewport.position.x) / oldScale;
       const localY = (mouseY - worldViewport.position.y) / oldScale;
@@ -234,8 +244,10 @@ async function bootstrap() {
   sessionStorage.removeItem('wenyou-ignore-cache');
   await restoreInitialTheater(ignoreCache);
   const toolsRow = initTheaterSwitcher(rootEl);
-  const { toolbar } = initGarrisonLayer(app.canvas, toolsRow);
-  initBattlePanel(rootEl, app.canvas, worldViewport, toolbar);
+  initGarrisonLayer(app.canvas, toolsRow);
+  const dock = document.getElementById('wenyou-tool-dock')!;
+  initBattlePanel(rootEl, app.canvas, worldViewport, dock);
+  initToolDock(dock, () => fitViewport(framing === 'fit' ? 'fill' : 'fit'));
   window.removeEventListener('message', captureEarlyBridgeMessage);
   initMapBridge({ earlyMessages: earlyBridgeMessages });
   fitViewport();
@@ -249,7 +261,7 @@ bootstrap().catch((err) => {
   console.error('[wenyou-pixi-app] Bootstrap error:', err);
   const panel = document.createElement('section');
   panel.id = 'startup-error';
-  panel.style.cssText = 'position:fixed;inset:15%;z-index:20000;background:#0f172a;border:1px solid #f87171;border-radius:12px;padding:28px;overflow:auto;white-space:pre-wrap;user-select:text;';
+  panel.style.cssText = 'position:fixed;inset:15%;z-index:20000;background:var(--ink-panel);border:1px solid var(--ink-highlight);border-radius:12px;padding:28px;overflow:auto;white-space:pre-wrap;user-select:text;';
   const title = document.createElement('h1');
   title.textContent = '沙盘启动失败';
   const message = document.createElement('p');

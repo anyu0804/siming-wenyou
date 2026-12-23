@@ -1,3 +1,4 @@
+import { openDrawer } from './tool-drawers.mjs';
 import { check051 } from './v051-browser-checks.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -70,6 +71,7 @@ try {
 
   const exportProject = async () => {
     if (await page.locator('#battle-panel').isVisible()) await page.locator('#battle-close').click();
+    await openDrawer(page, 'theater-files');
     const [download] = await Promise.all([
       page.waitForEvent('download'), page.locator('#export-project').click(),
     ]);
@@ -99,7 +101,7 @@ try {
   await page.locator('#battle-units').selectOption(ids);
   const header = baseline.map.source.split('\r\n')[0].split('|');
   const width = Number(header[4]), height = Number(header[5]);
-  const scale = Math.min((1600 - 560) / width, (1000 - 48) / height, 1.25);
+  const scale = Math.max(1600 / width, 1000 / height);
   const anchor = deployments.find(dep => dep.unitId === ids[0]).placement.value.anchor;
   const screen = [800 + (anchor[0] - width / 2) * scale, 500 + (anchor[1] - height / 2) * scale];
   await page.mouse.move(...screen);
@@ -155,10 +157,12 @@ try {
     return /工程已导入并恢复全部战区|操作失败/.test(element?.textContent ?? '');
   }, null, { timeout: 60_000 });
   assert.match(await theaterStatus.innerText(), /工程已导入并恢复全部战区/);
+  await openDrawer(page, 'theater-files');
   await page.locator('#theater-select').selectOption(second.map.mapId);
   await page.locator('#battle-open').click();
   assert.equal(await page.locator('#battle-units option').count(), 0);
   await page.locator('#battle-close').click();
+  await openDrawer(page, 'theater-files');
   await page.locator('#theater-select').selectOption(restored.activeMapId);
   await page.locator('#battle-open').click();
   assert.equal(await page.locator('#battle-units option').count(), 12);
@@ -169,8 +173,9 @@ try {
   await page.reload();
   await page.locator('#battle-open').waitFor();
   const fieldBaseline = active(await exportProject());
+  await openDrawer(page, 'tactical-toolbar-panel');
   await page.locator('#tactical-add-fieldbattle').click();
-  // working-map fixture 的 cell 361 中心；刷新后主地图恢复初始 fit。
+  // working-map fixture 的 cell 361 中心；刷新后主地图恢复初始满幅视图。
   await page.mouse.click(800 + (899.8 - width / 2) * scale,
     500 + (183.6 - height / 2) * scale);
   assert.equal(await page.locator('#fieldbattle-paint-count').innerText(), '1');
@@ -179,7 +184,9 @@ try {
   const createdField = active(await exportProject()).fieldBattles.at(-1);
   assert.equal(createdField.name, '生产验收');
   assert.equal(createdField.cellIds.length, 1);
+  await openDrawer(page, 'wenyou-brush-panel');
   await page.locator('#view-toggle-field-battles').check();
+  await page.locator('#toggle-wenyou-brush-panel').click();
   const fieldButton = page.locator(`.fieldbattle-button[data-battle-id="${createdField.id}"]`);
   await fieldButton.click();
   await page.locator('#field-battle-toolbar').waitFor();
@@ -219,6 +226,7 @@ try {
   await freshPage.locator('#battle-open').waitFor();
   await freshPage.locator('#project-file').setInputFiles(fieldPath);
   await freshPage.locator('#wenyou-theater-bar [role=status]').filter({ hasText: '工程已导入并恢复全部战区' }).waitFor();
+  await openDrawer(freshPage, 'theater-files');
   const [freshDownload] = await Promise.all([
     freshPage.waitForEvent('download'), freshPage.locator('#export-project').click(),
   ]);

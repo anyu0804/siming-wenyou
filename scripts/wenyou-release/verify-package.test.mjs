@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
@@ -893,6 +893,24 @@ test("Negative #4: broken static asset closure in app.asar or pixi-sandbox and b
 		() => verifyUnpackedApp(fixture.unpackedDir, fixture.version),
 		/missing-sandbox-chunk\.js/i,
 	);
+});
+
+test("0.5.0 requires the public demo campaign and rejects private GM notes or missing evidence", async (t) => {
+	const fixture = await createCompleteReleaseFixture(await createTempDir(t), { version: "0.5.0" });
+	const verify = () => verifyUnpackedApp(fixture.unpackedDir, fixture.version);
+	const demoDir = join(fixture.resourcesDir, "demo-campaign");
+	await assert.rejects(verify, /Missing required directory: resources\/demo-campaign/);
+	await cp(resolve(SCRIPT_DIR, "../../fixtures/demo-campaign"), demoDir, {
+		recursive: true,
+		filter: (path) => !path.endsWith("private"),
+	});
+	const report = await verify();
+	assert.ok(report.extraResources.demoCampaign.checkedFiles.includes(".wenyou/evidence.jsonl"));
+	await writeFileEnsuringDir(join(demoDir, "private/gm-secret-notes.md"), "GM only");
+	await assert.rejects(verify, /Forbidden resource in demo-campaign: private/);
+	await rm(join(demoDir, "private"), { recursive: true });
+	await rm(join(demoDir, ".wenyou/evidence.jsonl"));
+	await assert.rejects(verify, /demo-campaign\/\.wenyou\/evidence\.jsonl/);
 });
 
 test("Negative #4b: removed resources/ui-plugins and unpruned or incomplete locales/*.pak are blocked", async (t) => {

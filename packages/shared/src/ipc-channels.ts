@@ -1418,6 +1418,7 @@ export const WENYOU_DESKTOP_CHANNELS = {
 	>(),
 	wenyouRevealFile: ch("wenyou:revealFile", "desktop", "mutation")<{ cwd: string; relPath: string }, void>(),
 	wenyouGetDefaultWorldsDir: ch("wenyou:getDefaultWorldsDir", "desktop", "read")<void, string>(),
+	wenyouOpenDemoCampaign: ch("wenyou:openDemoCampaign", "desktop", "mutation")<void, string>(),
 	wenyouCreateWorldDir: ch("wenyou:createWorldDir", "desktop", "mutation")<
 		{ worldTitle?: string; parentDir?: string; chatExportId?: string },
 		{ cwd: string; worldTitle: string }

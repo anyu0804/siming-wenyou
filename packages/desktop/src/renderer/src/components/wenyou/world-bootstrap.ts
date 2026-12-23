@@ -12,6 +12,7 @@ import { useProjectsStore } from "../../stores/projects";
 import { useSessionsStore } from "../../stores/sessions";
 import { pushExtensionToast } from "../../stores/toasts";
 import { useTranscriptStore } from "../../stores/transcript";
+import { useUiPreferencesStore } from "../../stores/ui-preferences";
 import { fillWenyouPrompt, useWenyouCanvasStore } from "../../stores/wenyou-canvas";
 import { sameDirectoryPath } from "./wenyou-helpers";
 
@@ -298,8 +299,47 @@ export interface BootstrapCampaignWorldResult {
 
 function hasConfiguredModel(): boolean {
 	const sessions = useSessionsStore.getState();
-	if (sessions.newSessionDraft?.model) return true;
 	return sessions.models.some((m) => m.authed);
+}
+
+/** 等当前工作区概览加载完再显式展开，避免 setOpen 与 syncActiveCwd 同时请求档案。 */
+async function openWorldBriefing(cwd: string): Promise<void> {
+	const canvas = useWenyouCanvasStore.getState();
+	canvas.setActiveTab("briefing");
+	canvas.setBriefingSubView("briefing");
+	await canvas.syncActiveCwd(cwd);
+	const latest = useWenyouCanvasStore.getState();
+	if (!latest.open && sameDirectoryPath(latest.cwd, cwd)) latest.setOpen(true);
+}
+
+let openingDemo = false;
+
+/** 打开本机示例副本。只读现有局势与地图，不触发初始化、采群或模型。 */
+export async function openDemoCampaign(): Promise<void> {
+	if (openingDemo) return;
+	openingDemo = true;
+	try {
+		const { activeSessionId, newSessionDraft } = useSessionsStore.getState();
+		const cwd = await getPi().wenyouOpenDemoCampaign();
+		const sessions = useSessionsStore.getState();
+		if (
+			sessions.activeSessionId !== activeSessionId ||
+			sessions.newSessionDraft?.cwd !== newSessionDraft?.cwd
+		)
+			return;
+		useProjectsStore.getState().addKnownProject(cwd);
+		sessions.activateNewSessionDraftForCwd(cwd, LOCAL_ENVIRONMENT);
+		await openWorldBriefing(cwd);
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		pushExtensionToast(
+			"error",
+			`打开示例世界失败，${message.replace(/^Error invoking remote method '[^']*':\s*(?:Error:\s*)?/, "")}`,
+			"司命",
+		);
+	} finally {
+		openingDemo = false;
+	}
 }
 
 /**
@@ -345,6 +385,11 @@ export async function bootstrapCampaignWorld(
 	void execApi.ensureProjectTrust({ cwd }).catch(() => {});
 	useProjectsStore.getState().addKnownProject(cwd);
 	useSessionsStore.getState().activateNewSessionDraftForCwd(cwd, LOCAL_ENVIRONMENT);
+	const generation = useSessionsStore.getState().newSessionDraft?.generation;
+	if (!input.existingCwd && !input.chatExportId && !input.bindings.length && bootstrapMode === "zero_token") {
+		await openWorldBriefing(cwd);
+		return { cwd, worldTitle: finalTitle, syncResult: null, syncWarning: null, agentTriggered: "skipped" };
+	}
 
 	let syncResult: NtqqSyncCampaignResult | null = null;
 	let syncWarning: string | null = null;
@@ -355,7 +400,8 @@ export async function bootstrapCampaignWorld(
 		try {
 			await pi.wenyouStageChatExport({ cwd, id: input.chatExportId });
 		} catch {
-			syncWarning = "未能复制选中的群聊文件。请重新选择文件，或在已创建世界的「局势书与台账」里查看离线导入指引。";
+			syncWarning =
+				"未能复制选中的群聊文件。请重新选择文件，或在已创建世界的「局势书与台账」里查看离线导入指引。";
 		}
 	}
 
@@ -394,7 +440,8 @@ export async function bootstrapCampaignWorld(
 				...(ranNtqqSync || input.chatExportId ? { skipNtqq: true } : {}),
 			});
 		} catch {
-			if (input.chatExportId) syncWarning = "文件已复制，但入库失败。请在「局势书与台账」点「扫描群聊增量」重试。";
+			if (input.chatExportId)
+				syncWarning = "文件已复制，但入库失败。请在「局势书与台账」点「扫描群聊增量」重试。";
 		}
 	}
 	if (input.chatExportId && !syncWarning && !pullQqResult?.newlyIngested) {
@@ -406,7 +453,11 @@ export async function bootstrapCampaignWorld(
 		if (syncWarning) {
 			pushExtensionToast("warning", `世界已创建，但群聊未完整导入：${syncWarning}`, "司命");
 		} else if (pullQqResult) {
-			pushExtensionToast("info", `已从文件导入 ${pullQqResult.newlyIngested} 条消息（0 Token），可在右侧搜索原文。`, "司命");
+			pushExtensionToast(
+				"info",
+				`已从文件导入 ${pullQqResult.newlyIngested} 条消息，可在本地搜索原文。`,
+				"司命",
+			);
 		}
 		return true;
 	};
@@ -414,15 +465,32 @@ export async function bootstrapCampaignWorld(
 
 	const isStillFocusedOnNewWorldDraft = (): boolean => {
 		const sessions = useSessionsStore.getState();
-		return sessions.activeSessionId === null && sameDirectoryPath(sessions.newSessionDraft?.cwd, cwd);
+		return (
+			sessions.activeSessionId === null &&
+			sessions.newSessionDraft?.generation === generation &&
+			sameDirectoryPath(sessions.newSessionDraft?.cwd, cwd)
+		);
 	};
+	// 新卷宗创建成功后草稿会被消费，此时只认这次创建的卷宗及其所属世界。
+	const ownsTarget = (sessionId: string | null): boolean => {
+		if (!sessionId) return isStillFocusedOnNewWorldDraft();
+		const sessions = useSessionsStore.getState();
+		return (
+			sessions.activeSessionId === sessionId &&
+			sameDirectoryPath(sessions.sessions.find((s) => s.sessionId === sessionId)?.cwd, cwd)
+		);
+	};
+	const skipped = (): BootstrapCampaignWorldResult => ({
+		cwd, worldTitle: finalTitle, syncResult, syncWarning, agentTriggered: "skipped",
+	});
 
 	if (!isStillFocusedOnNewWorldDraft()) {
-		if (!fileResultReported) pushExtensionToast(
-			"info",
-			`空白世界「${finalTitle}」已创建完成（你已切换到其他会话，未覆盖当前视图）`,
-			"司命",
-		);
+		if (!fileResultReported)
+			pushExtensionToast(
+				"info",
+				`空白世界「${finalTitle}」已创建完成（你已切换到其他会话，未覆盖当前视图）`,
+				"司命",
+			);
 		return { cwd, worldTitle: finalTitle, syncResult, syncWarning, agentTriggered: "skipped" };
 	}
 
@@ -445,6 +513,7 @@ export async function bootstrapCampaignWorld(
 				// 统计读取失败不阻断 0 Token 建库收尾
 			}
 		}
+		if (!isStillFocusedOnNewWorldDraft()) return skipped();
 		canvas.openSearch("");
 		await canvas.refreshOverview(cwd, { silent: true });
 		const syncedCount =
@@ -462,13 +531,12 @@ export async function bootstrapCampaignWorld(
 				`世界已创建，但群聊未完整导入：${syncWarning ?? pullQqResult?.ntqqWarning}`,
 				"司命",
 			);
-
 		} else if ((syncResult?.newlyIngested ?? 0) > 0) {
-			pushExtensionToast("info", `已同步 ${syncResult?.newlyIngested} 条群聊（0 Token），可在右侧搜索原文。`, "司命");
+			pushExtensionToast("info", `已同步 ${syncResult?.newlyIngested} 条群聊，可在本地搜索原文。`, "司命");
 		} else if (syncResult) {
 			pushExtensionToast("info", "同步完成：选中的群聊在此日期范围内没有新消息。", "司命");
 		} else if (syncedCount > 0) {
-			pushExtensionToast("info", `群聊库现有 ${syncedCount} 条消息，可在右侧搜索原文（0 Token）。`, "司命");
+			pushExtensionToast("info", `已收录 ${syncedCount} 条消息，可在本地搜索原文。`, "司命");
 		} else {
 			pushExtensionToast("info", `已创建空白世界「${finalTitle}」，尚未导入群聊。`, "司命");
 		}
@@ -512,6 +580,7 @@ export async function bootstrapCampaignWorld(
 		}
 	}
 
+	if (!isStillFocusedOnNewWorldDraft()) return skipped();
 	// 所选日期内无有效消息且绑定了群（非 NTQQ 未就绪导致的跳过）：不浪费 Token 空跑会话
 	const shouldAbortEmptyDigest =
 		Boolean(digest?.emptyReason) &&
@@ -541,11 +610,8 @@ export async function bootstrapCampaignWorld(
 
 	if (!hasConfiguredModel()) {
 		fillWenyouPrompt(prompt, "briefing");
-		pushExtensionToast(
-			"warning",
-			`已创建世界「${finalTitle}」并填好抓群建档指令；请先在设置中配置可用模型后回车发送`,
-			"司命",
-		);
+		useUiPreferencesStore.getState().openOnboarding(1);
+		pushExtensionToast("info", `「${finalTitle}」已创建。接入模型后，回到对话发送建档指令。`, "司命");
 		return { cwd, worldTitle: finalTitle, syncResult, syncWarning, agentTriggered: "prefilled" };
 	}
 
@@ -553,6 +619,7 @@ export async function bootstrapCampaignWorld(
 	let optimisticId: string | null = null;
 	try {
 		sessionId = await useSessionsStore.getState().createSession();
+		if (!ownsTarget(sessionId)) return skipped();
 		if (!sessionId) {
 			fillWenyouPrompt(prompt, "briefing");
 			pushExtensionToast(
@@ -582,6 +649,7 @@ export async function bootstrapCampaignWorld(
 			if (optimisticId) useTranscriptStore.getState().removeOptimisticUser(sessionId, optimisticId);
 			useTranscriptStore.getState().markAgentActive(sessionId, false);
 		}
+		if (!ownsTarget(sessionId)) return skipped();
 		fillWenyouPrompt(prompt, "briefing");
 		const message = error instanceof Error ? error.message : String(error);
 		pushExtensionToast(

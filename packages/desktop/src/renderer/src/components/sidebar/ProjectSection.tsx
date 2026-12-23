@@ -2,6 +2,7 @@ import type { SessionMeta } from "@percho/shared";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useT } from "../../i18n";
 import type { SidebarProjectEntry } from "../../lib/sidebar-groups";
+import { useWenyouCanvasStore } from "../../stores/wenyou-canvas";
 import { PlusIcon } from "../icons";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { AddProjectDialog } from "./AddProjectDialog";
@@ -40,6 +41,7 @@ export function ProjectSection({
 	};
 }) {
 	const t = useT();
+	const titles = useWenyouCanvasStore((s) => s.worldTitles);
 	const [adding, setAdding] = useState(false);
 	const [preview, setPreview] = useState<{ cwd: string; label: string } | null>(null);
 	const [error, setError] = useState<{ cwd: string; label: string } | null>(null);
@@ -114,14 +116,14 @@ export function ProjectSection({
 			{projects.map((project) => (
 				<SidebarGroup
 					key={project.cwd}
-					group={project}
+					group={{ ...project, label: titles[project.cwd] ?? project.label }}
 					activeSessionId={activeSessionId}
 					pinned={project.pinned}
 					totalSessions={project.totalSessions}
 					batching={batching}
 					paging={paging}
 					onTogglePin={onTogglePin}
-					onRemove={() => startPreview(project.cwd, project.label ?? project.cwd)}
+					onRemove={() => startPreview(project.cwd, titles[project.cwd] ?? project.label ?? project.cwd)}
 				/>
 			))}
 		</div>

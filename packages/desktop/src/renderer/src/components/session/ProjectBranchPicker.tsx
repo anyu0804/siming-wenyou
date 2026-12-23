@@ -48,7 +48,8 @@ function ProjectPicker() {
 			),
 		[allSessions, addedProjects, hiddenProjects, catalogs],
 	);
-	const name = cwd ? pathLastSegment(cwd) : undefined;
+	const worldTitles = useWenyouCanvasStore((s) => s.worldTitles);
+	const name = cwd ? (worldTitles[cwd] ?? pathLastSegment(cwd)) : undefined;
 	const daily = isDailyCwd(cwd);
 	// 模块缓存（load() 已 await 初始化；空态 EmptyState 挂载即触发 load）
 	const dailyDir = getDailyDirCached(cwd ? environmentEntityRef(cwd).environment : LOCAL_ENVIRONMENT);
@@ -58,7 +59,7 @@ function ProjectPicker() {
 			{adding && <AddProjectDialog onClose={() => setAdding(false)} onLocalProject={pickDirectory} />}
 			<Dropdown
 				trigger={
-					<span className="flex items-center gap-1.5" data-project-picker>
+					<span className="wy-title block max-w-[55vw] truncate font-semibold" data-project-picker>
 						{daily ? t("projects.daily") : (name ?? t("projects.selectProject"))}
 					</span>
 				}
@@ -100,9 +101,9 @@ function ProjectPicker() {
 								}}
 							>
 								<span className="flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded bg-ink-faint text-ui-10 font-semibold text-on-ink">
-									{(project.name[0] ?? "P").toUpperCase()}
+									{((worldTitles[project.cwd] ?? project.name)[0] ?? "卷").toUpperCase()}
 								</span>
-								<span className="truncate">{project.name}</span>
+								<span className="wy-title truncate">{worldTitles[project.cwd] ?? project.name}</span>
 							</button>
 						))}
 						<button
@@ -113,7 +114,7 @@ function ProjectPicker() {
 								close();
 							}}
 						>
-							＋ 新建空白世界…
+							＋ 新建世界…
 						</button>
 						<button
 							type="button"

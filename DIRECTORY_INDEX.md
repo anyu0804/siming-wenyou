@@ -1,6 +1,6 @@
 # 司命（Siming）全仓目录索引
 
-> 目标版本：**`v0.4.0`**｜公开仓库：`https://github.com/anyu0804/siming-wenyou`｜整理与维护：**安钰**（基于 [`Jaxton07/percho`](https://github.com/Jaxton07/percho) MIT 开源底座深度定制）
+> 目标版本：**`v0.5.0`**｜公开仓库：`https://github.com/anyu0804/siming-wenyou`｜整理与维护：**安钰**（基于 [`Jaxton07/percho`](https://github.com/Jaxton07/percho) MIT 开源底座深度定制）
 >
 > 本文件提供全仓库的权威目录映射、四大核心工程包源码索引、发布与云端防锁死工具链清单，以及文游世界存档（Vault）的标准目录结构。如需按研发专题与底座子系统深入定位，请配合阅读 [docs/INDEX.md](docs/INDEX.md) 与 [ACCEPTANCE.md](ACCEPTANCE.md)。
 
@@ -132,7 +132,7 @@ packages/
 
 | 路径 | 职责说明 |
 | --- | --- |
-| [packages/desktop/src/renderer/src/components/wenyou/WenyouCanvas.tsx](packages/desktop/src/renderer/src/components/wenyou/WenyouCanvas.tsx) | 右侧可拖拽宽度文游工作台主画布：四大页签切换（局势简报 / 国策书案 / 沙盘与图集 / 设定与编年史）与世界状态同步 |
+| [packages/desktop/src/renderer/src/components/wenyou/WenyouCanvas.tsx](packages/desktop/src/renderer/src/components/wenyou/WenyouCanvas.tsx) | 文游工作台主画布，支持案头为主和对话为主两种布局，同步局势书、国策书案、地图沙盘与设定档案 |
 | [packages/desktop/src/renderer/src/components/wenyou/BriefingPanel.tsx](packages/desktop/src/renderer/src/components/wenyou/BriefingPanel.tsx) | 三段式 L1 局势简报与跨群滚动台账面板：区分已定案裁定与 `[未定案草案]`，支持一键追溯原文证据 |
 | [packages/desktop/src/renderer/src/components/wenyou/PolicyDeskPanel.tsx](packages/desktop/src/renderer/src/components/wenyou/PolicyDeskPanel.tsx) | 国策书案工坊：已归档国策的宋体纸面只读预览、`.docx` 另存为与一键唤起 Agent 起草本轮国策 |
 | [packages/desktop/src/renderer/src/components/wenyou/ProposalsExportPanel.tsx](packages/desktop/src/renderer/src/components/wenyou/ProposalsExportPanel.tsx) | **设定、核心状态与体检面板（Tab 4）**：只读浏览 `01-设定与国力实册/` 与 `04-编年史与条约/`，展示 `world-state.json` 纪年/时钟/硬数值速览，并提供 0-Token 一键「世界观体检（World Lint）」与修复唤起 |
@@ -247,10 +247,10 @@ packages/
 | Vault 路径 | 记忆层 | 维护与消费方式 | 特权协议 `wenyou-asset://vault` |
 | --- | --- | --- | --- |
 | `00-群聊收集/` | 原始导入区 | 存放手动导入的 `.txt` / `.json` 聊天记录供 `wenyou_pull_qq` 离线解析 | 允许工作区内图片资源（仅限图片白名单扩展名） |
-| `01-设定与国力实册/` | **L2 设定实册** | Agent 可直接读写维护，右侧工作台「设定与编年史」页签提供只读速览 | 允许工作区内图片资源 |
+| `01-设定与国力实册/` | **L2 设定实册** | Agent 可直接读写维护，工作台「设定与编年史」页签提供只读速览 | 允许工作区内图片资源 |
 | `02-局势简报与台账/` | **L1 局势** | 经 `wenyou_publish_briefing` 落盘三段式简报与滚动台账（未定案草案标 `[未定案草案]`） | 不适用 |
-| `03-国策与文书/` | 国策产物 | 经 `wenyou_write_policy_docx` 生成 `.md` + 宋体 `.docx` 书案，右侧国策书案页签提供宋体预览与另存为 | 不适用（导出走主进程 `.docx` 对话框校验） |
-| `04-编年史与条约/` | **L2 编年史** | Agent 可直接读写维护，右侧工作台「设定与编年史」页签提供只读速览 | 不适用 |
+| `03-国策与文书/` | 国策产物 | 经 `wenyou_write_policy_docx` 生成 `.md` + 宋体 `.docx` 书案，国策书案页签提供宋体预览与另存为 | 不适用（导出走主进程 `.docx` 对话框校验） |
+| `04-编年史与条约/` | **L2 编年史** | Agent 可直接读写维护，工作台「设定与编年史」页签提供只读速览 | 不适用 |
 | `05-沙盘与图集/` | 沙盘与图集 | 通过沙盘桥接或地图快照工具原子保存 `active-sandbox.json` 与态势图 | **白名单放行**（校验工作区边界与图片 MIME） |
 | `private/` | 私有笔记区 | 本地私有草稿与备注，工作区文件由用户自主管理 | **硬拒绝（403）** |
 | `.wenyou/` | **L0 证据** | 由 `wenyou_pull_qq` / NTQQ 同步追加写入原始消息与增量游标 | **硬拒绝（403）** |

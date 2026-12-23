@@ -1,6 +1,7 @@
 import { formatSkillCommand } from "@percho/shared";
 import { useState } from "react";
 import { useT } from "../../i18n";
+import { visibleWenyouText } from "../../lib/wenyou-actions";
 import type { UIMessage } from "../../stores/transcript";
 import { ReferenceText } from "../composer/ReferenceText";
 import { HistoryImage } from "./history-image/HistoryImage";
@@ -48,19 +49,23 @@ export function UserMessage({ message }: { message: Extract<UIMessage, { kind: "
 						>
 							{t("message.skillInvocation", { name: message.skill.name })}
 						</div>
-						{message.text && <UserMessageText key={message.id}>{message.text}</UserMessageText>}
+						{message.text && (
+							<UserMessageText key={message.id}>{visibleWenyouText(message.text)}</UserMessageText>
+						)}
 					</div>
 				) : (
 					message.text && (
 						<div className="rounded-2xl rounded-br-md bg-user-bubble px-4 py-2.5 text-ui-15 leading-[1.7] text-ink shadow-soft select-text">
-							<UserMessageText key={message.id}>{message.text}</UserMessageText>
+							<UserMessageText key={message.id}>{visibleWenyouText(message.text)}</UserMessageText>
 						</div>
 					)
 				)}
 				{(message.skill || message.text || message.images.length > 0) && (
 					<div className="mt-1 flex items-center justify-end gap-1">
 						{(message.skill || message.text) && (
-							<CopyButton text={message.skill ? formatSkillCommand(message.skill) : message.text} />
+							<CopyButton
+								text={message.skill ? formatSkillCommand(message.skill) : visibleWenyouText(message.text)}
+							/>
 						)}
 						{/* pending（乐观回显、权威消息未到）时不给「撤回」：后端还没这条消息，点了只会报错 */}
 						{!message.pending && (

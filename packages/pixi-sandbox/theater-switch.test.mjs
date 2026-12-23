@@ -1,3 +1,4 @@
+import { openDrawer } from './tests/tool-drawers.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { createServer } from 'vite';
@@ -64,7 +65,17 @@ async function drop(text, name = '同名大陆.map') {
 try {
   await server.listen();
   await page.goto('http://127.0.0.1:5191/');
-  await page.waitForSelector('#theater-select');
+  await page.waitForSelector('#toggle-theater-files');
+  const drawers = ['theater-files', 'wenyou-garrison-bar', 'wenyou-brush-panel', 'tactical-toolbar-panel'];
+  await page.setViewportSize({ width: 380, height: 640 });
+  for (const id of drawers) assert.equal(await page.locator('#' + id).isVisible(), false);
+  for (const id of drawers) {
+    await openDrawer(page, id);
+    for (const other of drawers) assert.equal(await page.locator('#' + other).isVisible(), other === id);
+  }
+  assert.equal(await page.locator('.tac-mode svg').count(), 6);
+  await page.locator('#toggle-tactical-toolbar-panel').click();
+  await page.setViewportSize({ width: 1600, height: 1000 });
   // 空沙盘启动：无缓存时不加载任何底图，等待用户导入
   assert.match(await status.innerText(), /空沙盘/);
   assert.equal(await page.evaluate(async () => (await import('/src/store.ts')).appStore.mapData), null);
@@ -111,6 +122,7 @@ try {
     s.emit('tactical-change');
     s.emit('garrisons-change');
   });
+  await openDrawer(page, 'theater-files');
   await page.selectOption('#theater-select', idA);
   await waitIdle(idA);
   const restoredA = await snapshot();
@@ -149,13 +161,15 @@ try {
   assert.deepEqual(await snapshot(), restoredA, '暂存失败时不得切图或清场');
   results.push('真实 IndexedDB 写入边界注入 QuotaExceededError：停止切换且保留当前数据');
 
+  await openDrawer(page, 'theater-files');
   await page.selectOption('#theater-select', idB);
   await waitIdle(idB);
   const restoredB = await snapshot();
   assert.equal(restoredB.garrisons[0].id, 'valuable-B');
   assert.equal(restoredB.tacticalItems[0].id, 'arrow-B');
   await page.reload();
-  await page.waitForSelector('#theater-select');
+  await page.waitForSelector('#toggle-theater-files');
+  await openDrawer(page, 'theater-files');
   await page.selectOption('#theater-select', idB);
   await waitIdle(idB);
   assert.deepEqual(await snapshot(), restoredB, '刷新后仍从 IndexedDB 恢复 B');
@@ -184,12 +198,14 @@ try {
 
   // 删除战区：先删 A 自动切到 B，再删 B 干净回到空沙盘
   page.once('dialog', (dialog) => dialog.accept());
+  await openDrawer(page, 'theater-files');
   await page.click('#delete-theater');
   await status.filter({ hasText: '已删除战区' }).waitFor();
   await waitIdle(idB);
   assert.equal(await page.evaluate(() => document.querySelectorAll('#theater-select option').length), 1);
 
   page.once('dialog', (dialog) => dialog.accept());
+  await openDrawer(page, 'theater-files');
   await page.click('#delete-theater');
   await status.filter({ hasText: '回到空沙盘' }).waitFor();
   await page.waitForFunction(() => window.theaterTestStore.mapData === null && !window.theaterTestStore.isSwitchingMap);

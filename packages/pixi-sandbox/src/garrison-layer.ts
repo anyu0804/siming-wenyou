@@ -40,12 +40,12 @@ export function initGarrisonLayer(canvas: HTMLElement, toolbarSlot: HTMLElement)
   };
   const bar = document.createElement('div');
   bar.id = 'wenyou-garrison-bar';
-  bar.style.cssText = 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 10px;background:#0f172aee;color:#e2e8f0;border:1px solid #475569;border-radius:8px;font-size:12px';
+  bar.hidden = true;
   bar.innerHTML = `<span id="garrison-total-count"></span>
-    <button id="btn-open-garrison-custom" style="background:#1e293b;color:#f8fafc;border:1px solid #64748b;border-radius:4px;padding:3px 7px;cursor:pointer;font-size:12px">+ 快速部署/自定义兵牌</button>
-    <button id="btn-quick-deploy" style="background:#1e293b;color:#f8fafc;border:1px solid #64748b;border-radius:4px;padding:3px 7px;cursor:pointer;font-size:12px">战役面板</button>
-    <select id="garrison-style" style="background:#1e293b;color:#f8fafc;border:1px solid #64748b;border-radius:4px;padding:3px 5px;font-size:12px"><option value="standard">标准</option><option value="compact" selected>紧凑</option><option value="minimal">军标</option></select>
-    <label style="display:inline-flex;align-items:center;gap:4px;color:#cbd5e1;white-space:nowrap">兵牌大小<input id="garrison-scale" type="range" min="0.35" max="2.4" step="0.05" value="${appStore.garrisonScale}" aria-label="兵牌大小" style="width:76px;accent-color:#38bdf8"><span id="garrison-scale-val" style="min-width:34px;color:#38bdf8;font-variant-numeric:tabular-nums">${Math.round(appStore.garrisonScale * 100)}%</span></label>`;
+    <button id="btn-open-garrison-custom">+ 快速部署/自定义兵牌</button>
+    <button id="btn-quick-deploy">战役面板</button>
+    <select id="garrison-style" aria-label="兵牌样式"><option value="standard">标准</option><option value="compact" selected>紧凑</option><option value="minimal">军标</option></select>
+    <label>兵牌大小<input id="garrison-scale" type="range" min="0.35" max="2.4" step="0.05" value="${appStore.garrisonScale}" aria-label="兵牌大小"><span id="garrison-scale-val">${Math.round(appStore.garrisonScale * 100)}%</span></label>`;
   toolbarSlot.append(bar);
   bar.querySelector<HTMLButtonElement>('#btn-open-garrison-custom')!.onclick = () => {
     if (!appStore.mapData || !appStore.mapId) {

@@ -3,16 +3,16 @@ import { useEffect, useMemo, useState } from "react";
 import { fillWenyouPrompt, useWenyouCanvasStore } from "../../stores/wenyou-canvas";
 import { CloseIcon } from "../icons";
 import { SourceHoverTrigger } from "./SourceHoverPreview";
+import { createSourceNotes } from "./SourceNotes";
 import { formatShortTime } from "./wenyou-helpers";
 
 type RulingFilter = "pending" | "resolved" | "dismissed" | "all";
 
-const ORIGIN_BADGE_CLASS: Record<string, string> = {
-	待掷骰: "border-amber-500/40 bg-amber-500/12 text-amber-700 dark:text-amber-300",
-	受阻: "border-rose-500/40 bg-rose-500/12 text-rose-700 dark:text-rose-300",
-	未定案草案: "border-amber-500/40 bg-amber-500/12 text-amber-700 dark:text-amber-300",
-	台账草案: "border-zinc-500/40 bg-zinc-500/12 text-zinc-600 dark:text-zinc-300",
-	手动登记: "border-sky-500/40 bg-sky-500/12 text-sky-700 dark:text-sky-300",
+const ORIGIN_TONES: Record<string, string> = {
+	待掷骰: "warn",
+	受阻: "err",
+	未定案草案: "warn",
+	台账草案: "warn",
 };
 
 const FILTER_LABEL: Record<RulingFilter, string> = {
@@ -42,7 +42,6 @@ export function PendingRulingsDrawer() {
 	const close = useWenyouCanvasStore((s) => s.closePendingRulings);
 	const addPendingRuling = useWenyouCanvasStore((s) => s.addPendingRuling);
 	const updatePendingRuling = useWenyouCanvasStore((s) => s.updatePendingRuling);
-	const openSourceContext = useWenyouCanvasStore((s) => s.openSourceContext);
 
 	const [filter, setFilter] = useState<RulingFilter>("pending");
 	const [composeOpen, setComposeOpen] = useState(false);
@@ -67,10 +66,12 @@ export function PendingRulingsDrawer() {
 		}),
 		[items],
 	);
-	const filtered = useMemo(
-		() => (filter === "all" ? items : items.filter((r) => r.status === filter)),
-		[items, filter],
-	);
+	const filtered = useMemo(() => {
+		if (!open) return [];
+		const annotate = createSourceNotes();
+		const list = filter === "all" ? items : items.filter((r) => r.status === filter);
+		return list.map((item) => ({ item, note: annotate(item.detail || "", item.sourceRefs, item.title) }));
+	}, [items, filter, open]);
 
 	if (!open) return null;
 
@@ -123,16 +124,10 @@ export function PendingRulingsDrawer() {
 			aria-label="待裁定信箱"
 		>
 			{/* 顶部：标题 + 计数 + 新增/关闭 */}
-			<div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-2.5">
+			<div className="wy-toolbar justify-between">
 				<div className="flex min-w-0 items-center gap-2">
-					<span className="text-ui-13 font-semibold text-ink">待裁定信箱</span>
-					<span
-						className={`rounded-md px-1.5 py-0.5 font-mono text-ui-11 ${
-							counts.pending > 0
-								? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
-								: "bg-hover text-ink-dim"
-						}`}
-					>
+					<span className="wy-title text-ui-15 font-semibold text-ink">待裁定信箱</span>
+					<span className="wy-status tabular-nums" data-tone={counts.pending ? "warn" : undefined}>
 						待裁定 {counts.pending}
 					</span>
 				</div>
@@ -141,16 +136,11 @@ export function PendingRulingsDrawer() {
 						type="button"
 						onClick={() => setComposeOpen((prev) => !prev)}
 						aria-expanded={composeOpen}
-						className="rounded-lg border border-border px-2 py-1 text-ui-12 text-ink-2 transition-colors hover:border-border-strong hover:bg-hover hover:text-ink"
+						className="wy-btn"
 					>
 						{composeOpen ? "收起新增" : "+ 新增待裁定"}
 					</button>
-					<button
-						type="button"
-						onClick={close}
-						aria-label="关闭待裁定信箱"
-						className="rounded-lg p-1.5 text-ink-dim transition-colors hover:bg-hover hover:text-ink"
-					>
+					<button type="button" onClick={close} aria-label="关闭待裁定信箱" className="wy-btn">
 						<CloseIcon size={11} />
 					</button>
 				</div>
@@ -158,20 +148,20 @@ export function PendingRulingsDrawer() {
 
 			{/* 折叠式新增表单 */}
 			{composeOpen && (
-				<div className="shrink-0 space-y-2 border-b border-border bg-surface/60 px-4 py-3">
+				<div className="wy-card mx-4 max-h-[48%] shrink-0 space-y-2 overflow-y-auto px-4 py-3">
 					<input
 						type="text"
 						value={title}
 						onChange={(e) => setTitle(e.target.value)}
 						placeholder="标题（必填，如：南岸夜袭是否成行）"
-						className="w-full rounded-lg border border-border bg-canvas px-3 py-1.5 text-ui-13 text-ink outline-none focus:border-accent"
+						className="wy-field w-full"
 					/>
 					<textarea
 						value={detail}
 						onChange={(e) => setDetail(e.target.value)}
 						placeholder="详细说明（选填）"
 						rows={2}
-						className="w-full resize-none rounded-lg border border-border bg-canvas px-3 py-1.5 text-ui-12 text-ink outline-none focus:border-accent"
+						className="wy-field w-full resize-none"
 					/>
 					<div className="flex flex-wrap gap-2">
 						<input
@@ -179,14 +169,14 @@ export function PendingRulingsDrawer() {
 							value={faction}
 							onChange={(e) => setFaction(e.target.value)}
 							placeholder="所属阵营（选填）"
-							className="w-40 rounded-lg border border-border bg-canvas px-2.5 py-1.5 text-ui-12 text-ink outline-none focus:border-accent"
+							className="wy-field w-40"
 						/>
 						<input
 							type="text"
 							value={refsRaw}
 							onChange={(e) => setRefsRaw(e.target.value)}
-							placeholder="出处编号（选填，逗号/空格分隔，如 [main-a1b2c3d4]）"
-							className="min-w-0 flex-1 rounded-lg border border-border bg-canvas px-2.5 py-1.5 font-mono text-ui-12 text-ink outline-none focus:border-accent"
+							placeholder="粘贴原文引用（选填，可用空格分隔）"
+							className="wy-field min-w-0 flex-1"
 						/>
 					</div>
 					<div className="flex justify-end">
@@ -194,7 +184,7 @@ export function PendingRulingsDrawer() {
 							type="button"
 							disabled={!title.trim() || submitting}
 							onClick={() => void handleSubmit()}
-							className="rounded-lg bg-ink px-3 py-1 text-ui-12 font-medium text-on-ink transition-opacity hover:opacity-90 disabled:opacity-50"
+							className="wy-primary"
 						>
 							{submitting ? "登记中…" : "登记待裁定"}
 						</button>
@@ -203,17 +193,14 @@ export function PendingRulingsDrawer() {
 			)}
 
 			{/* 筛选栏 */}
-			<div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border px-4 py-2">
+			<div className="flex shrink-0 flex-wrap items-center gap-1 px-4 pt-2">
 				{(Object.keys(FILTER_LABEL) as RulingFilter[]).map((key) => (
 					<button
 						key={key}
 						type="button"
 						onClick={() => setFilter(key)}
-						className={`rounded-full border px-2.5 py-0.5 text-ui-11 transition-colors ${
-							filter === key
-								? "border-accent bg-accent/12 font-medium text-accent"
-								: "border-border text-ink-dim hover:bg-hover hover:text-ink"
-						}`}
+						className="wy-btn"
+						aria-pressed={filter === key}
 					>
 						{FILTER_LABEL[key]} (
 						{key === "all"
@@ -228,62 +215,46 @@ export function PendingRulingsDrawer() {
 				))}
 			</div>
 
-			{/* 卡片列表（单层 divide-y，禁止卡片套卡片） */}
+			{/* 待裁定清单 */}
 			<div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
 				{filtered.length === 0 ? (
 					<div className="py-12 text-center text-ui-12 text-ink-faint">当前筛选条件下暂无待裁定事项。</div>
 				) : (
-					<div className="divide-y divide-border rounded-xl border border-border bg-surface">
-						{filtered.map((item) => (
+					<div className="wy-card mx-auto max-w-[48rem]">
+						{filtered.map(({ item, note }, idx) => (
 							<SourceHoverTrigger
 								key={item.id}
-								sourceIds={item.sourceRefs}
+								sourceIds={note.ids}
 								fallbackQuery={item.title || item.detail}
 								highlightQuote={item.title}
-								className="px-3.5 py-3"
+								className="px-4 pb-3"
 							>
+								{idx > 0 && <div className="fade-rule" />}
+								<div className="h-3" />
 								<div className="flex flex-wrap items-center justify-between gap-2">
 									<div className="flex min-w-0 flex-wrap items-center gap-1.5">
-										<span
-											className={`rounded-full border px-2 py-0.5 text-ui-10 font-medium ${
-												ORIGIN_BADGE_CLASS[item.originLabel] ?? "border-border bg-hover text-ink-2"
-											}`}
-										>
+										<span className="wy-status" data-tone={ORIGIN_TONES[item.originLabel]}>
 											{item.originLabel}
 										</span>
-										{item.turnLabel && (
-											<span className="rounded-md bg-hover px-1.5 py-0.5 text-ui-10 text-ink-dim">
-												{item.turnLabel}
-											</span>
-										)}
-										{item.faction && (
-											<span className="rounded-md bg-hover px-1.5 py-0.5 text-ui-11 text-ink-dim">
-												{item.faction}
-											</span>
-										)}
+										{item.turnLabel && <span className="text-ui-12 text-ink-dim">{item.turnLabel}</span>}
+										{item.faction && <span className="text-ui-12 text-ink-dim">{item.faction}</span>}
 									</div>
-									<span className="shrink-0 font-mono text-ui-10 text-ink-faint">
-										{formatShortTime(item.createdAt)}
-									</span>
+									<details className="min-w-0 text-right text-ui-11 text-ink-dim">
+										<summary className="cursor-pointer">详情</summary>
+										<p className="tabular-nums">登记于 {formatShortTime(item.createdAt)}</p>
+										{item.resolvedAt && (
+											<p className="tabular-nums">处理于 {formatShortTime(item.resolvedAt)}</p>
+										)}
+									</details>
 								</div>
-								<p className="mt-1.5 select-text text-ui-13 font-medium text-ink">{item.title}</p>
+								<p className="mt-1.5 select-text text-ui-14 font-medium text-ink">
+									{note.heading}
+									{!item.detail && note.body}
+								</p>
 								{item.detail && (
-									<p className="mt-1 select-text text-ui-12 leading-relaxed text-ink-2">{item.detail}</p>
-								)}
-								{item.sourceRefs.length > 0 && (
-									<div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-										{item.sourceRefs.map((ref) => (
-											<SourceHoverTrigger
-												key={ref}
-												sourceIds={[ref]}
-												highlightQuote={item.title}
-												onClick={() => void openSourceContext(ref, item.title)}
-												className="inline-flex cursor-pointer items-center rounded-full border border-accent/30 bg-accent/8 px-2 py-0.5 font-mono text-ui-11 text-accent transition-colors hover:border-accent hover:bg-accent/15"
-											>
-												<span>[{ref}]</span>
-											</SourceHoverTrigger>
-										))}
-									</div>
+									<p className="mt-1 select-text whitespace-pre-wrap text-ui-13 leading-relaxed text-ink-2">
+										{note.body}
+									</p>
 								)}
 
 								{item.status === "pending" ? (
@@ -294,38 +265,27 @@ export function PendingRulingsDrawer() {
 												setNoteOpenId(noteOpenId === item.id ? null : item.id);
 												setNoteDraft("");
 											}}
-											className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-ui-11 text-emerald-700 transition-colors hover:bg-emerald-500/20 dark:text-emerald-300"
+											className="wy-btn"
 										>
 											标为已裁定
 										</button>
 										<button
 											type="button"
 											onClick={() => void updatePendingRuling({ id: item.id, status: "dismissed" })}
-											className="rounded-lg border border-border px-2.5 py-1 text-ui-11 text-ink-2 transition-colors hover:bg-hover hover:text-ink"
+											className="wy-btn"
 										>
 											忽略
 										</button>
-										<button
-											type="button"
-											onClick={() => handleAskSiming(item)}
-											className="rounded-lg border border-border px-2.5 py-1 text-ui-11 text-ink-2 transition-colors hover:border-border-strong hover:bg-hover hover:text-ink"
-										>
+										<button type="button" onClick={() => handleAskSiming(item)} className="wy-btn">
 											让司命核查
 										</button>
 									</div>
 								) : (
 									<div className="mt-2 flex flex-wrap items-center justify-between gap-2">
 										<div className="min-w-0 text-ui-11 text-ink-dim">
-											<span
-												className={
-													item.status === "resolved"
-														? "font-medium text-emerald-700 dark:text-emerald-300"
-														: "font-medium text-ink-faint"
-												}
-											>
+											<span className="wy-status" data-tone={item.status === "resolved" ? "ok" : undefined}>
 												{item.status === "resolved" ? "已裁定" : "已忽略"}
 											</span>
-											{item.resolvedAt && <span className="ml-1.5">{formatShortTime(item.resolvedAt)}</span>}
 											{item.resolutionNote && (
 												<span className="ml-1.5 select-text text-ink-2">备注：{item.resolutionNote}</span>
 											)}
@@ -333,7 +293,7 @@ export function PendingRulingsDrawer() {
 										<button
 											type="button"
 											onClick={() => void updatePendingRuling({ id: item.id, status: "pending" })}
-											className="shrink-0 rounded-lg border border-border px-2.5 py-1 text-ui-11 text-ink-2 transition-colors hover:bg-hover hover:text-ink"
+											className="wy-btn"
 										>
 											恢复待裁定
 										</button>
@@ -347,20 +307,12 @@ export function PendingRulingsDrawer() {
 											value={noteDraft}
 											onChange={(e) => setNoteDraft(e.target.value)}
 											placeholder="裁定备注（选填，如：已掷骰 18/65 成功）"
-											className="min-w-0 flex-1 rounded-lg border border-border bg-canvas px-2.5 py-1 text-ui-12 text-ink outline-none focus:border-accent"
+											className="wy-field min-w-0 flex-1"
 										/>
-										<button
-											type="button"
-											onClick={() => void confirmResolve(item)}
-											className="rounded-lg bg-ink px-2.5 py-1 text-ui-11 font-medium text-on-ink transition-opacity hover:opacity-90"
-										>
+										<button type="button" onClick={() => void confirmResolve(item)} className="wy-btn">
 											确认
 										</button>
-										<button
-											type="button"
-											onClick={() => setNoteOpenId(null)}
-											className="rounded-lg border border-border px-2.5 py-1 text-ui-11 text-ink-2 transition-colors hover:bg-hover hover:text-ink"
-										>
+										<button type="button" onClick={() => setNoteOpenId(null)} className="wy-btn">
 											取消
 										</button>
 									</div>

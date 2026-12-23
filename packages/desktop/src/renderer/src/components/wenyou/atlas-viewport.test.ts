@@ -3,6 +3,7 @@ import {
 	clampScale,
 	compareImageAspects,
 	DEFAULT_VIEWPORT,
+	fillImageFactor,
 	MAX_SCALE,
 	MIN_SCALE,
 	toggleDoubleClickZoom,
@@ -12,6 +13,13 @@ import {
 } from "./atlas-viewport";
 
 describe("atlas-viewport", () => {
+	it("单图铺满时保留原比例，横竖图均可拖到边缘", () => {
+		const viewport = { width: 500, height: 800 };
+		expect(fillImageFactor({ width: 1600, height: 800 }, viewport)).toBeCloseTo(3.2);
+		expect(fillImageFactor({ width: 500, height: 1600 }, viewport)).toBe(2);
+		expect(fillImageFactor({ width: 0, height: 0 }, viewport)).toBe(1);
+	});
+
 	it("clampScale 将缩放比限制在 50%~500% 且保留两位小数", () => {
 		expect(clampScale(0.1)).toBe(MIN_SCALE);
 		expect(clampScale(9.9)).toBe(MAX_SCALE);

@@ -145,7 +145,7 @@ beforeEach(() => {
 	});
 	useUiPreferencesStore.setState({
 		onboardingCompleted: false,
-		onboardingForceOpen: false,
+		onboardingForceOpen: true,
 		onboardingInitialStep: 1,
 	});
 	host = document.createElement("div");
@@ -160,14 +160,18 @@ afterEach(async () => {
 });
 
 describe("WelcomeOnboardingDialog", () => {
-	it("首次打开自动弹出，支持保存 API Key、发起 OAuth 登录，并进入第二步保存 QQ 号与提取密钥", async () => {
+	it("首次启动不弹配置，主动打开后支持保存 API Key、发起 OAuth 登录，并进入第二步保存 QQ 号与提取密钥", async () => {
+		useUiPreferencesStore.setState({ onboardingForceOpen: false });
 		await act(async () => {
 			root.render(<WelcomeOnboardingDialog />);
 		});
 
+		expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+		expect(settingsState.refresh).not.toHaveBeenCalled();
+		await act(async () => useUiPreferencesStore.getState().openOnboarding(1));
 		const dialog = document.body.querySelector('[role="dialog"]');
 		expect(dialog).not.toBeNull();
-		expect(dialog?.textContent).toContain("欢迎使用司命");
+		expect(dialog?.textContent).toContain("司命接入设置");
 		expect(dialog?.textContent).toContain("DeepSeek");
 
 		// Step 1A: 填写 API Key 并保存
@@ -212,7 +216,7 @@ describe("WelcomeOnboardingDialog", () => {
 
 		// 进入第二步：填写本人 QQ 号并保存、触发一键提取密钥
 		const nextBtn = [...(dialog?.querySelectorAll("button") ?? [])].find((b) =>
-			b.textContent?.includes("下一步"),
+			b.textContent?.includes("绑定本人 QQ 号（可选）"),
 		);
 		await act(async () => {
 			nextBtn?.click();
@@ -539,14 +543,16 @@ describe("WelcomeOnboardingDialog", () => {
 			}),
 		);
 		const nextBtn = [...(dialog?.querySelectorAll("button") ?? [])].find((b) =>
-			b.textContent?.includes("下一步"),
+			b.textContent?.includes("绑定本人 QQ 号（可选）"),
 		);
 		await act(async () => {
 			nextBtn?.click();
 		});
 		expect(dialog?.textContent).toContain("老版 QQ / TIM");
 
-		const pickDirBtn = [...(dialog?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "选择目录");
+		const pickDirBtn = [...(dialog?.querySelectorAll("button") ?? [])].find(
+			(b) => b.textContent === "选择目录",
+		);
 		await act(async () => {
 			pickDirBtn?.click();
 		});

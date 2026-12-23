@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "./typography.css";
+@import "./wenyou.css";
 
 /* dark: 工具类挂到 data-theme（手动切换），不走 prefers-color-scheme */
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
@@ -37,115 +38,115 @@
 
 :root {
 	--diff-sidebar-width: min(420px, 38vw);
-	--color-canvas: #ffffff;
+	--color-canvas: #f8f6f1;
 	--color-surface: #ffffff;
-	/* hover/选中底：中性锌灰，不带蓝调（slate 系 #f1f5f9 偏蓝，已弃） */
-	--color-hover: #f4f4f5;
-	--color-border: #e2e8f0;
-	--color-border-strong: #cbd5e1;
-	/* 用户气泡底色：原 border（zinc-200 #e4e4e7）的变浅版，中性灰不带冷调 */
-	--color-bubble: #f0f0f2;
+	/* 暖纸底上的选中态 */
+	--color-hover: #eeeae1;
+	--color-border: #e3ded3;
+	--color-border-strong: #cbc2b1;
+	/* 对话与工作台共享墨色层次。 */
+	--color-bubble: #ede9e1;
 	--color-user-bubble: var(--color-bubble);
-	--color-ink: #18181b;
-	--color-ink-2: #3f3f46;
-	--color-ink-dim: #71717a;
-	--color-ink-faint: #a1a1aa;
+	--color-ink: #24231f;
+	--color-ink-2: #49463e;
+	--color-ink-dim: #706b60;
+	--color-ink-faint: #857e71;
 	/* 运行状态标题弱化为浅灰，活动指示由小球与粒子承担。 */
-	--color-ink-working: #a1a1aa;
+	--color-ink-working: #857e71;
 	--color-on-ink: #ffffff;
-	--color-accent: #7c3aed;
+	--color-accent: #bd3d32;
 	--color-on-accent: #ffffff;
-	--color-skill-reference-bg: #e7f1ff;
-	--color-skill-reference-ink: #176ac4;
-	/* 「重启」胶囊：很浅的蓝底 + 比背景深一档的中蓝字 */
-	--color-update: #e0f2fe;
-	--color-on-update: #0284c7;
+	--color-skill-reference-bg: #f6e7e0;
+	--color-skill-reference-ink: #9a3b2c;
+	/* 「重启」胶囊：浅色底与朱砂文字 */
+	--color-update: #f4e6df;
+	--color-on-update: #a0382c;
 	/* 报错 severity token：仅供 graphics（glyph/图标）着色用（error-system spec：只限一枚 glyph）+ 文案色 */
-	--color-err: #d6352c;
-	--color-warn: #c2740a;
-	--color-info: #a1a1aa;
+	--color-err: #aa362a;
+	--color-warn: #946220;
+	--color-info: #797367;
 	/* 正常运转状态色（UI 插件状态点等）：与 severity 同类的 graphics 专用 token */
-	--color-ok: #059669;
+	--color-ok: #446f5d;
 	/* 子代理终态圆点：Apple 系统色。只给子代理用，不改通用 ok/severity 和 UI 插件状态点 */
 	--color-subagent-ok: #34c759;
 	--color-subagent-err: #ff3b30;
 	/* 开关（Switch）关闭态轨道：独立中性浅灰，不随 border-strong 走 slate 蓝调 */
-	--color-switch-off: #d4d4d8;
+	--color-switch-off: #cfc8ba;
 	/* 自定义背景图遮罩（rgb 分量；不透明度由 .app-bg-scrim 的 inline opacity 控制） */
-	--color-scrim: 255 255 255;
-	--markdown-code-bg: #f4f4f5;
-	--markdown-code-text: #3f3f46;
-	--markdown-quote-border: #e4e4e7;
-	--markdown-quote-text: #71717a;
-	--markdown-table-border: #e4e4e7;
-	--markdown-link-decoration: #c4b5fd;
-	--markdown-link-hover: #6d28d9;
+	--color-scrim: 248 246 241;
+	--markdown-code-bg: #eeebe5;
+	--markdown-code-text: #4d4841;
+	--markdown-quote-border: #dcd5ca;
+	--markdown-quote-text: #6c655b;
+	--markdown-table-border: #e2dcd1;
+	--markdown-link-decoration: #dab4aa;
+	--markdown-link-hover: #922d26;
 	/* 扫光高光色 = 文字颜色的推移方向：日间往黑推（文字加深，对比度升高）；
 	   用白色会把文字推向近白背景，像消散而非高光。深色值与 --color-ink 一致 */
 	--shimmer-highlight: rgba(24, 24, 27, 0.9);
-	--shadow-soft: 0 0 14px -2px rgba(24, 24, 27, 0.08);
-	--shadow-pop: 0 4px 16px rgba(0, 0, 0, 0.12);
-	--shadow-dialog: 0 12px 40px rgba(0, 0, 0, 0.18);
-	--scrollbar-thumb: #d4d4d4;
-	--scrollbar-thumb-hover: #bfbfbf;
-	/* 思考深度横条（设计稿 .local/design/ux/model-thinking-picker）：蓝紫渐变 + 白滑块 + 白刻度，
+	--shadow-soft: 0 2px 5px rgba(60, 44, 20, 0.035), 0 5px 22px -7px rgba(60, 44, 20, 0.12);
+	--shadow-pop: 0 4px 16px rgba(50, 38, 20, 0.12);
+	--shadow-dialog: 0 12px 40px rgba(50, 38, 20, 0.18);
+	--scrollbar-thumb: #d7d0c5;
+	--scrollbar-thumb-hover: #bdb6aa;
+	/* 思考深度横条（设计稿 .local/design/ux/model-thinking-picker）：朱砂渐变 + 白滑块 + 白刻度，
 	   深浅各一份。填充铺满整条轨道、靠 clip-path 裁出宽度（见 .think-fill）：
 	   直接改 width 会把 linear-gradient 一起拉伸，同一档位在不同档位下颜色会变。 */
-	--bar-grad: linear-gradient(96deg, #4c6ef5 0%, #7c3aed 52%, #a855f7 100%);
+	--bar-grad: linear-gradient(96deg, #99372d, var(--color-accent));
 	--bar-knob: #ffffff;
 	--bar-tick-on: rgba(255, 255, 255, 0.55);
 	/* 淡出分隔线中段的颜色（见 .fade-rule）：两端渐隐会掉一档视觉强度，所以比 border 稍实 */
-	--color-rule: #d8dce3;
+	--color-rule: #d9d2c5;
 }
 
 [data-theme="dark"] {
-	--color-canvas: #17171a;
-	--color-surface: #212126;
-	--color-hover: #2b2b31;
-	--color-border: #38383f;
-	--color-border-strong: #4b4b53;
-	--color-bubble: #38383f;
+	--color-canvas: #201f1c;
+	--color-surface: #2b2925;
+	--color-hover: #36332e;
+	--color-border: #413e37;
+	--color-border-strong: #585349;
+	--color-bubble: #3c3832;
 	--color-user-bubble: var(--color-bubble);
-	--color-ink: #e6e6ea;
-	--color-ink-2: #c6c6cd;
-	--color-ink-dim: #9a9aa3;
-	--color-ink-faint: #6e6e77;
+	--color-ink: #f2ede3;
+	--color-ink-2: #d5cfc3;
+	--color-ink-dim: #b6ad9f;
+	--color-ink-faint: #a39b8e;
 	/* 运行状态标题夜间保持 ink-dim，保证可读性。 */
-	--color-ink-working: #9a9aa3;
-	--color-on-ink: #17171a;
-	--color-accent: #8b5cf6;
-	--color-on-accent: #ffffff;
-	--color-skill-reference-bg: #193653;
-	--color-skill-reference-ink: #8bc4ff;
+	--color-ink-working: #b6ad9f;
+	--color-on-ink: #201f1c;
+	--color-accent: #f18a79;
+	--color-on-accent: #281613;
+	--color-skill-reference-bg: #4a3029;
+	--color-skill-reference-ink: #f3b4a3;
 	/* 思考深度横条深色一套（比浅色更亮），其余见 :root 处注释 */
-	--bar-grad: linear-gradient(96deg, #5b7cfa 0%, #8b5cf6 52%, #b06bfb 100%);
+	--bar-grad: linear-gradient(96deg, #aa4739, var(--color-accent));
 	--bar-knob: #ffffff;
 	--bar-tick-on: rgba(255, 255, 255, 0.55);
-	--color-rule: #34343c;
-	--color-update: #0c4a6e;
-	--color-on-update: #7dd3fc;
-	--color-err: #f87171;
-	--color-warn: #f0b84a;
-	--color-info: #6e6e77;
-	--color-ok: #34d399;
+	--color-rule: #49453d;
+	--color-update: #4a3029;
+	--color-on-update: #f3b4a3;
+	--color-err: #fa9080;
+	--color-warn: #dfb36f;
+	--color-info: #aaa292;
+	--color-ok: #86b69c;
 	--color-subagent-ok: #30d158;
 	--color-subagent-err: #ff453a;
-	--color-switch-off: #4b4b53;
-	--color-scrim: 23 23 26;
-	--markdown-code-bg: #2b2b31;
-	--markdown-code-text: #d4d4db;
-	--markdown-quote-border: #4b4b53;
-	--markdown-quote-text: #9a9aa3;
-	--markdown-table-border: #38383f;
-	--markdown-link-decoration: #6d28d9;
-	--markdown-link-hover: #a78bfa;
+	--color-switch-off: #635d51;
+	--color-scrim: 32 31 28;
+	--markdown-code-bg: #35322d;
+	--markdown-code-text: #e4dbca;
+	--markdown-quote-border: #655e52;
+	--markdown-quote-text: #b6ad9f;
+	--markdown-table-border: #514b42;
+	--markdown-link-decoration: #99574e;
+	--markdown-link-hover: #ffb09e;
 	/* 扫光高光色 = 往白推（文字提亮，与日间方向相反） */
 	--shimmer-highlight: rgba(255, 255, 255, 0.95);
-	--shadow-soft: 0 0 14px -2px rgba(255, 255, 255, 0.1);
-	--shadow-pop: 0 4px 16px rgba(255, 255, 255, 0.14);
-	--shadow-dialog: 0 12px 40px rgba(255, 255, 255, 0.18);
-	--scrollbar-thumb: #4b4b53;
-	--scrollbar-thumb-hover: #5d5d66;
+	--shadow-soft: 0 4px 18px rgba(0,0,0,0.18);
+	--shadow-pop: 0 5px 20px rgba(0,0,0,0.32);
+	--shadow-dialog: 0 16px 48px rgba(0,0,0,0.45);
+	--scrollbar-thumb: #595348;
+	--scrollbar-thumb-hover: #756d60;
 }
 
 /* 子代理状态：工作中在 80×22 透明区域里放三颗打字点；终态从右向左收成 6px 圆点（左端固定）。
@@ -783,6 +784,7 @@ body,
 }
 
 body {
+	font-variant-numeric: tabular-nums;
 	font-family:
 		-apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "PingFang SC", "Microsoft YaHei",
 		sans-serif;
@@ -2739,6 +2741,7 @@ body > div.markstream-react.ms-tooltip[role="tooltip"]:not(.tooltip-element) {
 .wenyou-canvas {
 	flex: none;
 	width: var(--wenyou-canvas-width, 560px);
+	container: canvas / inline-size;
 	z-index: 2;
 	transition: width 0.24s cubic-bezier(0.32, 0.72, 0, 1);
 }

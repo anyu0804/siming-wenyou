@@ -7,11 +7,60 @@ import type {
 	WorldLintScope,
 	WorldMetricState,
 } from "@percho/shared";
-import { useCallback, useEffect, useRef, useState } from "react";
+import MarkdownRender, { type NodeComponentProps, setCustomComponents } from "markstream-react";
+import "markstream-react/index.css";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { getExecutionApi } from "../../environment-api";
+import { useThemeStore } from "../../stores/theme";
 import { pushExtensionToast } from "../../stores/toasts";
 import { fillWenyouPrompt, useWenyouCanvasStore } from "../../stores/wenyou-canvas";
+import { markdownParseOptions } from "../chat/markdown-parse-options";
 import { SourceHoverTrigger } from "./SourceHoverPreview";
+import { createSourceNotes } from "./SourceNotes";
+
+// 档案是只读史料。保留 Markdown 层次和原文引用，不执行 HTML、访问外链或加载远程图片。
+const ArchiveNotes = createContext<ReturnType<typeof createSourceNotes> | null>(null);
+const ARCHIVE_RENDERER = "siming-archive";
+
+function ArchiveText({ node }: NodeComponentProps<{ content: string }>) {
+	const annotate = useContext(ArchiveNotes);
+	return (
+		<span className="whitespace-pre-wrap">
+			{annotate && node.content.includes("[") ? annotate(node.content).body : node.content}
+		</span>
+	);
+}
+
+setCustomComponents(ARCHIVE_RENDERER, {
+	text: ArchiveText,
+	image: ({ node }: NodeComponentProps<{ alt: string }>) => (
+		<span className="text-ink-dim">{node.alt || "图片"}</span>
+	),
+	link: ({ node }: NodeComponentProps<{ text: string }>) => <span className="font-medium">{node.text}</span>,
+});
+
+function ArchiveDocument({ text }: { text: string }) {
+	const isDark = useThemeStore((state) => state.resolved === "dark");
+	const annotate = useMemo(() => createSourceNotes(undefined, text), [text]);
+	return (
+		<article className="markdown-body wy-card mx-auto max-w-[48rem] break-words px-7 py-6 text-ui-14 leading-[1.9] text-ink select-text">
+			<ArchiveNotes.Provider value={annotate}>
+				<MarkdownRender
+					content={text}
+					final
+					htmlPolicy="escape"
+					customId={ARCHIVE_RENDERER}
+					parseOptions={markdownParseOptions}
+					renderCodeBlocksAsPre
+					isDark={isDark}
+					fade={false}
+					smoothStreaming={false}
+					deferNodesUntilVisible={false}
+				/>
+			</ArchiveNotes.Provider>
+		</article>
+	);
+}
 
 type Tab4SubView = "docs" | "state" | "lint";
 
@@ -94,25 +143,31 @@ function EditableWorldValue({
 }) {
 	const [draft, setDraft] = useState<string | null>(null);
 	const saveAtEditStart = useRef(save);
+	const field = useRef<HTMLInputElement>(null);
+	const editing = draft !== null;
+	useEffect(() => {
+		if (editing) {
+			field.current?.focus();
+			field.current?.select();
+		}
+	}, [editing]);
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState("");
 	if (draft === null)
 		return (
-			<span className="inline-flex flex-wrap items-center gap-1.5">
+			<button
+				type="button"
+				className="rounded-md px-1 py-0.5 text-left tabular-nums transition-colors hover:bg-hover hover:text-accent focus-visible:bg-hover focus-visible:text-accent"
+				aria-label={`修改${label}`}
+				title={`点击修改${label}`}
+				onClick={() => {
+					saveAtEditStart.current = save;
+					setError("");
+					setDraft(String(value));
+				}}
+			>
 				{children}
-				<button
-					type="button"
-					className="rounded border border-border px-1.5 py-0.5 text-ui-10 text-accent"
-					aria-label={`修改${label}`}
-					onClick={() => {
-						saveAtEditStart.current = save;
-						setError("");
-						setDraft(String(value));
-					}}
-				>
-					修改
-				</button>
-			</span>
+			</button>
 		);
 	return (
 		<form
@@ -132,6 +187,7 @@ function EditableWorldValue({
 			}}
 		>
 			<input
+				ref={field}
 				aria-label={label}
 				type="text"
 				inputMode={edit.kind === "era" ? "text" : "decimal"}
@@ -139,25 +195,27 @@ function EditableWorldValue({
 				required
 				disabled={saving}
 				onChange={(event) => setDraft(event.target.value)}
-				className="w-28 rounded border border-border bg-surface px-1.5 py-0.5 text-ui-12 text-ink"
+				className="wy-field w-28 tabular-nums"
+				onKeyDown={(event) => {
+					if (event.key === "Escape") {
+						event.preventDefault();
+						event.stopPropagation();
+						setDraft(null);
+					}
+				}}
 			/>
 			<button
 				type="submit"
 				disabled={saving || !draft.trim() || draft.trim() === String(value)}
-				className="text-ui-11 text-accent"
+				className="wy-btn"
 			>
 				保存
 			</button>
-			<button
-				type="button"
-				disabled={saving}
-				onClick={() => setDraft(null)}
-				className="text-ui-11 text-ink-dim"
-			>
+			<button type="button" disabled={saving} onClick={() => setDraft(null)} className="wy-btn">
 				取消
 			</button>
 			{error && (
-				<span role="alert" className="text-ui-11 text-rose-600">
+				<span role="alert" className="text-ui-11 text-err">
 					{error}
 				</span>
 			)}
@@ -172,27 +230,21 @@ function EntityStateRow({ entity, save }: { entity: WorldEntityState; save: Save
 			<div className="flex flex-wrap items-center justify-between gap-2">
 				<div className="flex min-w-0 flex-wrap items-center gap-1.5">
 					<span className="text-ui-13 font-medium text-ink">{entity.name}</span>
-					<span className="rounded-full border border-border bg-hover px-2 py-0.2 text-ui-10 text-ink-dim">
-						{ENTITY_KIND_LABEL[entity.kind] ?? entity.kind}
-					</span>
+					<span className="text-ui-11 text-ink-dim">{ENTITY_KIND_LABEL[entity.kind] ?? entity.kind}</span>
 					{entity.status && entity.status !== "active" && (
-						<span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.2 text-ui-10 text-amber-700 dark:text-amber-300">
+						<span className="wy-status" data-tone="warn">
 							{entity.status}
 						</span>
 					)}
 				</div>
-				<span className="font-mono text-ui-10 text-ink-faint">
-					{entity.id}
-					{entity.birthYear !== undefined ? ` · 生于 ${entity.birthYear}` : ""}
-				</span>
+				{entity.birthYear !== undefined && (
+					<span className="tabular-nums text-ui-11 text-ink-dim">生于 {entity.birthYear}</span>
+				)}
 			</div>
 			{metricEntries.length > 0 ? (
 				<div className="mt-1.5 flex flex-wrap gap-1.5">
 					{metricEntries.map(([key, metric]) => (
-						<span
-							key={key}
-							className="inline-flex items-center rounded-md bg-hover px-2 py-0.5 font-mono text-ui-11 text-ink-2"
-						>
+						<span key={key} className="inline-flex items-center text-ui-13 text-ink-2">
 							<EditableWorldValue
 								label={`${entity.name}的${metric.label || key}`}
 								value={metric.value}
@@ -219,21 +271,17 @@ function LintIssueRow({
 	issue: WorldLintIssue;
 	onOpenCanon: (relPath: string) => void;
 }) {
-	const sevClass =
-		issue.severity === "error"
-			? "border-rose-500/35 bg-rose-500/12 text-rose-700 dark:text-rose-300"
-			: issue.severity === "warning"
-				? "border-amber-500/35 bg-amber-500/12 text-amber-700 dark:text-amber-300"
-				: "border-border bg-hover text-ink-dim";
+	const severityTone = issue.severity === "error" ? "err" : issue.severity === "warning" ? "warn" : undefined;
 	const sevLabel = issue.severity === "error" ? "错误" : issue.severity === "warning" ? "警告" : "提示";
-	const loc = issue.line ? `${issue.relPath}:${issue.line}` : issue.relPath;
+	const docName = issue.relPath.split("/").at(-1)?.replace(/\.md$/i, "");
+	const loc = issue.line ? `${docName} · 第 ${issue.line} 行` : docName;
 	const canPreview = isPreviewableCanonPath(issue.relPath);
 
 	return (
 		<div className="px-3.5 py-2.5">
 			<div className="flex flex-wrap items-center justify-between gap-2">
 				<div className="flex flex-wrap items-center gap-1.5">
-					<span className={`rounded-full border px-2 py-0.2 text-ui-10 font-medium ${sevClass}`}>
+					<span className="wy-status" data-tone={severityTone}>
 						{sevLabel}
 					</span>
 					<span className="text-ui-11 font-medium text-ink-2">{formatLintRuleLabel(issue.ruleId)}</span>
@@ -242,7 +290,7 @@ function LintIssueRow({
 					<button
 						type="button"
 						onClick={() => onOpenCanon(issue.relPath)}
-						className="font-mono text-ui-11 text-accent hover:underline"
+						className="wy-btn"
 						title="点击在「设定档案」页签打开原文"
 					>
 						{loc}
@@ -251,7 +299,14 @@ function LintIssueRow({
 					<span className="font-mono text-ui-11 text-ink-faint">{loc}</span>
 				)}
 			</div>
-			<p className="mt-1 select-text text-ui-12 leading-relaxed text-ink">{issue.message}</p>
+			<p className="mt-1 select-text text-ui-13 leading-relaxed text-ink">{issue.message}</p>
+			<details className="mt-1 text-ui-11 text-ink-dim">
+				<summary className="cursor-pointer">详情</summary>
+				<code className="select-text break-all">
+					{issue.relPath}
+					{issue.line ? `:${issue.line}` : ""}
+				</code>
+			</details>
 			{(issue.expected || issue.actual) && (
 				<div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-ui-11 text-ink-dim">
 					{issue.expected && <span>期望：{issue.expected}</span>}
@@ -268,7 +323,7 @@ function LintIssueRow({
 	);
 }
 
-/** Tab 4 — 设定与编年史（设定档案只读速览 / 结构化核心硬状态 / 0-Token 世界观体检） */
+/** Tab 4 — 设定与编年史（设定档案只读速览 / 结构化核心硬状态 / 世界观体检） */
 export function ProposalsExportPanel() {
 	const cwd = useWenyouCanvasStore((s) => s.cwd);
 	const overview = useWenyouCanvasStore((s) => s.overview);
@@ -354,14 +409,14 @@ export function ProposalsExportPanel() {
 
 	const handlePromptExtractState = () => {
 		fillWenyouPrompt(
-			'请读取 01-设定与国力实册/ 现有文档，调用 wenyou_world_state({ action: "upsert", ... }) 将当前纪年与历法换算（calendar）、公开时钟（clocks）、各国与领袖硬数值（entities）以及禁用概念约束（constraints.forbiddenTerms）整理沉淀进 world-state.json 单一真相源，完成后顺手调用 wenyou_lint_world 检查一致性。',
+			'请读取设定与国力实册，调用 wenyou_world_state({ action: "upsert", ... }) 将当前纪年与历法换算（calendar）、公开时钟（clocks）、各国与领袖硬数值（entities）以及禁用概念约束（constraints.forbiddenTerms）整理为核心状态，完成后顺手调用 wenyou_lint_world 检查一致性。',
 			"archive-export",
 		);
 	};
 
 	const handlePromptSettleTurn = () => {
 		fillWenyouPrompt(
-			'请先调用 wenyou_world_state({ action: "read" }) 核对当前硬数值基线，再用 wenyou_world_state({ action: "settle", dryRun: true, operations: [...] }) 试算本轮财政、兵力、健康或时钟变动，确认无误后正式落盘并同步写入 rolling-ledger.json。',
+			'请先调用 wenyou_world_state({ action: "read" }) 核对当前硬数值基线，再用 wenyou_world_state({ action: "settle", dryRun: true, operations: [...] }) 试算本轮财政、兵力、健康或时钟变动，确认无误后保存并同步更新滚动台账。',
 			"archive-export",
 		);
 	};
@@ -373,126 +428,119 @@ export function ProposalsExportPanel() {
 
 	return (
 		<div className="flex h-full min-h-0 flex-col">
-			{/* 顶工具条：三子视图切换 + 0 Token 体检入口 */}
-			<div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5">
-				<div className="flex items-center gap-1 rounded-lg bg-hover p-0.5">
-					<button
-						type="button"
-						onClick={() => setSubView("docs")}
-						className={`rounded-md px-2.5 py-1 text-ui-12 font-medium transition-colors ${
-							subView === "docs" ? "bg-canvas text-ink shadow-soft" : "text-ink-dim hover:text-ink"
-						}`}
-					>
-						设定档案 ({canonDocs.length})
-					</button>
-					<button
-						type="button"
-						onClick={() => setSubView("state")}
-						className={`rounded-md px-2.5 py-1 text-ui-12 font-medium transition-colors ${
-							subView === "state" ? "bg-canvas text-ink shadow-soft" : "text-ink-dim hover:text-ink"
-						}`}
-					>
-						核心状态{entities.length > 0 ? ` (${entities.length})` : ""}
-					</button>
-					<button
-						type="button"
-						onClick={() => {
-							setSubView("lint");
-							if (!worldLintReport && !lintingWorld) {
-								void runWorldLint(worldLintScope);
-							}
-						}}
-						className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-ui-12 font-medium transition-colors ${
-							subView === "lint" ? "bg-canvas text-ink shadow-soft" : "text-ink-dim hover:text-ink"
-						}`}
-					>
-						<span>世界观体检</span>
-						{worldLintReport && (
-							<span
-								className={`rounded-full px-1.5 font-mono text-ui-10 font-semibold ${
-									lintIssueTotal > 0
-										? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
-										: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-								}`}
-							>
-								{lintIssueTotal > 0 ? lintIssueTotal : "通过"}
-							</span>
-						)}
-					</button>
-				</div>
-
+			<div className="wy-toolbar">
 				<button
 					type="button"
-					disabled={lintingWorld || !cwd}
+					className="wy-btn"
+					aria-pressed={subView === "docs"}
+					onClick={() => setSubView("docs")}
+				>
+					设定档案 ({canonDocs.length})
+				</button>
+				<button
+					type="button"
+					className="wy-btn"
+					aria-pressed={subView === "state"}
+					onClick={() => setSubView("state")}
+				>
+					核心状态{entities.length > 0 ? ` (${entities.length})` : ""}
+				</button>
+				<button
+					type="button"
+					className="wy-btn"
+					aria-pressed={subView === "lint"}
 					onClick={() => {
 						setSubView("lint");
-						void runWorldLint(worldLintScope);
+						if (!worldLintReport && !lintingWorld) void runWorldLint(worldLintScope);
 					}}
-					className="rounded-lg border border-border px-2.5 py-1 text-ui-12 text-ink-2 transition-colors hover:border-border-strong hover:bg-hover hover:text-ink disabled:opacity-50"
-					title="0 Token 确定性检查禁用词残留、历法换算、出生年年龄与跨文件硬数值一致性"
 				>
-					{lintingWorld ? "体检中…" : "一键体检"}
+					世界观体检
+					{worldLintReport && (
+						<span className="wy-status" data-tone={lintIssueTotal > 0 ? "warn" : "ok"}>
+							{lintIssueTotal || "通过"}
+						</span>
+					)}
 				</button>
+				{previewDocPath && subView === "docs" ? (
+					<button
+						type="button"
+						className="wy-btn ml-auto"
+						onClick={() => {
+							previewRequestSeqRef.current++;
+							setPreviewDocPath(null);
+							setPreviewDocContent(null);
+							setPreviewLoading(false);
+						}}
+					>
+						返回目录
+					</button>
+				) : (
+					<button
+						type="button"
+						className="wy-btn ml-auto"
+						disabled={lintingWorld || !cwd}
+						onClick={() => {
+							setSubView("lint");
+							void runWorldLint(worldLintScope);
+						}}
+						title="在本地检查禁用词、历法、人物年龄与档案数值"
+					>
+						{lintingWorld ? "体检中…" : "一键体检"}
+					</button>
+				)}
 			</div>
 
-			<div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
+			<div
+				key={subView === "docs" ? previewDocPath : subView}
+				className="min-h-0 flex-1 overflow-y-auto px-4 py-4"
+			>
 				{subView === "docs" ? (
-					<div className="space-y-3">
-						<p className="text-ui-12 text-ink-dim">
-							只读浏览 <code className="font-mono">01-设定与国力实册/</code> 与{" "}
-							<code className="font-mono">04-编年史与条约/</code> 下的档案文档：
-						</p>
-						{canonDocs.length === 0 ? (
-							<div className="py-10 text-center text-ui-12 text-ink-faint">
-								当前工作区暂无设定实册或编年史文档。
-							</div>
-						) : (
-							<div className="divide-y divide-border rounded-xl border border-border bg-surface">
-								{canonDocs.map((doc) => (
-									<button
-										key={doc.relPath}
-										type="button"
-										onClick={() => void handleOpenCanonDoc(doc.relPath)}
-										className={`flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors ${
-											previewDocPath === doc.relPath ? "bg-accent/8" : "hover:bg-hover/70"
-										}`}
-									>
-										<div className="min-w-0">
-											<p className="truncate text-ui-13 font-medium text-ink">{doc.title}</p>
-											<p className="truncate font-mono text-ui-11 text-ink-faint">{doc.relPath}</p>
-										</div>
-										<span className="shrink-0 rounded-full border border-border bg-hover px-2 py-0.5 text-ui-10 text-ink-dim">
-											{doc.kind === "setting" ? "设定实册" : "编年史"}
-										</span>
-									</button>
-								))}
-							</div>
-						)}
-
-						{previewDocPath && (
-							<div className="space-y-2 border-t border-border pt-3">
-								<div className="flex items-center justify-between text-ui-11 text-ink-dim">
-									<span className="font-mono">{previewDocPath}</span>
-								</div>
+					<div className="mx-auto max-w-[48rem] space-y-3">
+						{previewDocPath ? (
+							<>
+								<details className="text-ui-11 text-ink-dim">
+									<summary className="cursor-pointer">档案详情</summary>
+									<code className="select-text break-all">{previewDocPath}</code>
+								</details>
 								{previewLoading ? (
-									<p className="py-6 text-center text-ui-12 text-ink-faint">读取中…</p>
+									<p className="py-6 text-center text-ui-12 text-ink-dim">读取中…</p>
 								) : previewError ? (
-									<div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-ui-12 text-amber-700 dark:text-amber-300">
+									<p role="alert" className="wy-card p-4 text-ui-12 text-err">
 										读取档案失败：{previewError}
-									</div>
+									</p>
 								) : previewDocContent !== null ? (
-									<pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-border bg-surface p-3.5 text-ui-12 leading-relaxed text-ink select-text">
-										{previewDocContent}
-									</pre>
+									<ArchiveDocument text={previewDocContent} />
 								) : null}
+							</>
+						) : !canonDocs.length ? (
+							<p className="py-10 text-center text-ui-13 text-ink-dim">还没有设定实册或编年史。</p>
+						) : (
+							<div className="wy-card overflow-hidden">
+								{canonDocs.map((doc, idx) => (
+									<div key={doc.relPath}>
+										{idx > 0 && <div className="fade-rule" />}
+										<button
+											type="button"
+											onClick={() => void handleOpenCanonDoc(doc.relPath)}
+											className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left transition-colors hover:bg-hover"
+										>
+											<span className="wy-title min-w-0 truncate text-ui-15 font-medium text-ink">
+												{doc.title}
+											</span>
+											<span className="shrink-0 text-ui-12 text-ink-dim">
+												{doc.kind === "setting" ? "设定实册" : "编年史"}
+											</span>
+										</button>
+									</div>
+								))}
 							</div>
 						)}
 					</div>
 				) : subView === "state" ? (
 					worldState ? (
-						<div className="space-y-4">
+						<div className="mx-auto max-w-[48rem] space-y-4">
 							{/* 纪年与快捷操作 */}
-							<div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface px-3.5 py-3">
+							<div className="flex flex-wrap items-center justify-between gap-2 wy-card px-3.5 py-3">
 								<div className="space-y-0.5">
 									<div className="flex flex-wrap items-center gap-2">
 										<span className="text-ui-14 font-semibold text-ink">
@@ -506,7 +554,7 @@ export function ProposalsExportPanel() {
 												{worldState.calendar.currentEra}
 											</EditableWorldValue>
 										</span>
-										<span className="rounded-full bg-hover px-2 py-0.5 font-mono text-ui-11 text-ink-dim">
+										<span className="tabular-nums text-ui-12 text-ink-dim">
 											<EditableWorldValue
 												key={cwd}
 												label="当前回合"
@@ -531,18 +579,10 @@ export function ProposalsExportPanel() {
 									)}
 								</div>
 								<div className="flex items-center gap-1.5">
-									<button
-										type="button"
-										onClick={handlePromptSettleTurn}
-										className="rounded-lg bg-ink px-2.5 py-1 text-ui-11 font-medium text-on-ink transition-opacity hover:opacity-90"
-									>
-										确定性结算
+									<button type="button" onClick={handlePromptSettleTurn} className="wy-primary">
+										本轮结算
 									</button>
-									<button
-										type="button"
-										onClick={handlePromptExtractState}
-										className="rounded-lg border border-border px-2.5 py-1 text-ui-11 text-ink-2 transition-colors hover:bg-hover hover:text-ink"
-									>
+									<button type="button" onClick={handlePromptExtractState} className="wy-btn">
 										同步更新
 									</button>
 								</div>
@@ -551,8 +591,8 @@ export function ProposalsExportPanel() {
 							{/* 公开与暗线时钟 */}
 							{clocks.length > 0 && (
 								<section className="space-y-2">
-									<h3 className="text-ui-12 font-semibold text-ink">局势时钟 ({clocks.length})</h3>
-									<div className="divide-y divide-border rounded-xl border border-border bg-surface">
+									<h3 className="wy-title text-ui-14 font-semibold text-ink">局势时钟 ({clocks.length})</h3>
+									<div className="wy-card">
 										{clocks.map((clock) => {
 											const pct =
 												clock.max > 0 ? Math.min(100, Math.max(0, (clock.current / clock.max) * 100)) : 0;
@@ -566,7 +606,7 @@ export function ProposalsExportPanel() {
 													<div className="flex items-center justify-between gap-2 text-ui-12">
 														<span className="font-medium text-ink">
 															{clock.visibility === "secret" && (
-																<span className="mr-1.5 text-ui-10 text-amber-600 dark:text-amber-400">
+																<span className="wy-status mr-1.5" data-tone="warn">
 																	[暗线]
 																</span>
 															)}
@@ -599,11 +639,11 @@ export function ProposalsExportPanel() {
 
 							{/* 实体硬数值列表 */}
 							<section className="space-y-2">
-								<h3 className="text-ui-12 font-semibold text-ink">核心实体硬数值 ({entities.length})</h3>
+								<h3 className="wy-title text-ui-14 font-semibold text-ink">国力与人物 ({entities.length})</h3>
 								{entities.length === 0 ? (
-									<p className="text-ui-12 text-ink-faint">尚未登记国家或人物硬数值。</p>
+									<p className="text-ui-12 text-ink-faint">尚未登记国家或人物数值。</p>
 								) : (
-									<div className="divide-y divide-border rounded-xl border border-border bg-surface">
+									<div className="wy-card">
 										{entities.map((entity) => (
 											<EntityStateRow key={`${cwd}:${entity.id}`} entity={entity} save={saveWorldValue} />
 										))}
@@ -613,21 +653,17 @@ export function ProposalsExportPanel() {
 
 							{/* 次要规则信息折叠（控制首屏密度） */}
 							{(forbiddenTerms.length > 0 || formulas.length > 0) && (
-								<details className="rounded-xl border border-border bg-surface px-3.5 py-2.5 text-ui-12">
+								<details className="wy-card px-3.5 py-2.5 text-ui-12">
 									<summary className="cursor-pointer select-none font-medium text-ink-2">
 										校验约束与结算公式（禁用词 {forbiddenTerms.length} · 公式 {formulas.length}）
 									</summary>
-									<div className="mt-2.5 space-y-2.5 border-t border-border pt-2.5">
+									<div className="mt-2.5 space-y-2.5 pt-2.5">
 										{forbiddenTerms.length > 0 && (
 											<div className="space-y-1">
 												<p className="text-ui-11 font-medium text-ink-dim">禁用概念词表</p>
 												<div className="flex flex-wrap gap-1.5">
 													{forbiddenTerms.map((rule) => (
-														<span
-															key={rule.term}
-															title={rule.reason}
-															className="rounded-full border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-ui-11 text-rose-700 dark:text-rose-300"
-														>
+														<span key={rule.term} title={rule.reason} className="wy-status" data-tone="err">
 															{rule.term}
 														</span>
 													))}
@@ -651,16 +687,11 @@ export function ProposalsExportPanel() {
 						</div>
 					) : (
 						<div className="flex flex-col items-center justify-center gap-3 py-12 text-center">
-							<p className="text-ui-14 font-medium text-ink">尚未建立结构化世界真相源</p>
+							<p className="text-ui-14 font-medium text-ink">尚未整理核心状态</p>
 							<p className="max-w-sm text-ui-12 leading-relaxed text-ink-dim">
-								将纪年历法、公开时钟、各国/领袖硬数值与禁用概念沉淀到{" "}
-								<code className="font-mono">world-state.json</code>，避免在多份 Markdown 中重复手抄数字漂移。
+								从实册中提取纪年、时钟、国力和人物数值，供推演和结算时核对。
 							</p>
-							<button
-								type="button"
-								onClick={handlePromptExtractState}
-								className="rounded-lg bg-ink px-3.5 py-1.5 text-ui-12 font-medium text-on-ink transition-opacity hover:opacity-90"
-							>
+							<button type="button" onClick={handlePromptExtractState} className="wy-primary">
 								让司命提取核心状态
 							</button>
 						</div>
@@ -678,11 +709,8 @@ export function ProposalsExportPanel() {
 											type="button"
 											disabled={lintingWorld}
 											onClick={() => void runWorldLint(opt.value)}
-											className={`rounded-full border px-2.5 py-0.5 text-ui-11 transition-colors ${
-												active
-													? "border-accent bg-accent/12 font-medium text-accent"
-													: "border-border text-ink-dim hover:bg-hover hover:text-ink"
-											}`}
+											className="wy-btn"
+											aria-pressed={active}
 										>
 											{opt.label}
 										</button>
@@ -690,53 +718,39 @@ export function ProposalsExportPanel() {
 								})}
 							</div>
 							{worldLintReport && lintIssueTotal > 0 && (
-								<button
-									type="button"
-									onClick={handlePromptFixLint}
-									className="rounded-lg bg-ink px-2.5 py-1 text-ui-11 font-medium text-on-ink transition-opacity hover:opacity-90"
-								>
+								<button type="button" onClick={handlePromptFixLint} className="wy-primary">
 									让司命按清单修复
 								</button>
 							)}
 						</div>
 
 						{worldLintError && (
-							<div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-ui-12 text-rose-700 dark:text-rose-300">
-								体检执行失败：{worldLintError}
-							</div>
+							<div className="wy-card px-4 py-3 text-ui-12 text-err">体检执行失败：{worldLintError}</div>
 						)}
 
 						{lintingWorld && !worldLintReport ? (
 							<div className="py-10 text-center text-ui-12 text-ink-faint">正在扫描工作区档案…</div>
 						) : !worldLintReport ? (
 							<div className="flex flex-col items-center justify-center gap-2.5 py-12 text-center">
-								<p className="text-ui-13 font-medium text-ink">0-Token 确定性世界观体检</p>
+								<p className="text-ui-13 font-medium text-ink">世界观体检</p>
 								<p className="max-w-sm text-ui-12 text-ink-dim">
-									自动检测禁用概念残留、中/阿数字多历法换算矛盾、人物出生年与年龄、指标上下界及跨文件数值漂移。
+									在本地核对禁用词、历法换算、人物年龄和各份档案中的数值。
 								</p>
 								<button
 									type="button"
 									onClick={() => void runWorldLint(worldLintScope)}
-									className="rounded-lg bg-ink px-3.5 py-1.5 text-ui-12 font-medium text-on-ink transition-opacity hover:opacity-90"
+									className="wy-primary"
 								>
 									开始体检
 								</button>
 							</div>
 						) : (
 							<>
-								<div
-									className={`rounded-xl border px-3.5 py-2.5 text-ui-12 ${
-										worldLintReport.ok
-											? "border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200"
-											: "border-amber-500/30 bg-amber-500/10 text-amber-900 dark:text-amber-200"
-									}`}
-								>
+								<div className="wy-card px-4 py-3 text-ui-13 text-ink-2">
 									{worldLintReport.ok ? (
 										<span>
 											体检通过：共扫描 {worldLintReport.scannedFiles} 份档案，0 错误 / 0 警告
-											{worldLintReport.hasWorldState
-												? "（已对照 world-state.json 真相源）"
-												: "（未建 world-state.json，仅跑历法基础检查）"}
+											{worldLintReport.hasWorldState ? "（已核对核心状态）" : "（尚无核心状态，仅核对历法）"}
 											。
 										</span>
 									) : (
@@ -749,7 +763,7 @@ export function ProposalsExportPanel() {
 								</div>
 
 								{worldLintReport.issues.length > 0 && (
-									<div className="divide-y divide-border rounded-xl border border-border bg-surface">
+									<div className="wy-card">
 										{worldLintReport.issues.map((issue) => (
 											<LintIssueRow
 												key={`${issue.ruleId}-${issue.relPath}-${issue.line ?? 0}-${issue.column ?? 0}-${issue.message}`}

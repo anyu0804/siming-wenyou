@@ -1,7 +1,8 @@
-import { composerDocumentFromText, emptyTranscript } from "@percho/shared";
+import { composerDocumentFromText, emptyTranscript, environmentKey, LOCAL_ENVIRONMENT } from "@percho/shared";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { visibleWenyouText, WENYOU_QUICK_CARDS } from "../../lib/wenyou-actions";
 import { EMPTY_DRAFT, useDraftStore } from "../../stores/drafts";
 import { useTranscriptStore } from "../../stores/transcript";
 import { useComposerSend } from "./use-composer-send";
@@ -10,12 +11,25 @@ const { prompt, clearQueue } = vi.hoisted(() => ({ prompt: vi.fn(), clearQueue: 
 vi.mock("../../environment-api", () => ({ getExecutionApi: () => ({ prompt, clearQueue }) }));
 vi.mock("../../i18n", () => ({ useT: () => (key: string) => key }));
 vi.mock("../../stores/session-event-boundary", () => ({ isSessionSynchronizing: () => false }));
+const localModels = { [environmentKey(LOCAL_ENVIRONMENT)]: [{ authed: true }] };
+const openOnboarding = vi.fn();
+vi.mock("../../stores/ui-preferences", () => ({
+	useUiPreferencesStore: { getState: () => ({ openOnboarding }) },
+}));
 vi.mock("../../stores/sessions", () => ({
-	useSessionsStore: { getState: () => ({ activeSessionId: "fixture" }) },
+	useSessionsStore: {
+		getState: () => ({
+			activeSessionId: "fixture",
+			sessions: [{ sessionId: "fixture", cwd: "/demo" }],
+			modelsByEnvironment: localModels,
+		}),
+	},
 }));
 vi.mock("../../stores/settings", () => ({ useSettingsStore: { getState: () => ({}) } }));
 
 beforeEach(() => {
+	openOnboarding.mockReset();
+	localModels[environmentKey(LOCAL_ENVIRONMENT)] = [{ authed: true }];
 	prompt.mockReset().mockResolvedValue(undefined);
 	clearQueue.mockReset();
 	vi.stubGlobal("requestAnimationFrame", (callback: () => void) => {
@@ -37,6 +51,35 @@ function composer() {
 	renderToStaticMarkup(createElement(Probe));
 	return actions;
 }
+
+describe("案头快捷任务", () => {
+	it("未接入模型时保留原稿，接入后发送指令和补充要求，对话只展示任务名与玩家原文", async () => {
+		useTranscriptStore.getState().loadHistory("fixture", []);
+		localModels[environmentKey(LOCAL_ENVIRONMENT)] = [];
+		const card = WENYOU_QUICK_CARDS.find((item) => item.id === "intel")!;
+		useDraftStore.getState().updateDraft("fixture", (draft) => ({
+			...draft,
+			document: composerDocumentFromText("十万大军是谁说的？"),
+			wenyouAction: { id: card.id, cwd: "/demo" },
+		}));
+		const send = composer();
+		await send.handleSend();
+		expect(prompt).not.toHaveBeenCalled();
+		expect(openOnboarding).toHaveBeenCalledWith(1);
+		expect(useDraftStore.getState().bySession.fixture?.wenyouAction?.id).toBe("intel");
+		localModels[environmentKey(LOCAL_ENVIRONMENT)] = [{ authed: true }];
+		await send.handleSend();
+		const text = prompt.mock.calls[0]?.[0]?.text;
+		expect(text).toContain("wenyou_lookup_source");
+		expect(visibleWenyouText(text)).toBe(card.title + "\n\n十万大军是谁说的？");
+		clearQueue.mockResolvedValueOnce({ followUp: [text] });
+		await send.handleRestoreQueue(() => {});
+		expect(useDraftStore.getState().bySession.fixture).toMatchObject({
+			wenyouAction: { id: "intel", cwd: "/demo" },
+			document: composerDocumentFromText("十万大军是谁说的？"),
+		});
+	});
+});
 
 describe("多附件输入不能被历史展示引用替换", () => {
 	const images = [

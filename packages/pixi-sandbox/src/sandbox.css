@@ -1,0 +1,206 @@
+:root {
+  color-scheme: light dark;
+  --map-bar: #2b2925f5;
+  --map-bar-text: #f2ede3;
+  --map-bar-hover: #49453d;
+  --map-bar-active: #f18a79;
+  --map-title: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STZhongsong", "SimSun", serif;
+  --parchment: #fff8eb;
+  --ink-panel: #292620;
+  --ink-control: #3d3831;
+  --ink-hover: #51493e;
+  --ink-text: #eee4d2;
+  --ink-subtle: #c4b7a4;
+  --ink-line: #60574a;
+  --ink-accent: #bd3d32;
+  --ink-highlight: #f18a79;
+  --wenyou-sandbox-toolbar-bottom: 52px;
+  --panel-shadow: 0 6px 22px #18130d40, 0 1px 4px #18130d26;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --map-bar: #fffffff5;
+    --map-bar-text: #39372f;
+    --map-bar-hover: #eeeae1;
+    --map-bar-active: #bd3d32;
+  }
+}
+#app :is(button, select, input) { font-family: inherit; }
+#app :is(button, select, input):focus-visible { outline: 2px solid var(--ink-highlight); outline-offset: 1px; }
+#app :is(#wenyou-brush-panel, #tactical-toolbar-panel, #theater-files, #wenyou-garrison-bar, #battle-panel) {
+  position: fixed;
+  top: var(--wenyou-sandbox-toolbar-bottom);
+  right: 8px;
+  left: auto;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - var(--wenyou-sandbox-toolbar-bottom) - 8px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ink-line) transparent;
+  border-radius: 9px;
+  border: none;
+  color-scheme: dark;
+  background: var(--ink-panel);
+  color: var(--ink-text);
+  box-shadow: var(--panel-shadow);
+}
+#app #battle-panel { bottom: 8px; width: min(540px, 85vw); }
+#app #wenyou-brush-panel, #app #tactical-toolbar-panel { width: 276px; z-index: 70; }
+#wenyou-tool-dock {
+  position: fixed;
+  right: 8px;
+  top: 8px;
+  z-index: 75;
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 8px;
+  max-width: calc(100vw - 16px);
+  height: 36px;
+  background: var(--map-bar);
+  color: var(--map-bar-text);
+  box-shadow: var(--panel-shadow);
+}
+/* The desktop map picker occupies the left end of this same floating row. */
+#wenyou-tool-dock.embedded { max-width: calc(100vw - 172px); }
+#wenyou-tool-dock button, #theater-files button, #wenyou-garrison-bar button {
+  cursor: pointer;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  border-radius: 7px;
+  font-size: 12px;
+  transition: background-color .12s;
+}
+#wenyou-tool-dock button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0 7px;
+  white-space: nowrap;
+}
+#wenyou-tool-dock button:hover { background: var(--map-bar-hover); }
+#app #theater-files button:hover, #app #wenyou-garrison-bar button:hover { background: var(--ink-hover); }
+#wenyou-tool-dock #sandbox-pan { margin-left: 5px; }
+#wenyou-tool-dock #sandbox-pan::before {
+  content: ""; position: absolute; left: -4px; top: 22%; bottom: 22%;
+  width: 1px; background: currentColor; opacity: .2;
+}
+#wenyou-tool-dock button[aria-expanded="true"] { background: var(--map-bar-hover); color: var(--map-bar-active); }
+#wenyou-tool-dock button[aria-pressed="true"] { color: var(--map-bar-active); }
+#wenyou-tool-dock button.in-use::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  background: var(--ink-highlight);
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+.tool-icon { display: inline-block; vertical-align: middle; flex-shrink: 0; }
+#theater-files:not([hidden]), #wenyou-garrison-bar:not([hidden]) {
+  z-index: 70;
+  width: 276px;
+  padding: 14px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  align-items: center;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+#theater-files button, #wenyou-garrison-bar button { padding: 8px 0; background: transparent; }
+#theater-files select, #wenyou-garrison-bar select {
+  width: 100%;
+  border: 0;
+  padding: 6px;
+  background: var(--ink-control);
+  color: var(--parchment);
+  border-radius: 6px;
+}
+#theater-files :is(label,select,#delete-theater,#wenyou-host-context), #wenyou-garrison-bar :is(label,span,select) { grid-column: 1/-1; }
+#theater-files label, #garrison-total-count { font-family: var(--map-title); font-size: 15px; font-weight: 600; }
+#wenyou-host-context { color: var(--ink-subtle); font-size: 11px; overflow-wrap: anywhere; }
+#theater-files #delete-theater { color: var(--ink-highlight); background: transparent; }
+#theater-files #delete-theater:hover { background: var(--ink-control); }
+#wenyou-garrison-bar label { display: flex; align-items: center; gap: 6px; }
+#wenyou-garrison-bar input { min-width: 0; flex: 1; accent-color: var(--ink-highlight); }
+#wenyou-theater-bar [role="status"] {
+  position: fixed;
+  z-index: 40;
+  bottom: 8px;
+  left: 8px;
+  max-width: calc(100vw - 16px);
+  max-height: 30vh;
+  overflow: auto;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--ink-text);
+  background: #292620db;
+  padding: 4px 9px;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+#wenyou-theater-bar [role="status"].urgent { color: var(--ink-highlight); pointer-events: auto; z-index: 80; }
+#wenyou-theater-bar [role="status"].quiet:not(.urgent) { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; }
+#wenyou-theater-bar [role="status"].empty:not(.urgent) {
+  bottom: 50%;
+  left: 50%;
+  transform: translate(-50%, 50%);
+  background: transparent;
+  text-align: center;
+  color: var(--ink-subtle);
+  width: min(84vw, 360px);
+  font-size: 13px;
+}
+@media (max-width: 620px) {
+  #wenyou-tool-dock.embedded button span { display: none; }
+  #wenyou-tool-dock.embedded button { width: 36px; padding: 0; }
+}
+@media (max-width: 450px) {
+  #wenyou-tool-dock button span { display: none; }
+  #wenyou-tool-dock button { width: 32px; padding: 0; }
+  #wenyou-tool-dock.embedded { gap: 0; }
+}
+@media (max-width: 329px) {
+  #wenyou-tool-dock.embedded { top: 48px; max-width: calc(100vw - 16px); }
+  :root { --wenyou-sandbox-toolbar-bottom: 90px; }
+}
+#wenyou-theater-bar #import-theater {
+  position: fixed;
+  z-index: 55;
+  left: 50%;
+  top: calc(50% + 42px);
+  transform: translateX(-50%);
+  cursor: pointer;
+  border: 0;
+  color: var(--parchment);
+  background: var(--ink-accent);
+  border-radius: 8px;
+  padding: 8px 14px;
+  font-size: 12px;
+  box-shadow: var(--panel-shadow);
+}
+html:has(body.embedded-empty), body.embedded-empty { background: transparent; }
+body.embedded-empty #app :is(#wenyou-brush-panel, #tactical-toolbar-panel, #theater-files, #wenyou-garrison-bar, #battle-panel) {
+  max-height: calc(100vh - var(--wenyou-sandbox-toolbar-bottom) - 54px);
+  bottom: auto;
+}
+body.embedded-empty #app > canvas:first-child { visibility: hidden; }
+/* 预览由宿主控制。建战区后再启用沙盘里的漫游与取景。 */
+body.embedded-empty #wenyou-tool-dock :is(#sandbox-fit, #sandbox-pan) { display: none; }
+body.embedded-empty #wenyou-theater-bar [role="status"].empty:not(.urgent) { display: none; }
+body.embedded-empty #wenyou-theater-bar #import-theater {
+  inset: auto auto 8px 8px;
+  transform: none;
+  color: var(--map-bar-text);
+  background: var(--map-bar);
+}

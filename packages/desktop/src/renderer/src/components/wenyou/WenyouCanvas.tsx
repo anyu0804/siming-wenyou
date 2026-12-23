@@ -25,11 +25,11 @@ import { WenyouSearchPanel } from "./WenyouSearchPanel";
 import { isRemoteCwd, unwrapCwdPath } from "./wenyou-helpers";
 import { bootstrapCampaignWorld } from "./world-bootstrap";
 
-const TABS: Array<{ id: WenyouCanvasTab; label: string }> = [
-	{ id: "briefing", label: "局势书与台账" },
-	{ id: "policy-desk", label: "国策书案" },
-	{ id: "atlas-compare", label: "地图与沙盘" },
-	{ id: "archive-export", label: "设定与编年史" },
+const TABS: Array<{ id: WenyouCanvasTab; label: string; short: string }> = [
+	{ id: "briefing", label: "局势书", short: "局势" },
+	{ id: "policy-desk", label: "国策书案", short: "国策" },
+	{ id: "atlas-compare", label: "地图沙盘", short: "沙盘" },
+	{ id: "archive-export", label: "设定与编年史", short: "档案" },
 ];
 
 /** 左缘 8px 隐形拖拽把手（镜像 SidebarResizeHandle，具备多路径松手兜底防粘滞） */
@@ -153,7 +153,9 @@ function InitCampaignGuide({
 		try {
 			let ntqqReady = false;
 			if (gid && isLocal) {
-				const st = await getPi().wenyouNtqqGetStatus().catch(() => null);
+				const st = await getPi()
+					.wenyouNtqqGetStatus()
+					.catch(() => null);
 				ntqqReady = st?.status.ready === true;
 			}
 			await bootstrapCampaignWorld({
@@ -180,25 +182,21 @@ function InitCampaignGuide({
 
 	return (
 		<div className="flex h-full flex-col items-center justify-center overflow-y-auto px-6 py-10 text-center">
-			<div className="w-full max-w-md space-y-4 rounded-2xl border border-border bg-surface p-6 text-left">
+			<div className="w-full max-w-md space-y-4 wy-card p-6 text-left">
 				<div>
-					<h2 className="text-ui-16 font-semibold text-ink">
+					<h2 className="wy-title text-ui-16 font-semibold text-ink">
 						{cwd ? "初始化空白文游世界" : "从空白世界开始"}
 					</h2>
 					<p className="mt-1 text-ui-12 leading-relaxed text-ink-dim">
 						{cwd
-							? "不会写入任何演示模板；初始化空目录结构后，绑定主要 QQ 群即可由司命直接抓取建档。"
-							: "当前还没有打开文游世界。点击下方新建空白世界，选定主要 QQ 群后让司命自动抓取群聊梳理设定与局势。"}
+							? "可绑定主群，让司命整理设定与局势，或先建一份空档。"
+							: "可从群聊建档，也可先建世界，稍后补录。"}
 					</p>
 				</div>
 
 				{!cwd ? (
-					<button
-						type="button"
-						onClick={onOpenCreateWorld}
-						className="w-full rounded-xl bg-ink px-4 py-2 text-ui-13 font-medium text-on-ink transition-opacity hover:opacity-90"
-					>
-						新建空白世界（绑群抓取）
+					<button type="button" onClick={onOpenCreateWorld} className="wy-primary w-full">
+						新建世界
 					</button>
 				) : (
 					<>
@@ -246,9 +244,9 @@ function InitCampaignGuide({
 									type="button"
 									disabled={loading || submitting}
 									onClick={() => void handleInitAndGrab()}
-									className="w-full rounded-xl bg-ink px-4 py-2 text-ui-13 font-medium text-on-ink transition-opacity hover:opacity-90 disabled:opacity-50"
+									className="wy-primary w-full disabled:opacity-50"
 								>
-									{submitting ? "正在同步并唤起司命…" : "初始化并让司命抓取建档"}
+									{submitting ? "正在同步并唤起司命…" : "建档并整理群聊"}
 								</button>
 							)}
 							<button
@@ -258,10 +256,10 @@ function InitCampaignGuide({
 								className={`w-full rounded-xl px-4 py-2 text-ui-12 font-medium transition-colors disabled:opacity-50 ${
 									isLocal
 										? "border border-border bg-canvas text-ink-2 hover:bg-hover hover:text-ink"
-										: "bg-ink text-on-ink hover:opacity-90"
+										: "wy-primary"
 								}`}
 							>
-								{loading ? "初始化中…" : "仅初始化空白目录"}
+								{loading ? "初始化中…" : "仅建立空档"}
 							</button>
 						</div>
 					</>
@@ -293,7 +291,7 @@ export function WenyouCanvas() {
 	const initCampaign = useWenyouCanvasStore((s) => s.initCampaign);
 
 	const [resizing, setResizing] = useState(false);
-	const [containerWidth, setContainerWidth] = useState(1280);
+	const openPending = useWenyouCanvasStore((s) => s.openPendingRulings);
 	const asideRef = useRef<HTMLElement | null>(null);
 
 	const pendingRulingCount = useMemo(
@@ -340,22 +338,8 @@ export function WenyouCanvas() {
 		return () => window.removeEventListener("keydown", onKeyDown);
 	}, [open, cwd, overview?.initialized]);
 
-	useEffect(() => {
-		const update = () => {
-			const parentWidth = asideRef.current?.parentElement?.clientWidth ?? window.innerWidth;
-			setContainerWidth(parentWidth);
-		};
-		update();
-		window.addEventListener("resize", update);
-		return () => window.removeEventListener("resize", update);
-	}, [open]);
-
-	const renderWidth = useMemo(() => {
-		// 确保中间聊天列至少留出 360px
-		const maxAllowed = Math.max(WENYOU_CANVAS_MIN_WIDTH, containerWidth - 380);
-		if (maximized) return Math.min(maxAllowed, Math.max(760, Math.round(containerWidth * 0.64)));
-		return Math.min(maxAllowed, Math.max(WENYOU_CANVAS_MIN_WIDTH, width));
-	}, [containerWidth, maximized, width]);
+	const desk = maximized && overview?.initialized;
+	const renderWidth = width;
 
 	if (!open) return null;
 
@@ -363,43 +347,96 @@ export function WenyouCanvas() {
 		<aside
 			ref={asideRef}
 			data-wenyou-canvas=""
-			className={`wenyou-canvas relative flex min-h-0 flex-col border-l border-border bg-canvas ${
-				resizing ? "is-resizing" : ""
-			}`}
+			className={`wenyou-canvas relative flex min-h-0 flex-col bg-canvas ${resizing ? "is-resizing" : ""}`}
 			style={{ "--wenyou-canvas-width": `${renderWidth}px` } as CSSProperties}
 			aria-label="文游动态画布"
 		>
-			{!maximized && <WenyouCanvasResizeHandle value={renderWidth} onResizingChange={setResizing} />}
+			{!desk && <WenyouCanvasResizeHandle value={renderWidth} onResizingChange={setResizing} />}
 
-			{/* 顶栏：世界标题 + 刷新/宽屏/收起 */}
-			<div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3.5 py-2">
-				<div className="flex min-w-0 items-center gap-2">
-					<span className="truncate text-ui-13 font-semibold text-ink">
+			<header className="wy-head">
+				<div className="wy-identity">
+					<span className="wy-title truncate text-ui-14 font-semibold text-ink" title={overview?.worldTitle}>
 						{overview?.initialized ? overview.worldTitle : "文游工作台"}
 					</span>
 					{overview?.currentEra && (
-						<span className="shrink-0 rounded-full bg-hover px-2 py-0.5 text-ui-10 text-ink-dim">
-							{overview.currentEra}
-						</span>
+						<span className="truncate text-ui-11 text-ink-dim">{overview.currentEra}</span>
 					)}
 				</div>
-
-				<div className="flex shrink-0 items-center gap-1.5">
+				{overview?.initialized && (
+					<nav className="wy-nav text-ui-13" aria-label="世界卷册">
+						{TABS.map((tab) => (
+							<button
+								key={tab.id}
+								type="button"
+								aria-pressed={!searchModeOpen && activeTab === tab.id}
+								aria-label={tab.label}
+								onClick={() => setActiveTab(tab.id)}
+							>
+								<span className="wy-nav-full">{tab.label}</span>
+								<span className="wy-nav-short">{tab.short}</span>
+								{tab.id === "briefing" && activeTab !== "briefing" && overview.unreportedCount > 0 && (
+									<span className="wy-nav-unread text-ui-10 text-ink-dim" title="尚未写入局势书的消息">
+										+{overview.unreportedCount}
+									</span>
+								)}
+							</button>
+						))}
+					</nav>
+				)}
+				<div className="wy-actions">
+					{overview?.initialized && (
+						<>
+							<button
+								type="button"
+								className="wy-btn"
+								title="待裁定信箱"
+								aria-label={`待裁定信箱，${pendingRulingCount} 项`}
+								onClick={() => openPending()}
+							>
+								<svg
+									width="15"
+									height="15"
+									viewBox="0 0 24 24"
+									fill="none"
+									stroke="currentColor"
+									strokeWidth="1.7"
+									strokeLinejoin="round"
+									aria-hidden="true"
+								>
+									<path d="M3 13 6 4h12l3 9v7H3zM3 13h5l2 3h4l2-3h5" />
+								</svg>
+								<span className="wy-pending-label text-ui-11">待裁定</span>
+								{pendingRulingCount > 0 && (
+									<span className="font-semibold text-accent">{pendingRulingCount}</span>
+								)}
+							</button>
+							<button
+								type="button"
+								className="wy-btn"
+								aria-label="搜索"
+								title="全景搜索（Ctrl/Cmd+K）"
+								aria-pressed={searchModeOpen}
+								onClick={() => (searchModeOpen ? closeSearch() : openSearch(""))}
+							>
+								<SearchIcon size={15} />
+							</button>
+						</>
+					)}
 					<button
 						type="button"
+						className="wy-btn wy-refresh"
 						disabled={loading || !cwd}
 						onClick={() => void refreshOverview()}
-						title="刷新工作区数据"
-						aria-label="刷新工作区数据"
-						className="rounded-lg p-1.5 text-ink-dim transition-colors hover:bg-hover hover:text-ink disabled:opacity-40"
+						aria-label="刷新世界"
+						title="刷新世界"
 					>
 						<svg
-							width="14"
-							height="14"
+							width="15"
+							height="15"
 							viewBox="0 0 24 24"
 							fill="none"
 							stroke="currentColor"
-							strokeWidth="2"
+							strokeWidth="1.7"
 							strokeLinecap="round"
 							strokeLinejoin="round"
 							className={loading ? "animate-spin" : ""}
@@ -409,103 +446,40 @@ export function WenyouCanvas() {
 							<path d="M21 3v6h-6" />
 						</svg>
 					</button>
-
-					<button
-						type="button"
-						onClick={toggleMaximized}
-						title={maximized ? "恢复标准分屏宽度" : "宽屏展开（适合双屏比对地图）"}
-						aria-label={maximized ? "恢复标准分屏宽度" : "宽屏展开"}
-						className={`rounded-lg p-1.5 transition-colors ${
-							maximized
-								? "bg-hover text-ink"
-								: "text-ink-dim hover:bg-hover hover:text-ink"
-						}`}
-					>
-						<svg
-							width="14"
-							height="14"
-							viewBox="0 0 24 24"
-							fill="none"
-							stroke="currentColor"
-							strokeWidth="2"
-							strokeLinecap="round"
-							strokeLinejoin="round"
-							aria-hidden="true"
+					{overview?.initialized && (
+						<button
+							type="button"
+							className="wy-btn"
+							onClick={toggleMaximized}
+							title={desk ? "切换为对话为主" : "切换为案头为主"}
+							aria-label={desk ? "切换为对话为主" : "切换为案头为主"}
 						>
-							{maximized ? (
-								<path d="M4 14h6v6M20 10h-6V4M14 10l7-7M10 14l-7 7" />
-							) : (
-								<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
-							)}
-						</svg>
-					</button>
-
+							<svg
+								width="16"
+								height="16"
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								strokeWidth="1.7"
+								aria-hidden="true"
+							>
+								<rect x="2" y="4" width="20" height="16" rx="2" />
+								<path d={desk ? "M15 4v16" : "M9 4v16"} />
+							</svg>
+							<span className="wy-pending-label text-ui-11">{desk ? "对话为主" : "案头为主"}</span>
+						</button>
+					)}
 					<button
 						type="button"
+						className="wy-btn"
 						onClick={() => setOpen(false)}
-						title="收起文游工作台"
-						aria-label="收起文游工作台"
-						className="rounded-lg p-1.5 text-ink-dim transition-colors hover:bg-hover hover:text-ink"
+						title="收起工作台"
+						aria-label="收起工作台"
 					>
-						<CloseIcon size={11} />
+						<CloseIcon size={12} />
 					</button>
 				</div>
-			</div>
-
-			{/* 4 页签栏 + 0 Token 全景搜索入口 */}
-			<div className="flex shrink-0 items-center gap-1 border-b border-border px-3 py-1.5">
-				{TABS.map((tab) => {
-					const active = !searchModeOpen && activeTab === tab.id;
-					const badge =
-						tab.id === "briefing" && (overview?.unreportedCount ?? 0) > 0
-							? overview?.unreportedCount
-							: 0;
-					return (
-						<button
-							key={tab.id}
-							type="button"
-							onClick={() => setActiveTab(tab.id)}
-							className={`relative inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-ui-12 font-medium transition-colors ${
-								active
-									? "bg-bubble text-ink"
-									: "text-ink-dim hover:bg-hover hover:text-ink"
-							}`}
-						>
-							<span>{tab.label}</span>
-							{tab.id === "briefing" && pendingRulingCount > 0 && (
-								<span
-									title={`有 ${pendingRulingCount} 条待裁定事项待确认`}
-									aria-label={`待裁定 ${pendingRulingCount}`}
-									className="rounded-full border border-amber-500/45 bg-amber-500/15 px-1.5 font-mono text-ui-10 font-semibold text-amber-700 dark:text-amber-300"
-								>
-									待裁定 {pendingRulingCount}
-								</span>
-							)}
-							{badge ? (
-								<span className="rounded-full bg-accent/15 px-1.5 font-mono text-ui-10 font-semibold text-accent">
-									{badge}
-								</span>
-							) : null}
-						</button>
-					);
-				})}
-				{cwd && overview?.initialized && (
-					<button
-						type="button"
-						onClick={() => (searchModeOpen ? closeSearch() : openSearch(""))}
-						title="全景搜索（0 Token，Ctrl/Cmd+K）"
-						aria-pressed={searchModeOpen}
-						className={`ml-auto inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-ui-12 font-medium transition-colors ${
-							searchModeOpen
-								? "bg-accent/15 text-accent"
-								: "text-ink-dim hover:bg-hover hover:text-ink"
-						}`}
-					>
-						<SearchIcon size={12} />
-						<span>搜索</span>
-					</button>
-				)}
-			</div>
+			</header>
 
 			{/* 内容视口（含原文核查浮层抽屉） */}
 			<div className="relative min-h-0 flex-1 overflow-hidden">

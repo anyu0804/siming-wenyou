@@ -1,3 +1,4 @@
+import { openDrawer } from './tests/tool-drawers.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -29,6 +30,7 @@ const snapshot = target => target.evaluate(async () => {
   return JSON.stringify(captureTheater());
 });
 async function download(button, name) {
+  await openDrawer(page, 'theater-files');
   const event = page.waitForEvent('download');
   await page.locator(button).click();
   const downloaded = await event;
@@ -41,7 +43,7 @@ async function download(button, name) {
 try {
   await server.listen();
   await page.goto('http://127.0.0.1:5192/');
-  await page.waitForSelector('#download-map');
+  await page.waitForSelector('#toggle-theater-files');
   // 空沙盘启动：先导入固定 fixture 建区，后续编辑与 edited.map 导出都在该图上进行
   await page.locator('input[type=file][accept=".map"]').setInputFiles({ name: 'A.map', mimeType: 'text/plain', buffer: Buffer.from(source) });
   await status.filter({ hasText: '已切换并恢复战区' }).waitFor();
@@ -96,6 +98,7 @@ try {
     s.emit('tactical-change');
     s.emit('fieldbattle:changed', { battleId: snapshot.id, kind: 'create' });
   }, fieldBattle);
+  await openDrawer(page, 'theater-files');
   await page.locator('#download-map').click();
   await status.filter({ hasText: '细地块高度修改' }).waitFor();
   results.push('.map 高度格式限制明确报错；不丢弃高度修改');
@@ -126,6 +129,7 @@ try {
   await restored.locator('#project-file').setInputFiles({ name: 'project.json', mimeType: 'application/json', buffer: Buffer.from(json) });
   await restored.locator('[role=status]').filter({ hasText: '工程已导入并恢复全部战区' }).waitFor();
   assert.deepEqual(JSON.parse(await snapshot(restored)), expected);
+  await openDrawer(restored, 'theater-files');
   await restored.selectOption('#theater-select', metadata.mapId);
   await restored.locator('[role=status]').filter({ hasText: '已切换并恢复战区' }).waitFor();
   const restoredA = JSON.parse(await snapshot(restored));
@@ -136,7 +140,8 @@ try {
   assert.deepEqual(restoredA.fieldBattles, [fieldBattle]);
   results.push('新浏览器 profile 导入单个 JSON，全部战区的地图修改/高度/兵牌/战线/战场快照完全恢复');
   await restored.reload();
-  await restored.waitForSelector('#theater-select');
+  await restored.waitForSelector('#toggle-theater-files');
+  await openDrawer(restored, 'theater-files');
   await restored.selectOption('#theater-select', project.activeMapId);
   await restored.locator('[role=status]').filter({ hasText: '已切换并恢复战区' }).waitFor();
   assert.equal(JSON.parse(await snapshot(restored)).garrisons[0].id, 'army-B');

@@ -16,6 +16,9 @@ asarUnpack:
 # pi SDK 包资源镜像：docs/examples/README 不进 asar，agent 的 read/bash 工具都能直接访问。
 # main 进程经 PI_PACKAGE_DIR 指到这里（export-html/themes/package.json 同根解析，必须一起带）。
 extraResources:
+  - from: "../../fixtures/demo-campaign"
+    to: "demo-campaign"
+    filter: ["manifest.json", "world-state.json", ".wenyou/evidence.jsonl", ".wenyou/cursors.json", "0[0-5]-*/**/*.{json,txt,md,docx,svg}"]
   - from: "resources/remote-runtime"
     to: "remote-runtime"
     filter: ["manifest.json"]

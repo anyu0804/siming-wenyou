@@ -164,7 +164,7 @@ describe("ProposalsExportPanel 核心状态与 World Lint 交互渲染", () => {
 		}
 	});
 
-	it("支持在「设定档案」「核心状态」「世界观体检」三个子视图间切换并展示硬数值与体检问题", () => {
+	it("支持在「设定档案」「核心状态」「世界观体检」三个子视图间切换并展示硬数值与体检问题", async () => {
 		useWenyouCanvasStore.setState({
 			cwd: "/mock-campaign",
 			overview: {
@@ -227,6 +227,28 @@ describe("ProposalsExportPanel 核心状态与 World Lint 交互渲染", () => {
 		expect(el.textContent).toContain("核心状态 (1)");
 		expect(el.textContent).toContain("世界观体检");
 		expect(el.textContent).toContain("3");
+		expect(el.textContent).not.toContain("01-设定与国力实册/");
+		execMocks.wenyouReadCanonDoc.mockResolvedValue({
+			content: [
+				"# 北周国力实册",
+				"",
+				"**库存现银** 二十八万两。[group-main-1001-4302cca8]",
+				"",
+				"![外部图](https://example.org/disabled.png)",
+				"",
+				"<iframe src='https://example.org/'></iframe>",
+			].join("\n"),
+		});
+		const doc = [...el.querySelectorAll("button")].find((button) =>
+			button.textContent?.includes("北周国力实册"),
+		);
+		await act(async () => doc!.click());
+		const preview = el.querySelector("article");
+		expect(preview?.querySelector("h1")?.textContent).toContain("北周国力实册");
+		expect(preview?.querySelector("strong")?.textContent).toContain("库存现银");
+		expect(preview?.querySelector("sup button")?.textContent).toBe("1");
+		expect(preview?.querySelector("img, iframe")).toBeNull();
+		expect(el.querySelector("details:not([open])")?.textContent).toContain("01-设定与国力实册/");
 
 		// 切到「核心状态」子视图，验证纪年、时钟与实体硬数值渲染
 		const buttons = [...el.querySelectorAll("button")];
@@ -239,6 +261,7 @@ describe("ProposalsExportPanel 核心状态与 World Lint 交互渲染", () => {
 		expect(el.textContent).toContain("临河渡战事升级");
 		expect(el.textContent).toContain("3 / 6");
 		expect(el.textContent).toContain("库存现银 280000两");
+		expect(el.textContent).not.toContain("修改");
 
 		// 切到「世界观体检」子视图，验证检出问题与修复按钮渲染
 		const lintBtn = [...el.querySelectorAll("button")].find((b) => b.textContent?.includes("世界观体检"));

@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { useWenyouCanvasStore } from "../../stores/wenyou-canvas";
 import { CheckIcon, CloseIcon, CopyIcon } from "../icons";
-import { formatShortTime } from "./wenyou-helpers";
+import { formatMessageTime } from "./wenyou-helpers";
 
 const WINDOW_PRESETS = [10, 30, 100, 300, 1000] as const;
 
-/** 群聊原文核查抽屉：点开任意 sourceId 溯源胶囊后，在画布内浮层展示同群上下文并支持长程回溯与前后翻页追源 */
+/** 群聊原文核查抽屉：点开任意出处脚注后，在画布内浮层展示同群上下文并支持长程回溯与前后翻页追源 */
 export function SourceContextDrawer() {
 	const drawer = useWenyouCanvasStore((s) => s.sourceDrawer);
 	const close = useWenyouCanvasStore((s) => s.closeSourceContext);
@@ -54,47 +54,34 @@ export function SourceContextDrawer() {
 			role="dialog"
 			aria-label="群聊原文核查抽屉"
 		>
-			<div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-2.5">
-				<div className="min-w-0">
+			<div className="wy-toolbar justify-between">
+				<div className="min-w-0 max-w-[58%]">
 					<div className="flex items-center gap-2">
-						<span className="text-ui-13 font-semibold text-ink">原文上下文核查</span>
-						{drawer.sourceId && (
-							<span className="rounded-md bg-hover px-1.5 py-0.5 font-mono text-ui-11 text-accent">
-								{drawer.sourceId}
-							</span>
-						)}
+						<span className="wy-title truncate text-ui-15 font-semibold text-ink">
+							{drawer.data?.groupName ?? "原文核查"}
+						</span>
 					</div>
 					{drawer.data && (
 						<p className="mt-0.5 truncate text-ui-11 text-ink-dim">
-							{drawer.data.groupName}（{drawer.data.groupId}）· 前后 ±{activeWin} · 展示{" "}
-							{drawer.data.messages.length} / 群库共 {totalInGroup} 条
+							当前 {drawer.data.messages.length} 条 · 全群共 {totalInGroup} 条
 						</p>
 					)}
 				</div>
 				<div className="flex shrink-0 items-center gap-1.5">
 					{drawer.sourceId && (
-						<button
-							type="button"
-							onClick={copySourceRef}
-							className="inline-flex items-center gap-1 rounded-lg border border-border px-2 py-1 text-ui-11 text-ink-2 transition-colors hover:bg-hover hover:text-ink"
-						>
+						<button type="button" onClick={copySourceRef} className="wy-btn">
 							{copied ? <CheckIcon size={11} className="text-ok" /> : <CopyIcon size={11} />}
 							<span>{copied ? "已复制" : "复制引用"}</span>
 						</button>
 					)}
-					<button
-						type="button"
-						onClick={close}
-						aria-label="关闭原文抽屉"
-						className="rounded-lg p-1.5 text-ink-dim transition-colors hover:bg-hover hover:text-ink"
-					>
+					<button type="button" onClick={close} aria-label="关闭原文抽屉" className="wy-btn">
 						<CloseIcon size={11} />
 					</button>
 				</div>
 			</div>
 
 			{/* 回溯范围切换条（单层轻量，最高单群覆盖 20,000 条并支持首尾续翻） */}
-			<div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-surface/60 px-4 py-1.5 text-ui-11">
+			<div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 py-1.5 text-ui-11">
 				<div className="flex flex-wrap items-center gap-1">
 					<span className="mr-1 text-ink-dim">回溯范围：</span>
 					{WINDOW_PRESETS.map((preset) => {
@@ -105,11 +92,8 @@ export function SourceContextDrawer() {
 								type="button"
 								disabled={drawer.loading}
 								onClick={() => void setWindow(preset)}
-								className={`rounded-md border px-2 py-0.5 font-mono transition-colors disabled:opacity-50 ${
-									active
-										? "border-accent bg-accent/12 font-medium text-accent"
-										: "border-border text-ink-dim hover:bg-hover hover:text-ink"
-								}`}
+								aria-pressed={active}
+								className="wy-btn tabular-nums"
 							>
 								±{preset}
 							</button>
@@ -119,12 +103,16 @@ export function SourceContextDrawer() {
 				{drawer.loading && drawer.data && <span className="text-ink-faint">正在扩展回溯…</span>}
 			</div>
 
-			{drawer.highlightQuote && (
-				<div className="shrink-0 border-b border-border bg-hover/60 px-4 py-2 text-ui-12 text-ink-2">
-					<span className="mr-1.5 font-medium text-ink">核查摘录：</span>
-					<span className="select-text">{drawer.highlightQuote}</span>
-				</div>
+			{drawer.sourceId && (
+				<details className="max-h-[25%] shrink-0 overflow-y-auto px-4 py-1 text-ui-12 text-ink-dim">
+					<summary className="cursor-pointer hover:text-ink">出处详情</summary>
+					<p className="select-text break-all py-1 font-mono text-ui-11">
+						{drawer.data?.groupId && `群号 ${drawer.data.groupId} · `} [{drawer.sourceId}]
+					</p>
+					{drawer.highlightQuote && <p className="select-text break-words">{drawer.highlightQuote}</p>}
+				</details>
 			)}
+			<div className="fade-rule shrink-0" />
 
 			<div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
 				{drawer.loading && !drawer.data && (
@@ -133,18 +121,18 @@ export function SourceContextDrawer() {
 					</div>
 				)}
 				{!drawer.loading && drawer.error && (
-					<div className="rounded-xl border border-err/30 bg-err/8 px-3.5 py-3 text-ui-13 text-err">
-						{drawer.error}
-					</div>
+					<div className="wy-card px-3.5 py-3 text-ui-13 text-err">{drawer.error}</div>
 				)}
 				{drawer.data && (
-					<div className="space-y-2">
+					<div className="mx-auto max-w-[48rem] space-y-2">
 						{beforeRemaining > 0 && firstMessage && (
 							<button
 								type="button"
 								disabled={drawer.loading}
-								onClick={() => void openSourceContext(firstMessage.sourceId, drawer.highlightQuote, activeWin)}
-								className="w-full rounded-lg border border-dashed border-border bg-surface/60 px-3 py-2 text-ui-12 text-ink-2 transition-colors hover:border-accent/50 hover:bg-hover hover:text-ink disabled:opacity-50"
+								onClick={() =>
+									void openSourceContext(firstMessage.sourceId, drawer.highlightQuote, activeWin)
+								}
+								className="wy-btn w-full"
 							>
 								↑ 继续向上追查更早原话（前方还有 {beforeRemaining} 条同群记录）
 							</button>
@@ -156,26 +144,21 @@ export function SourceContextDrawer() {
 								<div
 									key={msg.sourceId}
 									ref={isTarget ? targetRowRef : undefined}
-									className={`rounded-xl border px-3 py-2.5 transition-colors select-text ${
-										isTarget
-											? "border-accent bg-accent/8 shadow-soft"
-											: "border-border bg-surface"
-									}`}
+									className={`rounded-xl px-3 py-2.5 select-text ${isTarget ? "bg-surface shadow-soft" : ""}`}
 								>
 									<div className="flex flex-wrap items-center justify-between gap-2">
 										<div className="flex min-w-0 items-center gap-1.5">
-											<span className="truncate text-ui-12 font-semibold text-ink">
-												{msg.sender}
-											</span>
+											<span className="truncate text-ui-12 font-semibold text-ink">{msg.sender}</span>
 											{isTarget && (
-												<span className="rounded-full bg-accent px-1.5 py-0.5 text-ui-10 font-medium text-on-accent">
-													目标证据
+												<span className="wy-status" data-tone="accent">
+													引用原话
 												</span>
 											)}
 										</div>
 										<div className="flex shrink-0 items-center gap-2 text-ui-11 text-ink-faint">
-											<span className="font-mono">{msg.sourceId}</span>
-											<span>{formatShortTime(msg.timestamp)}</span>
+											<time className="tabular-nums" dateTime={msg.timestamp} title={msg.sourceId}>
+												{formatMessageTime(msg.timestamp)}
+											</time>
 										</div>
 									</div>
 									<p className="mt-1.5 whitespace-pre-wrap break-words text-ui-13 leading-relaxed text-ink-2">
@@ -189,7 +172,7 @@ export function SourceContextDrawer() {
 								type="button"
 								disabled={drawer.loading}
 								onClick={() => void openSourceContext(lastMessage.sourceId, drawer.highlightQuote, activeWin)}
-								className="w-full rounded-lg border border-dashed border-border bg-surface/60 px-3 py-2 text-ui-12 text-ink-2 transition-colors hover:border-accent/50 hover:bg-hover hover:text-ink disabled:opacity-50"
+								className="wy-btn w-full"
 							>
 								↓ 继续向下查看后续转述（后方还有 {afterRemaining} 条同群记录）
 							</button>

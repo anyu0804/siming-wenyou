@@ -1,3 +1,4 @@
+import { openDrawer } from './tool-drawers.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -6,16 +7,19 @@ export async function check051(page, exportProject, active, evidenceRoot) {
   const checks = [];
   await exportProject();
   assert.equal(await page.locator('[data-view="religion"], [data-tool="brush-height"], [data-tool="brush-religion"]').count(), 0);
+  await openDrawer(page, 'wenyou-brush-panel');
   assert.ok(!(await page.locator('#wenyou-brush-panel').innerText()).match(/高度增量|信仰/));
   checks.push('四视图四工具；高度与宗教 UI 下线');
   const tiers = [[500,'|','连'],[2000,'||','营'],[6000,'|||','团'],[18000,'x','师'],
     [54000,'xx','军'],[150000,'xxx','集团军'],[450000,'xxxx','方面军'],[450001,'xxxx','方面军']];
   const created = [];
+  await openDrawer(page, 'wenyou-garrison-bar');
   await page.locator('#garrison-style').selectOption('minimal');
   await page.locator('#garrison-scale').evaluate(el=>{el.value='1';});
   await page.locator('#garrison-scale').dispatchEvent('input');
   for (let i=0;i<tiers.length;i++) {
     const [count,symbol,echelon] = tiers[i];
+    await openDrawer(page, 'wenyou-garrison-bar');
     await page.locator('#btn-open-garrison-custom').click();
     await page.locator('#modal-unit-select').selectOption('');
     await page.locator('#modal-name-input').fill(`G2-${i+1}`);
@@ -69,11 +73,12 @@ export async function check051(page, exportProject, active, evidenceRoot) {
   // 从实际 15px 笔迹的地图长度反推倍率；不向生产 bundle 注入测试接口。
   const observed=[];
   for(const n of [5,18,40]) {
-    await page.locator('[data-mode="pan"]').click();
+    await page.locator('#sandbox-pan').click();
     await page.locator('canvas').first().evaluate((c,n)=>{
       for(let i=0;i<n;i++) c.dispatchEvent(new WheelEvent('wheel',{deltaY:-1,clientX:800,clientY:700,cancelable:true}));
     },n);
     const before=active(await exportProject()).tacticalItems.length;
+    await openDrawer(page, 'tactical-toolbar-panel');
     await page.locator('[data-mode="tactical-frontline"]').click();
     await page.mouse.move(800,700);await page.mouse.down();
     await page.mouse.move(815,700,{steps:3});await page.mouse.up();

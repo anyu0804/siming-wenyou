@@ -17,7 +17,7 @@ const output = new URL('./.tmp-build/bugfix/', import.meta.url);
 const status = page.locator('#wenyou-theater-bar [role=status]');
 const saved = () => status.filter({ hasText: '当前战区已自动暂存' }).waitFor();
 const cityName = () => page.evaluate(async () => (await import('/src/store.ts')).appStore.mapData.burgs[0].name);
-const reload = async () => { await page.reload(); await page.waitForSelector('#theater-select'); };
+const reload = async () => { await page.reload(); await page.waitForSelector('#toggle-theater-files'); };
 const unloadPrevented = () => page.evaluate(() => {
   const event = new Event('beforeunload', { cancelable: true });
   window.dispatchEvent(event);
@@ -50,7 +50,7 @@ try {
   await fs.mkdir(output, { recursive: true });
   await server.listen();
   await page.goto('http://127.0.0.1:5196/');
-  await page.waitForSelector('#theater-select');
+  await page.waitForSelector('#toggle-theater-files');
   // 空沙盘启动：先导入固定 fixture 建区
   await page.locator('input[type=file][accept=".map"]').setInputFiles({ name: '回归.map', mimeType: 'text/plain',
     buffer: Buffer.from(await fs.readFile(new URL('./tests/fixtures/fmg-legacy-default.map', import.meta.url), 'utf8')) });
@@ -210,7 +210,7 @@ try {
   const data = JSON.parse(await fs.readFile(rawPath, 'utf8'));
   assert.ok(data.some(([, value]) => value?.evidence === '保留损坏原始数据'));
   await page.locator('#ignore-cache').click();
-  await page.waitForSelector('#theater-select');
+  await page.waitForSelector('#toggle-theater-files');
   assert.equal(await page.locator('#startup-error').count(), 0);
   // 忽略后进入空沙盘；损坏原记录在用户重新行动前保持原样
   assert.match(await status.innerText(), /空沙盘/);

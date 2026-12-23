@@ -11,7 +11,7 @@
   <a href="https://github.com/anyu0804/siming-wenyou/releases"><img src="https://img.shields.io/github/v/release/anyu0804/siming-wenyou?style=flat-square" alt="Release"></a>
   <a href="https://github.com/anyu0804/siming-wenyou/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/siming-wenyou/ci.yml?label=CI&style=flat-square" alt="CI"></a>
   <a href="https://github.com/anyu0804/siming-wenyou/actions/workflows/wenyou-release.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/siming-wenyou/wenyou-release.yml?label=Release%20Build&style=flat-square" alt="Release Build"></a>
-  <img src="https://img.shields.io/badge/version-v0.4.0-C83E37?style=flat-square" alt="Version v0.4.0">
+  <img src="https://img.shields.io/badge/version-v0.5.0-C83E37?style=flat-square" alt="Version v0.5.0">
   <img src="https://img.shields.io/badge/node-%3E%3D22.19-339933?logo=nodedotjs&style=flat-square" alt="Node >=22.19">
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue?style=flat-square" alt="Windows | macOS | Linux">
 </p>
@@ -31,11 +31,20 @@
 
 官网：<https://anyu0804.cv/>
 
+## 0.5.0 · 案头为主
+
+打开世界，局势书、国策书案、地图沙盘和设定实册占据主视口，司命在右侧参谋栏。想长聊时，点工作台右上角的「对话为主」，下次沿用上次的布局。
+
+- **试推一轮**　点「打开示例世界」进入沧澜纪元·河朔风云。本地副本保留后续改动。看档案、查原话、用沙盘都无需配置模型。
+- **核对战报**　悬停局势书中的上标脚注查看发言人和原话，点击打开完整上下文。待裁定事项从页签旁的信箱进入。
+- **调兵与标绘**　切到动态沙盘，按需展开战区、兵牌、画笔、标绘或战役。有底图但还没建战区时，先看预览，确认后再建图。
+- **开新本**　先选开局来源，再设定建档方式。旧世界直接选「打开已有世界」，无需重建。
+
 ## 能做什么
 
 ### 群聊归档与溯源
 
-导入群聊记录，整理出设定实册与编年史。关键事件附有出处编号，点一下就能回到原话，连前后几句一起核对。同一个群开过多个本，也可以分开建档。
+导入群聊记录，整理出设定实册与编年史。悬停脚注可看原话，点开还能核对前后几句。同一个群开过多个本，也可以分开建档。
 
 - Windows 新版电脑 QQ（9.9+）可以从本机只读同步，不修改 QQ 原数据。
 - 老版 QQ、TIM 或 macOS / Linux 用户，可以导入手头已导出的群聊文件（`.txt` / `.json`），导入本身不花模型额度。
@@ -46,7 +55,7 @@
 
 ### 宋体国策书案
 
-用自然段起草国策，在右侧看纸面预览，满意就导出成宋体、自动编号的 Word 文档（`.docx`）。
+用自然段起草国策，在书案上看纸面预览，满意就导出成宋体、自动编号的 Word 文档（`.docx`）。
 
 ### 自选模型与扩展
 

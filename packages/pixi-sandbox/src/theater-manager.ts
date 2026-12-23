@@ -151,7 +151,7 @@ export async function resetSandboxFromBridge(): Promise<void> {
     await clearAllTheaters();
     publishEmptySandbox();
     switcherHooks?.markSaved();
-    await switcherHooks?.refreshUi('空沙盘：点击「导入 .map」或「导入图片建图」，也可直接拖入文件开始');
+    await switcherHooks?.refreshUi('空沙盘 · 导入地图建区，或直接拖入图片、地图与工程文件');
   } finally {
     appStore.isSwitchingMap = false;
     switcherHooks?.setBusy(false);
@@ -381,31 +381,19 @@ export async function createImageTheaterFromBridge(
 export function initTheaterSwitcher(root: HTMLElement): HTMLElement {
   const header = document.createElement('div');
   header.id = 'wenyou-sandbox-header';
-  header.style.cssText = 'position:fixed;top:12px;left:282px;right:296px;z-index:100;display:grid;gap:6px;min-width:0;';
   const tools = document.createElement('div');
-  const layout = document.createElement('style');
-  layout.textContent = `
-    #wenyou-sandbox-header { z-index:100; }
-    @media (max-width: 940px) {
-      #wenyou-sandbox-header { left:12px !important; right:12px !important; }
-      #wenyou-brush-panel, #tactical-toolbar-panel {
-        top:var(--wenyou-sandbox-toolbar-bottom, 110px) !important;
-        max-width:calc(50vw - 22px);
-        max-height:calc(100vh - var(--wenyou-sandbox-toolbar-bottom, 110px) - 16px);
-      }
-    }
-  `;
-  root.append(layout, header);
-
   const bar = document.createElement('div');
   bar.id = 'wenyou-theater-bar';
-  bar.style.cssText = 'display:flex;min-width:0;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 12px;background:#0f172aee;border:1px solid #475569;border-radius:8px;font-size:12px;';
+  const dock = document.createElement('div');
+  dock.id = 'wenyou-tool-dock';
+  const files = document.createElement('div');
+  files.id = 'theater-files';
+  files.hidden = true;
   const label = document.createElement('label');
   label.textContent = '战区';
   label.htmlFor = 'theater-select';
   const select = document.createElement('select');
   select.id = 'theater-select';
-  select.style.cssText = 'min-width:100px;max-width:36%;background:#1e293b;color:white;border:1px solid #475569;padding:5px;';
   const open = document.createElement('button');
   open.textContent = '导入 .map';
   const openImage = document.createElement('button');
@@ -429,12 +417,7 @@ export function initTheaterSwitcher(root: HTMLElement): HTMLElement {
   importProject.title = '恢复文件中的全部战区；相同地图身份覆盖，其他战区保留';
   for (const button of [open, openImage, remove, save, download, exportProject, importProject]) {
     button.type = 'button';
-    button.style.cssText = 'background:#1e293b;color:#e2e8f0;border:1px solid #64748b;border-radius:4px;padding:5px 8px;cursor:pointer;white-space:nowrap;';
   }
-  openImage.style.borderColor = '#0284c7';
-  openImage.style.color = '#bae6fd';
-  remove.style.borderColor = '#b91c1c';
-  remove.style.color = '#fca5a5';
   const projectInput = document.createElement('input');
   projectInput.id = 'project-file';
   projectInput.type = 'file';
@@ -452,19 +435,15 @@ export function initTheaterSwitcher(root: HTMLElement): HTMLElement {
   const status = document.createElement('span');
   status.setAttribute('role', 'status');
   status.setAttribute('aria-live', 'polite');
-  status.style.cssText = 'color:#94a3b8;min-width:0;overflow-wrap:anywhere;';
   status.textContent = appStore.mapData === null ? '空沙盘：点击「导入 .map」或「导入图片建图」，也可直接拖入文件开始' : '可将 .map、工程 .json 或图片拖入窗口';
-  bar.append(label, select, open, openImage, remove, save, download, exportProject, importProject, input, imageInput, projectInput, status);
+  files.append(label, select, open, openImage, importProject, save, download, exportProject, remove, input, imageInput, projectInput);
+  bar.append(dock, files, status);
   bar.addEventListener('pointerdown', () => setInputOwner('map'));
   header.append(bar, tools);
-  // The height depends on the pane width and text wrapping, not a fixed pixel row.
-  const syncToolbarBottom = () => root.style.setProperty('--wenyou-sandbox-toolbar-bottom',
-    (Math.ceil(header.getBoundingClientRect().bottom) + 8) + 'px');
-  new ResizeObserver(syncToolbarBottom).observe(header);
-  syncToolbarBottom();
+  root.append(header);
 
   const blocker = document.createElement('div');
-  blocker.style.cssText = 'position:fixed;inset:0;z-index:10001;background:#0d131a66;cursor:progress;display:none;';
+  blocker.style.cssText = 'position:fixed;inset:0;z-index:10001;background:#201f1c66;cursor:progress;display:none;';
   root.appendChild(blocker);
   let saveTimer: number | null = null;
   let pendingHostAutosave = false;
@@ -746,7 +725,7 @@ export function initTheaterSwitcher(root: HTMLElement): HTMLElement {
       'position:fixed;inset:0;z-index:10020;background:#020617aa;display:flex;align-items:center;justify-content:center;padding:16px;';
     const panel = document.createElement('form');
     panel.style.cssText =
-      'width:min(420px,92vw);background:#0f172a;color:#e2e8f0;border:1px solid #475569;border-radius:10px;padding:16px;display:flex;flex-direction:column;gap:12px;box-shadow:0 16px 40px #00000080;font-size:12px;';
+      'width:min(420px,92vw);background:var(--ink-panel);color:var(--ink-text);border:1px solid var(--ink-line);border-radius:10px;padding:16px;display:flex;flex-direction:column;gap:12px;box-shadow:0 16px 40px #00000080;font-size:12px;';
 
     const heading = document.createElement('div');
     heading.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;';
@@ -755,7 +734,7 @@ export function initTheaterSwitcher(root: HTMLElement): HTMLElement {
     title.style.fontSize = '14px';
     const meta = document.createElement('span');
     meta.textContent = `${dims.width} × ${dims.height} px`;
-    meta.style.color = '#94a3b8';
+    meta.style.color = 'var(--ink-subtle)';
     heading.append(title, meta);
 
     const nameLabel = document.createElement('label');
@@ -765,7 +744,7 @@ export function initTheaterSwitcher(root: HTMLElement): HTMLElement {
     nameInput.type = 'text';
     nameInput.value = defaultName;
     nameInput.required = true;
-    nameInput.style.cssText = 'background:#1e293b;color:#f8fafc;border:1px solid #475569;border-radius:4px;padding:6px 8px;';
+    nameInput.style.cssText = 'background:var(--ink-control);color:var(--parchment);border:1px solid var(--ink-line);border-radius:4px;padding:6px 8px;';
     nameLabel.appendChild(nameInput);
 
     const densityWrap = document.createElement('div');
@@ -784,9 +763,9 @@ export function initTheaterSwitcher(root: HTMLElement): HTMLElement {
     const syncPresetButtons = () => {
       for (const btn of presetButtons) {
         const active = btn.dataset.preset === selectedPreset;
-        btn.style.borderColor = active ? '#38bdf8' : '#475569';
-        btn.style.background = active ? '#0c4a6e' : '#1e293b';
-        btn.style.color = active ? '#f0f9ff' : '#cbd5e1';
+        btn.style.borderColor = active ? 'var(--ink-highlight)' : 'var(--ink-line)';
+        btn.style.background = active ? 'var(--ink-accent)' : 'var(--ink-control)';
+        btn.style.color = active ? 'var(--parchment)' : 'var(--ink-text)';
       }
     };
     for (const def of presetDefs) {
@@ -794,7 +773,7 @@ export function initTheaterSwitcher(root: HTMLElement): HTMLElement {
       btn.type = 'button';
       btn.dataset.preset = def.key;
       btn.style.cssText =
-        'display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 4px;border:1px solid #475569;border-radius:6px;cursor:pointer;';
+        'display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 4px;border:1px solid var(--ink-line);border-radius:6px;cursor:pointer;';
       const strong = document.createElement('strong');
       strong.textContent = def.label;
       const small = document.createElement('span');
@@ -819,7 +798,7 @@ export function initTheaterSwitcher(root: HTMLElement): HTMLElement {
     scaleInput.min = '0';
     scaleInput.step = 'any';
     scaleInput.placeholder = '例如 1200';
-    scaleInput.style.cssText = 'background:#1e293b;color:#f8fafc;border:1px solid #475569;border-radius:4px;padding:6px 8px;';
+    scaleInput.style.cssText = 'background:var(--ink-control);color:var(--parchment);border:1px solid var(--ink-line);border-radius:4px;padding:6px 8px;';
     scaleLabel.appendChild(scaleInput);
 
     const actions = document.createElement('div');
@@ -827,11 +806,11 @@ export function initTheaterSwitcher(root: HTMLElement): HTMLElement {
     const cancelBtn = document.createElement('button');
     cancelBtn.type = 'button';
     cancelBtn.textContent = '取消';
-    cancelBtn.style.cssText = 'background:#1e293b;color:#cbd5e1;border:1px solid #64748b;border-radius:4px;padding:6px 12px;cursor:pointer;';
+    cancelBtn.style.cssText = 'background:var(--ink-control);color:var(--ink-text);border:1px solid var(--ink-line);border-radius:4px;padding:6px 12px;cursor:pointer;';
     const confirmBtn = document.createElement('button');
     confirmBtn.type = 'submit';
     confirmBtn.textContent = '确认建图';
-    confirmBtn.style.cssText = 'background:#0284c7;color:#f8fafc;border:1px solid #38bdf8;border-radius:4px;padding:6px 14px;cursor:pointer;font-weight:600;';
+    confirmBtn.style.cssText = 'background:var(--ink-accent);color:var(--parchment);border:1px solid var(--ink-highlight);border-radius:4px;padding:6px 14px;cursor:pointer;font-weight:600;';
     actions.append(cancelBtn, confirmBtn);
 
     panel.append(heading, nameLabel, densityWrap, scaleLabel, actions);
