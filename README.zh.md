@@ -11,7 +11,7 @@
   <a href="https://github.com/anyu0804/siming-wenyou/releases"><img src="https://img.shields.io/github/v/release/anyu0804/siming-wenyou?style=flat-square" alt="Release"></a>
   <a href="https://github.com/anyu0804/siming-wenyou/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/siming-wenyou/ci.yml?label=CI&style=flat-square" alt="CI"></a>
   <a href="https://github.com/anyu0804/siming-wenyou/actions/workflows/wenyou-release.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/siming-wenyou/wenyou-release.yml?label=Release%20Build&style=flat-square" alt="Release Build"></a>
-  <img src="https://img.shields.io/badge/version-v0.5.2-C83E37?style=flat-square" alt="Version v0.5.2">
+  <img src="https://img.shields.io/badge/version-v0.5.3-C83E37?style=flat-square" alt="Version v0.5.3">
   <img src="https://img.shields.io/badge/node-%3E%3D22.19-339933?logo=nodedotjs&style=flat-square" alt="Node >=22.19">
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue?style=flat-square" alt="Windows | macOS | Linux">
 </p>
@@ -30,6 +30,10 @@
 司命把每局推演的记录存成本地文件。设定实册、沙盘态势和国策文书共用同一个世界目录。看到关键史实，点出处就能回到群聊原文。
 
 官网：<https://anyu0804.cv/>
+
+## 0.5.3 · 国策改用思源宋体
+
+国策书案预览和新生成的 Word 文档统一使用思源宋体（Source Han Serif SC）。请在阅读设备上安装该字体。原有国策文件保留原排版。
 
 ## 0.5.2 · 工作台排版与地图显示
 
@@ -55,9 +59,9 @@
 
 断网也能看地图。可以导入 Azgaar 的 `.map` 文件，也可以在现成图片上铺六角格。改政权涂色时，城池归属会跟着更新；两期地图还能拉卷帘对照。
 
-### 宋体国策书案
+### 国策书案
 
-用自然段起草国策，在书案上看纸面预览，满意就导出成宋体、自动编号的 Word 文档（`.docx`）。
+用自然段起草国策，在书案上看纸面预览，定稿后导出使用思源宋体的 Word 文档（`.docx`）。
 
 ### 自选模型与扩展
 

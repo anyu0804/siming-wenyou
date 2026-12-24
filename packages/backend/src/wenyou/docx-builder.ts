@@ -49,6 +49,9 @@ function stripFrontmatter(markdown: string): string {
 	return rest.slice(closeMatch.index + closeMatch[0].length).replace(/^\n+/, "");
 }
 
+const POLICY_FONT = "Source Han Serif SC";
+const POLICY_FONTS_XML = `<w:rFonts w:ascii="${POLICY_FONT}" w:hAnsi="${POLICY_FONT}" w:eastAsia="${POLICY_FONT}" w:cs="${POLICY_FONT}"/>`;
+
 interface InlineRun {
 	text: string;
 	bold?: boolean;
@@ -83,16 +86,15 @@ function parseInlineRuns(text: string): InlineRun[] {
 
 function renderRunsXml(
 	runs: InlineRun[],
-	opts: { szHalfPts?: number; bold?: boolean; font?: string; color?: string } = {},
+	opts: { szHalfPts?: number; bold?: boolean; color?: string } = {},
 ): string {
-	const font = opts.font ?? "SimSun";
 	const sz = opts.szHalfPts ?? 21; // 10.5pt 五号
 	return runs
 		.map((run) => {
 			const isBold = opts.bold || run.bold;
 			const isItalic = run.italic;
 			const rPr = [
-				`<w:rFonts w:ascii="${font}" w:hAnsi="${font}" w:eastAsia="${font}" w:cs="${font}"/>`,
+				POLICY_FONTS_XML,
 				isBold ? "<w:b/><w:bCs/>" : "",
 				isItalic ? "<w:i/><w:iCs/>" : "",
 				opts.color ? `<w:color w:val="${opts.color}"/>` : "",
@@ -110,7 +112,7 @@ function buildBodyParagraphsXml(input: PolicyDocxInput): string {
 	blocks.push(
 		`<w:p><w:pPr><w:keepNext/><w:spacing w:before="120" w:after="200" w:line="300" w:lineRule="auto"/><w:ind w:firstLine="0" w:firstLineChars="0"/><w:jc w:val="center"/></w:pPr>${renderRunsXml(
 			[{ text: input.title.trim() }],
-			{ szHalfPts: 30, bold: true, font: "SimSun" },
+			{ szHalfPts: 30, bold: true },
 		)}</w:p>`,
 	);
 
@@ -118,7 +120,7 @@ function buildBodyParagraphsXml(input: PolicyDocxInput): string {
 		blocks.push(
 			`<w:p><w:pPr><w:keepNext/><w:spacing w:before="0" w:after="200" w:line="300" w:lineRule="auto"/><w:ind w:firstLine="0" w:firstLineChars="0"/><w:jc w:val="center"/></w:pPr>${renderRunsXml(
 				[{ text: input.subtitle.trim() }],
-				{ szHalfPts: 20, font: "SimSun", color: "555555" },
+				{ szHalfPts: 20, color: "555555" },
 			)}</w:p>`,
 		);
 	}
@@ -134,7 +136,6 @@ function buildBodyParagraphsXml(input: PolicyDocxInput): string {
 		blocks.push(
 			`<w:p><w:pPr><w:spacing w:before="0" w:after="100" w:line="300" w:lineRule="auto"/><w:ind w:firstLineChars="200" w:firstLine="420"/></w:pPr>${renderRunsXml(
 				parseInlineRuns(joined),
-				{ szHalfPts: 21, font: "SimSun" },
 			)}</w:p>`,
 		);
 	};
@@ -158,7 +159,7 @@ function buildBodyParagraphsXml(input: PolicyDocxInput): string {
 			blocks.push(
 				`<w:p><w:pPr><w:keepNext/><w:spacing w:before="180" w:after="100" w:line="300" w:lineRule="auto"/><w:ind w:firstLineChars="200" w:firstLine="420"/></w:pPr>${renderRunsXml(
 					parseInlineRuns(headingText),
-					{ szHalfPts: sz, bold: true, font: "SimSun" },
+					{ szHalfPts: sz, bold: true },
 				)}</w:p>`,
 			);
 			continue;
@@ -170,7 +171,6 @@ function buildBodyParagraphsXml(input: PolicyDocxInput): string {
 			blocks.push(
 				`<w:p><w:pPr><w:spacing w:before="0" w:after="80" w:line="300" w:lineRule="auto"/><w:ind w:firstLineChars="200" w:firstLine="420"/></w:pPr>${renderRunsXml(
 					parseInlineRuns(bulletMatch[1].trim()),
-					{ szHalfPts: 21, font: "SimSun" },
 				)}</w:p>`,
 			);
 			continue;
@@ -184,7 +184,6 @@ function buildBodyParagraphsXml(input: PolicyDocxInput): string {
 			blocks.push(
 				`<w:p><w:pPr><w:spacing w:before="0" w:after="80" w:line="300" w:lineRule="auto"/><w:ind w:firstLineChars="200" w:firstLine="420"/></w:pPr>${renderRunsXml(
 					parseInlineRuns(trimmed),
-					{ szHalfPts: 21, font: "SimSun" },
 				)}</w:p>`,
 			);
 			continue;
@@ -236,7 +235,7 @@ function buildStylesXml(): string {
 		'<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">',
 		"<w:docDefaults>",
 		"<w:rPrDefault><w:rPr>",
-		'<w:rFonts w:ascii="SimSun" w:hAnsi="SimSun" w:eastAsia="SimSun" w:cs="SimSun"/>',
+		POLICY_FONTS_XML,
 		'<w:sz w:val="21"/><w:szCs w:val="21"/>',
 		'<w:lang w:val="en-US" w:eastAsia="zh-CN"/>',
 		"</w:rPr></w:rPrDefault>",
@@ -248,7 +247,7 @@ function buildStylesXml(): string {
 		'<w:style w:type="paragraph" w:default="1" w:styleId="Normal">',
 		'<w:name w:val="Normal"/>',
 		'<w:pPr><w:spacing w:line="300" w:lineRule="auto"/><w:ind w:firstLineChars="200" w:firstLine="420"/></w:pPr>',
-		'<w:rPr><w:rFonts w:ascii="SimSun" w:hAnsi="SimSun" w:eastAsia="SimSun" w:cs="SimSun"/><w:sz w:val="21"/><w:szCs w:val="21"/></w:rPr>',
+		`<w:rPr>${POLICY_FONTS_XML}<w:sz w:val="21"/><w:szCs w:val="21"/></w:rPr>`,
 		"</w:style>",
 		"</w:styles>",
 	].join("");
@@ -371,7 +370,7 @@ export function buildZipBuffer(entries: readonly ZipEntry[], date = new Date()):
 /**
  * 免 Python 纯 Node 生成中文国策规范 .docx：
  * - 标题居中 15pt
- * - 正文宋体 SimSun 10.5pt（五号）、首行缩进 2 字符（firstLineChars="200"）、1.25 倍行距（line="300"）
+ * - 正文思源宋体 10.5pt（五号）、首行缩进 2 字符（firstLineChars="200"）、1.25 倍行距（line="300"）
  * - docProps/core.xml creator 默认为空字符串，可由 author 参数指定
  */
 export function buildPolicyDocx(input: PolicyDocxInput): Buffer {

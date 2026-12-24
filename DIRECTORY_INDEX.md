@@ -1,6 +1,6 @@
 # 司命（Siming）全仓目录索引
 
-> 目标版本：**`v0.5.2`**｜公开仓库：`https://github.com/anyu0804/siming-wenyou`｜整理与维护：**安钰**（基于 [`Jaxton07/percho`](https://github.com/Jaxton07/percho) MIT 开源底座深度定制）
+> 目标版本：**`v0.5.3`**｜公开仓库：`https://github.com/anyu0804/siming-wenyou`｜整理与维护：**安钰**（基于 [`Jaxton07/percho`](https://github.com/Jaxton07/percho) MIT 开源底座深度定制）
 >
 > 本文件提供全仓库的权威目录映射、四大核心工程包源码索引、发布与云端防锁死工具链清单，以及文游世界存档（Vault）的标准目录结构。如需按研发专题与底座子系统深入定位，请配合阅读 [docs/INDEX.md](docs/INDEX.md) 与 [ACCEPTANCE.md](ACCEPTANCE.md)。
 
@@ -93,7 +93,7 @@ packages/
 | [packages/backend/src/wenyou/world-state.ts](packages/backend/src/wenyou/world-state.ts) | **结构化世界真相源与确定性结算引擎**：维护 `world-state.json`（纪年/多历法/时钟/实体硬数值/禁用词约束/公式），零 `eval` 递归下降公式求值器、边界裁剪并自动落盘结构化 `rolling-ledger.json` |
 | [packages/backend/src/wenyou/world-lint.ts](packages/backend/src/wenyou/world-lint.ts) | **0-Token 世界观一致性体检引擎（World Lint）**：检测禁用概念残留、中/阿数字多历法换算矛盾、出生年↔年龄、指标与时钟上下界、跨文件硬数值漂移及消亡实体残留 |
 | [packages/backend/src/wenyou/vault-paths.ts](packages/backend/src/wenyou/vault-paths.ts) | **工作区路径护栏与 Frontmatter 解析**：工作区相对路径规范化、`realpath` 防路径穿越校验、`private/` 与原始群聊路径识别及 Markdown Frontmatter 解析 |
-| [packages/backend/src/wenyou/docx-builder.ts](packages/backend/src/wenyou/docx-builder.ts) | **纯手写宋体风国策 `.docx` 生成器**：零外部依赖纯 TypeScript 实现 CRC32/ZIP 与 OpenXML 文档组装，输出居中标题、宋体自然段与原生编号的 `.docx` 书案（支持可选 `author` 参数，默认留空） |
+| [packages/backend/src/wenyou/docx-builder.ts](packages/backend/src/wenyou/docx-builder.ts) | **纯手写思源宋体风国策 `.docx` 生成器**：零外部依赖纯 TypeScript 实现 CRC32/ZIP 与 OpenXML 文档组装，输出居中标题、思源宋体自然段与原生编号的 `.docx` 书案（支持可选 `author` 参数，默认留空） |
 | [packages/backend/src/wenyou/map-state.ts](packages/backend/src/wenyou/map-state.ts) | **FMG `.map` 与沙盘工程解析器**：兼容含多行内嵌 `<svg>` 与高程行的标准 FMG `.map` 及 `wenyou-project` 工程快照，解析政权/城池/地形/编制兵力（识别 `scope === "inclusive"` 与 `parentUnitId` 防双倍累加）并支持双期地图差异对比 |
 | [packages/backend/src/wenyou/ntqq-sync.ts](packages/backend/src/wenyou/ntqq-sync.ts) | **本机 NTQQ 同步调度器**：跨平台探测 Python 与只读 VFS 脚本（子进程强制注入 `PYTHONUTF8=1` / `PYTHONIOENCODING=utf-8` 消除中文路径乱码），管理密钥提取/导入、群列表查询与按群增量拉取 |
 | [packages/backend/src/wenyou/qq-ingest.ts](packages/backend/src/wenyou/qq-ingest.ts) | **群聊离线解析与 L0 证据入库**：解析 `.txt` / `.json` 聊天记录及 VFS 结构化消息，执行发送者归一化、去重指纹计算、双游标（`lastIngestedSourceId` / `lastReportedSourceId`）维护与 `.wenyou/evidence.jsonl` 原子落盘 |
@@ -104,7 +104,7 @@ packages/
 | --- | --- |
 | [packages/backend/test/wenyou-service.test.ts](packages/backend/test/wenyou-service.test.ts) | Vault 概览、L0/L1/L2 记忆读写、国策落盘与设定/编年史读取 |
 | [packages/backend/test/wenyou-extension.test.ts](packages/backend/test/wenyou-extension.test.ts) | `wenyou_*` 工具注册与调用、直接读写放行与系统上下文注入 |
-| [packages/backend/test/wenyou-docx.test.ts](packages/backend/test/wenyou-docx.test.ts) | OpenXML ZIP 结构、宋体自然段与原生编号、默认空作者及可选 `author` 元数据验证 |
+| [packages/backend/test/wenyou-docx.test.ts](packages/backend/test/wenyou-docx.test.ts) | OpenXML ZIP 结构、思源宋体自然段与原生编号、默认空作者及可选 `author` 元数据验证 |
 | [packages/backend/test/wenyou-map-state.test.ts](packages/backend/test/wenyou-map-state.test.ts) | 多行 SVG FMG `.map` 解析、编制兵力防双算与双期态势对比 |
 | [packages/backend/test/wenyou-ntqq-sync.test.ts](packages/backend/test/wenyou-ntqq-sync.test.ts) | NTQQ INI 解码、群绑定配置、Python 探测与 UTF-8 子进程环境回归 |
 | [packages/backend/test/wenyou-demo-fixture.test.ts](packages/backend/test/wenyou-demo-fixture.test.ts) | 开箱演示战役 `fixtures/demo-campaign/` 完整性、读写联调与 `World Lint` 0 报错校验 |
@@ -134,7 +134,7 @@ packages/
 | --- | --- |
 | [packages/desktop/src/renderer/src/components/wenyou/WenyouCanvas.tsx](packages/desktop/src/renderer/src/components/wenyou/WenyouCanvas.tsx) | 文游工作台主画布，支持案头为主和对话为主两种布局，同步局势书、国策书案、地图沙盘与设定档案 |
 | [packages/desktop/src/renderer/src/components/wenyou/BriefingPanel.tsx](packages/desktop/src/renderer/src/components/wenyou/BriefingPanel.tsx) | 三段式 L1 局势简报与跨群滚动台账面板：区分已定案裁定与 `[未定案草案]`，支持一键追溯原文证据 |
-| [packages/desktop/src/renderer/src/components/wenyou/PolicyDeskPanel.tsx](packages/desktop/src/renderer/src/components/wenyou/PolicyDeskPanel.tsx) | 国策书案工坊：已归档国策的宋体纸面只读预览、`.docx` 另存为与一键唤起 Agent 起草本轮国策 |
+| [packages/desktop/src/renderer/src/components/wenyou/PolicyDeskPanel.tsx](packages/desktop/src/renderer/src/components/wenyou/PolicyDeskPanel.tsx) | 国策书案工坊：已归档国策的思源宋体纸面只读预览、`.docx` 另存为与一键唤起 Agent 起草本轮国策 |
 | [packages/desktop/src/renderer/src/components/wenyou/ProposalsExportPanel.tsx](packages/desktop/src/renderer/src/components/wenyou/ProposalsExportPanel.tsx) | **设定、核心状态与体检面板（Tab 4）**：只读浏览 `01-设定与国力实册/` 与 `04-编年史与条约/`，展示 `world-state.json` 纪年/时钟/硬数值速览，并提供 0-Token 一键「世界观体检（World Lint）」与修复唤起 |
 | [packages/desktop/src/renderer/src/components/wenyou/AtlasComparePanel.tsx](packages/desktop/src/renderer/src/components/wenyou/AtlasComparePanel.tsx) | 沙盘与图集面板：以 `?workspace=<cwd>` 物理隔离嵌入内置 Pixi 沙盘、双向同步 `sync_context` 与工程存档，并提供双期态势图单图/双屏/卷帘对比 |
 | [packages/desktop/src/renderer/src/components/wenyou/SourceContextDrawer.tsx](packages/desktop/src/renderer/src/components/wenyou/SourceContextDrawer.tsx) | L0 群聊原始证据溯源抽屉：定位 GM 裁定、掷骰记录与发言前后文 |
@@ -156,7 +156,7 @@ packages/
 | [packages/desktop/resources/ntqq-vfs/wenyou_read.py](packages/desktop/resources/ntqq-vfs/wenyou_read.py) | NTQQ 明文协议读取器：兼容双号段 `rowid` 损坏降级扫描、识别 `40027`/`40030=0` 本机发言并过滤系统灰条 |
 | [packages/desktop/resources/ntqq-vfs/wenyou_ntqq_bridge.py](packages/desktop/resources/ntqq-vfs/wenyou_ntqq_bridge.py) | 供后端调用的 VFS CLI 桥接器（`list-groups` / `pull-messages` 输出结构化 UTF-8 JSON） |
 | [packages/desktop/resources/ntqq-vfs/qq_dump_db.exe](packages/desktop/resources/ntqq-vfs/qq_dump_db.exe) | Windows 专属 NTQQ 密钥提取辅助程序（macOS / Linux 打包清单自动过滤排除） |
-| [packages/desktop/resources/wenyou-skills/wenyou-handwritten-policy/SKILL.md](packages/desktop/resources/wenyou-skills/wenyou-handwritten-policy/SKILL.md) | 随包技能：自然段宋体国策书案写作引导 |
+| [packages/desktop/resources/wenyou-skills/wenyou-handwritten-policy/SKILL.md](packages/desktop/resources/wenyou-skills/wenyou-handwritten-policy/SKILL.md) | 随包技能：自然段思源宋体国策书案写作引导 |
 | [packages/desktop/resources/wenyou-skills/wenyou-situation-memory/SKILL.md](packages/desktop/resources/wenyou-skills/wenyou-situation-memory/SKILL.md) | 随包技能：多群防重报采集与 L0/L1/L2 三层局势记忆维护指南 |
 | [packages/desktop/resources/wenyou-skills/wenyou-worldbuilding/SKILL.md](packages/desktop/resources/wenyou-skills/wenyou-worldbuilding/SKILL.md) | 随包技能：世界观生成、单一真相源 `world-state.json`、确定性公式结算与 `World Lint` 质检指引 |
 | [packages/desktop/scripts/after-pack.cjs](packages/desktop/scripts/after-pack.cjs) | 打包后钩子：裁剪 `locales/` 仅保留 `zh-CN.pak` 与 `en-US.pak` 回退语言包 |
@@ -235,7 +235,7 @@ packages/
 ├── 00-群聊收集/               # 离线导出的 QQ 群聊 .txt / .json 原始投放区
 ├── 01-设定与国力实册/          # [L2 档案] 各国国力实册、设定与人物档案
 ├── 02-局势简报与台账/          # [L1 记忆] 三段式局势简报（briefings/）与跨群滚动台账（rolling-ledger.json）
-├── 03-国策与文书/              # 自然段国策 .md 与原生编号宋体 .docx 书案
+├── 03-国策与文书/              # 自然段国策 .md 与原生编号思源宋体 .docx 书案
 ├── 04-编年史与条约/            # [L2 档案] 大事编年史与正式条约文本
 ├── 05-沙盘与图集/              # 态势图（SVG/PNG）、FMG .map 与沙盘工程快照（active-sandbox.json）
 ├── private/                  # 本地私有笔记与工作草稿
@@ -249,7 +249,7 @@ packages/
 | `00-群聊收集/` | 原始导入区 | 存放手动导入的 `.txt` / `.json` 聊天记录供 `wenyou_pull_qq` 离线解析 | 允许工作区内图片资源（仅限图片白名单扩展名） |
 | `01-设定与国力实册/` | **L2 设定实册** | Agent 可直接读写维护，工作台「设定与编年史」页签提供只读速览 | 允许工作区内图片资源 |
 | `02-局势简报与台账/` | **L1 局势** | 经 `wenyou_publish_briefing` 落盘三段式简报与滚动台账（未定案草案标 `[未定案草案]`） | 不适用 |
-| `03-国策与文书/` | 国策产物 | 经 `wenyou_write_policy_docx` 生成 `.md` + 宋体 `.docx` 书案，国策书案页签提供宋体预览与另存为 | 不适用（导出走主进程 `.docx` 对话框校验） |
+| `03-国策与文书/` | 国策产物 | 经 `wenyou_write_policy_docx` 生成 `.md` + 思源宋体 `.docx` 书案，国策书案页签提供思源宋体预览与另存为 | 不适用（导出走主进程 `.docx` 对话框校验） |
 | `04-编年史与条约/` | **L2 编年史** | Agent 可直接读写维护，工作台「设定与编年史」页签提供只读速览 | 不适用 |
 | `05-沙盘与图集/` | 沙盘与图集 | 通过沙盘桥接或地图快照工具原子保存 `active-sandbox.json` 与态势图 | **白名单放行**（校验工作区边界与图片 MIME） |
 | `private/` | 私有笔记区 | 本地私有草稿与备注，工作区文件由用户自主管理 | **硬拒绝（403）** |

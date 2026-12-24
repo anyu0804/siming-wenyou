@@ -8,7 +8,7 @@
    - `Access-Control-Allow-Origin` 仅放行 `wenyou-sandbox://app`、`file://`、`app://` 以及本机回环/私有局域网 `http:` / `https:` 源（RFC1918 / `169.254.x` / `*.local`），明确拒绝公网域名；CSP `frame-src` 放行 `'self' wenyou-sandbox: http: https:`。
 2. **文游工具链路、国策 `.docx` 与路径护栏**（`packages/backend/src/wenyou/extension.ts` + `service.ts` + `vault-paths.ts`）：
    - Agent 可直接读写维护工作区内的 `01-设定与国力实册/`、`03-国策与文书/`、`04-编年史与条约/` 与 `manifest.json`，不设拦截钩子阻断常规工具调用；
-   - `wenyou_write_policy_docx` 直接生成标准宋体自然段 `.md` + `.docx` 书案（文档作者默认留空，按需透传可选 `author` 参数），严格校验清洗 `serialNo` 并通过 `vault-paths.ts` 核验工作区路径边界；
+   - `wenyou_write_policy_docx` 直接生成思源宋体自然段 `.md` + `.docx` 书案（文档作者默认留空，按需透传可选 `author` 参数），严格校验清洗 `serialNo` 并通过 `vault-paths.ts` 核验工作区路径边界；
    - `ntqq-sync.ts` 子进程注入 `PYTHONUTF8=1` / `PYTHONIOENCODING=utf-8`，中文用户名或中文解压路径下 `detectPythonExecutable` 零乱码；`wenyou_read.py` 与 `wenyou_vfs_sync.py` 兼容双号段 `rowid`、本人发言 `40030=0`（`40003=0`）并过滤 `40030=0 & 40033=0` 系统灰条。
 
 ## 2. 桌面端跨世界隔离、图片入沙盘与双向同步验收

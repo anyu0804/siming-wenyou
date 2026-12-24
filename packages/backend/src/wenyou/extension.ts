@@ -194,7 +194,7 @@ const writePolicyDocxParams = Type.Object({
 	title: Type.String({ minLength: 1, description: "国策或文书标题，如「景平六年春北周整军理财疏」" }),
 	content: Type.String({
 		minLength: 20,
-		description: "国策正文（推荐采用清晰平实的自然段或一级编号条陈，直接落盘为 .md 与规范宋体 .docx）",
+		description: "国策正文（推荐采用清晰平实的自然段或一级编号条陈，直接落盘为 .md 与思源宋体 .docx）",
 	}),
 	actor: Type.Optional(Type.String({ description: "上疏/执行阵营或国家名" })),
 	turnLabel: Type.Optional(Type.String({ description: "所属轮次/年代" })),
@@ -964,7 +964,7 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 					label: "生成国策 DOCX",
 					annotations: { readOnlyHint: false },
 					description:
-						"将国策正文写入 03-国策与文书/*.md 并生成规范宋体 .docx 文书，同时刷新右侧「国策书案」面板。",
+						"将国策正文写入 03-国策与文书/*.md 并生成思源宋体 .docx 文书，同时刷新右侧「国策书案」面板。",
 					promptSnippet: "wenyou_write_policy_docx({title, content, actor?, turnLabel?, serialNo?, author?})",
 					parameters: writePolicyDocxParams,
 					execute: async (_id, params, _sig, _upd, ctx) => {
@@ -996,7 +996,7 @@ export function makeWenyouExtension(options: WenyouExtensionOptions): InlineExte
 							content: [
 								{
 									type: "text",
-									text: `国策文书已写出：\n- Markdown：${res.artifact.markdownPath}\n- Word 文书：${res.artifact.docxPath}（宋体五号 10.5pt、首行缩进 2 字符、1.25 倍行距、居中 15pt 标题）\n右侧「国策书案」画布已自动更新。`,
+									text: `国策文书已写出：\n- Markdown：${res.artifact.markdownPath}\n- Word 文书：${res.artifact.docxPath}（思源宋体五号 10.5pt、首行缩进 2 字符、1.25 倍行距、居中 15pt 标题）\n右侧「国策书案」画布已自动更新。`,
 								},
 							],
 							details: {

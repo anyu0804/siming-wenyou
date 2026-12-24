@@ -23,7 +23,7 @@ export const WENYOU_QUICK_CARDS: QuickPromptCard[] = [
 		desc: "对照国力实册，起草军政与外交安排",
 		tab: "policy-desk",
 		prompt:
-			"请调用 wenyou_read_memory 读取最新局势书与 01-设定与国力实册/ 的真实国力底账，为我起草本轮国策并通过 wenyou_write_policy_docx 生成宋体排版 Word (.docx) 文书。全文采用自然段叙事，聚焦核心军政与外交举措。",
+			"请调用 wenyou_read_memory 读取最新局势书与 01-设定与国力实册/ 的真实国力底账，为我起草本轮国策并通过 wenyou_write_policy_docx 生成思源宋体排版 Word (.docx) 文书。全文采用自然段叙事，聚焦核心军政与外交举措。",
 	},
 	{
 		id: "intel",

@@ -88,12 +88,14 @@ describe("纯 Node 原生 .docx 生成器", () => {
 		expect(appProps).toContain("<Application>司命</Application>");
 
 		const styles = entries.get("word/styles.xml")!;
-		expect(styles).toContain('w:eastAsia="SimSun"');
+		expect(styles).toContain('w:eastAsia="Source Han Serif SC"');
 		expect(styles).toContain('w:sz w:val="21"');
 		expect(styles).toContain('w:firstLineChars="200"');
 		expect(styles).toContain('w:line="300"');
 
 		const doc = entries.get("word/document.xml")!;
+		expect(doc).toContain('w:eastAsia="Source Han Serif SC"');
+		expect(styles + doc).not.toContain("SimSun");
 		// 居中 15pt (30 half-points) 标题
 		expect(doc).toContain('<w:jc w:val="center"/>');
 		expect(doc).toContain('<w:sz w:val="30"/>');

@@ -169,7 +169,7 @@ export const DRAFT_POLICY_PROMPT = [
 	"请读取最新局势书与设定及国力实册，为我起草本轮玩家行动。",
 	"默认用现代白话、客观的第三人称写自然段或简短条目，以阵营或机构为主语；只有玩家明确指定时，才用文言、奏疏体或第一人称。",
 	"区分已裁定事实和拟采取的行动，不把回合号、考古分期或地图编号写成角色已知的设定，不替玩家新增立场、行动或结果。",
-	"定稿后通过 wenyou_write_policy_docx 生成宋体排版 Word (.docx) 文档。",
+	"定稿后通过 wenyou_write_policy_docx 生成思源宋体排版 Word (.docx) 文档。",
 ].join("");
 
 /** Tab 2 — 国策书案 (.docx) 只读纸面预览面板 */
@@ -281,7 +281,7 @@ export function PolicyDeskPanel() {
 							disabled={exporting || !currentPolicy.docxPath}
 							onClick={() => void handleExportDocx()}
 							className="wy-primary"
-							title={currentPolicy.docxPath ? "另存为宋体排版的 Word 文档" : "这份国策还未生成 Word 文档"}
+							title={currentPolicy.docxPath ? "另存为 Word 文档" : "这份国策还未生成 Word 文档"}
 						>
 							{exporting ? "导出中…" : "另存为 Word"}
 						</button>
@@ -303,12 +303,12 @@ export function PolicyDeskPanel() {
 						</div>
 
 						{/* 模拟公文纸面排版预览（单层容器，浅深双主题舒适阅读） */}
-						<article className="select-text rounded-xl border border-border bg-surface px-7 py-7 shadow-soft">
+						<article
+							className="select-text rounded-xl border border-border bg-surface px-7 py-7 shadow-soft"
+							style={{ fontFamily: '"Source Han Serif SC", "思源宋体", "Noto Serif CJK SC", "Noto Serif SC", serif' }}
+						>
 							<header className="border-b border-border pb-4 text-center">
-								<h2
-									className="text-ui-18 font-semibold tracking-wide text-ink"
-									style={{ fontFamily: '"Songti SC", "SimSun", "Noto Serif SC", Georgia, serif' }}
-								>
+								<h2 className="text-ui-18 font-semibold tracking-wide text-ink">
 									{renderPolicyInlineRichText(parsed.heading || currentPolicy.title)}
 								</h2>
 								<p className="mt-2 text-ui-11 text-ink-dim">
@@ -322,10 +322,7 @@ export function PolicyDeskPanel() {
 										.join(" · ")}
 								</p>
 							</header>
-							<div
-								className="mt-5 space-y-3.5 text-ui-14 leading-[1.9] text-ink"
-								style={{ fontFamily: '"Songti SC", "SimSun", "Noto Serif SC", Georgia, serif' }}
-							>
+							<div className="mt-5 space-y-3.5 text-ui-14 leading-[1.9] text-ink">
 								{parsed.blocks.map((block) => {
 									if (block.kind === "subheading") {
 										return (
@@ -355,7 +352,7 @@ export function PolicyDeskPanel() {
 					<div className="flex flex-col items-center justify-center gap-3 py-14 text-center">
 						<p className="text-ui-14 font-medium text-ink">尚无国策文书</p>
 						<p className="max-w-sm text-ui-12 leading-relaxed text-ink-dim">
-							让司命对照局势书和国力实册起草本轮国策，定稿后生成宋体排版的 Word 文书。
+							让司命对照局势书和国力实册起草本轮国策，定稿后生成思源宋体排版的 Word 文书。
 						</p>
 						<div className="mt-1 flex items-center gap-2">
 							<button type="button" onClick={handleDraftPrompt} className="wy-primary">

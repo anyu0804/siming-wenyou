@@ -81,7 +81,7 @@ flowchart LR
   - 注册 8 个文游专职工具：`wenyou_init_campaign`、`wenyou_pull_qq`、`wenyou_lookup_source`、`wenyou_read_memory`、`wenyou_publish_briefing`、`wenyou_write_policy_docx`、`wenyou_open_maps`、`wenyou_inspect_map`。
   - 工作区路径边界由 `packages/backend/src/wenyou/vault-paths.ts` 统一保护（规范化与 `realpath` 防路径穿越），不设阻断 Agent 正常读写工作区文件的 `tool_call` 拦截钩子。
 - **随包文游技能（`packages/desktop/resources/wenyou-skills/`）**：
-  - `wenyou-handwritten-policy/SKILL.md`：自然段宋体国策书案软性写作引导。
+  - `wenyou-handwritten-policy/SKILL.md`：自然段思源宋体国策书案软性写作引导。
   - `wenyou-situation-memory/SKILL.md`：多群防重报采集与 L0/L1/L2 三层局势记忆维护指南。
 
 ---
@@ -109,7 +109,7 @@ flowchart LR
 ### 4.2 右侧画布四大核心页签
 
 1. **Tab 1 — 局势简报（`BriefingPanel.tsx` + `SourceContextDrawer.tsx`）**：展示三段式 L1 局势简报与跨群滚动台账，点击 `[sourceId]` 展开 L0 原群聊上下文溯源抽屉（支持 ±30 / ±100 / ±300 / ±1000 及首尾翻页）。
-2. **Tab 2 — 国策书案（`PolicyDeskPanel.tsx`）**：以宋体纸面样式只读预览 `03-国策与文书/` 中已归档国策，支持 `.docx` 另存为、打开所在文件夹及一键向聊天框派发起草指令。
+2. **Tab 2 — 国策书案（`PolicyDeskPanel.tsx`）**：以思源宋体纸面样式只读预览 `03-国策与文书/` 中已归档国策，支持 `.docx` 另存为、打开所在文件夹及一键向聊天框派发起草指令。
 3. **Tab 3 — 沙盘与图集（`AtlasComparePanel.tsx`）**：通过 `wenyou-sandbox://`（或开发态 `http(s)://` 地址）与 `?workspace=<cwd>` 隔离参数挂载内置 Pixi 沙盘，双向同步工程存档，并提供基于 `wenyou-asset://vault` 协议的高清双期态势图单图/双屏/卷帘缩放对比。
 4. **Tab 4 — 设定与编年史（`ProposalsExportPanel.tsx`）**：纯只读浏览 `01-设定与国力实册/` 与 `04-编年史与条约/` 文档目录与正文内容。
 

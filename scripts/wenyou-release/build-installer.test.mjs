@@ -487,7 +487,7 @@ describe("formatReleaseNotes, formatMacReleaseNotes, formatLinuxReleaseNotes, an
 		assert.ok(body.includes("局势书里的上标数字"));
 		assert.ok(body.includes("首次调用模型时再按提示接入"));
 		assert.equal(body.includes("首次打开两步配置"), false);
-		assert.ok(body.includes("宋体"));
+		assert.ok(body.includes("思源宋体"));
 		assert.ok(body.includes(".docx"));
 		assert.ok(body.includes("设定与编年史"));
 		assert.equal(body.includes("正史提案门禁"), false);
@@ -549,7 +549,7 @@ describe("formatReleaseNotes, formatMacReleaseNotes, formatLinuxReleaseNotes, an
 		assert.ok(body.includes("局势书里的上标数字"));
 		assert.ok(body.includes("首次调用模型时再按提示接入"));
 		assert.equal(body.includes("首次打开两步配置"), false);
-		assert.ok(body.includes("宋体"));
+		assert.ok(body.includes("思源宋体"));
 		assert.ok(body.includes(".docx"));
 		assert.ok(body.includes("设定与编年史"));
 		assert.equal(body.includes("正史提案门禁"), false);

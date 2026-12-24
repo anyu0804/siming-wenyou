@@ -119,6 +119,10 @@ nav.tabs button {
 }
 nav.tabs button[aria-selected="true"] { color: var(--accent); font-weight: 600; }
 nav.tabs .glyph { font-size: 17px; line-height: 1; }
+.policy {
+	--serif: "Source Han Serif SC", "思源宋体", "Noto Serif CJK SC", "Noto Serif SC", serif;
+	font-family: var(--serif);
+}
 .doc {
 	font-family: var(--serif); font-size: 16px; line-height: 1.85; color: var(--ink);
 	white-space: pre-wrap; word-break: break-word;
@@ -399,7 +403,7 @@ const MOBILE_JS = `
 		panel.appendChild(make("h2", null, "国策书案（" + policies.length + "）"));
 		if (!policies.length) panel.appendChild(make("p", "empty", "还没有国策文书。"));
 		policies.forEach(function (policy) {
-			var card = make("section", "card");
+			var card = make("section", "card policy");
 			card.appendChild(make("h2", null, policy.serialNo + " · " + policy.title));
 			card.appendChild(make("p", "hint", [policy.actor, policy.turnLabel, policy.createdAt].filter(Boolean).join(" · ")));
 			var body = make("div", "doc", policy.content || "");

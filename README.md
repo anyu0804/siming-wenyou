@@ -11,7 +11,7 @@
   <a href="https://github.com/anyu0804/siming-wenyou/releases"><img src="https://img.shields.io/github/v/release/anyu0804/siming-wenyou?style=flat-square" alt="Release"></a>
   <a href="https://github.com/anyu0804/siming-wenyou/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/siming-wenyou/ci.yml?label=CI&style=flat-square" alt="CI"></a>
   <a href="https://github.com/anyu0804/siming-wenyou/actions/workflows/wenyou-release.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/siming-wenyou/wenyou-release.yml?label=Release%20Build&style=flat-square" alt="Release Build"></a>
-  <img src="https://img.shields.io/badge/version-v0.5.2-C83E37?style=flat-square" alt="Version v0.5.2">
+  <img src="https://img.shields.io/badge/version-v0.5.3-C83E37?style=flat-square" alt="Version v0.5.3">
   <img src="https://img.shields.io/badge/node-%3E%3D22.19-339933?logo=nodedotjs&style=flat-square" alt="Node >=22.19">
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue?style=flat-square" alt="Windows | macOS | Linux">
 </p>
@@ -30,6 +30,10 @@ Forty turns in, nobody remembers which policy took effect or which battle report
 Siming keeps each campaign as local files. The setting dossier, the map state and the policy documents all live in one world folder. When you see a key fact, click its source and you're back at the original chat message.
 
 Website (Chinese): <https://anyu0804.cv/>
+
+## 0.5.3 · Source Han Serif for policies
+
+The policy preview and newly generated Word documents now use Source Han Serif SC (思源宋体). Install the font on the device you use for reading. Existing files retain their formatting.
 
 ## 0.5.2 · Campaign desk layout and map view
 
@@ -57,7 +61,7 @@ The map works without internet. Import an Azgaar `.map` file, or lay a hex grid 
 
 ### Policy desk
 
-Draft policies in plain paragraphs, preview them on a paper-style page, and export a numbered Songti Word document (`.docx`).
+Draft policies in plain paragraphs, preview them on a paper-style page, and export a Word document (`.docx`) in Source Han Serif SC.
 
 ### Bring your own model
 
