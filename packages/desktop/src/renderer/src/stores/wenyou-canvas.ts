@@ -210,6 +210,8 @@ interface WenyouCanvasState {
 	pixiUrl: string;
 
 	// Tab 4: 设定与编年史 / 核心状态 / 世界观体检
+	pendingCanonDoc: { cwd: string; relPath: string } | null;
+	openCanonDoc: (relPath: string) => void;
 	worldLintReport: WorldLintReport | null;
 	worldLintScope: WorldLintScope;
 	lintingWorld: boolean;
@@ -306,6 +308,7 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 	syncViewport: true,
 	pixiUrl: readStoredPixiUrl(),
 
+	pendingCanonDoc: null,
 	worldLintReport: null,
 	worldLintScope: "all",
 	lintingWorld: false,
@@ -353,7 +356,17 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 		}
 	},
 
-	setActiveTab: (activeTab) => set({ activeTab, searchModeOpen: false }),
+	setActiveTab: (activeTab) => set({ activeTab, searchModeOpen: false, pendingCanonDoc: null }),
+
+	openCanonDoc: (relPath) => {
+		const cwd = get().cwd;
+		if (!cwd || !relPath.trim()) return;
+		set({
+			activeTab: "archive-export",
+			searchModeOpen: false,
+			pendingCanonDoc: { cwd, relPath },
+		});
+	},
 
 	openSearch: (query) => {
 		const wasOpen = get().open;
@@ -361,6 +374,7 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 			open: true,
 			unreadCount: 0,
 			searchModeOpen: true,
+			pendingCanonDoc: null,
 			searchInitialQuery: query ?? "",
 		});
 		if (!wasOpen && get().cwd) {
@@ -467,6 +481,7 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 			sourceDrawer: EMPTY_SOURCE_DRAWER,
 			lastPullSummary: null,
 			pullingQq: false,
+			pendingCanonDoc: null,
 			worldLintReport: null,
 			worldLintScope: "all",
 			lintingWorld: false,
@@ -746,21 +761,26 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 	},
 
 	handleCanvasEvent: (event) => {
-		const state = get();
+		const previous = get();
 		const activeSessionId = useSessionsStore.getState().activeSessionId;
-		const matchesCwd = Boolean(state.cwd) && sameDirectoryPath(state.cwd, event.cwd);
+		const matchesCwd = Boolean(previous.cwd) && sameDirectoryPath(previous.cwd, event.cwd);
 		const matchesSession =
 			Boolean(event.sessionId) && Boolean(activeSessionId) && event.sessionId === activeSessionId;
 		if (!matchesCwd && !matchesSession) return;
 
-		const targetCwd = matchesCwd && state.cwd ? state.cwd : event.cwd;
+		const targetCwd = matchesCwd && previous.cwd ? previous.cwd : event.cwd;
 
 		if (event.kind === "workspace_changed") {
-			if (state.cwd && sameDirectoryPath(state.cwd, event.cwd)) {
-				void get().refreshOverview(state.cwd, { silent: true });
+			if (previous.cwd && sameDirectoryPath(previous.cwd, event.cwd)) {
+				void get().refreshOverview(previous.cwd, { silent: true });
 			}
 			return;
 		}
+
+		// 当前会话可能在会话路由先于画布同步时发来新世界事件。
+		// 必须先清除旧世界的概览、引用和选中项，不能直接把 cwd 改掉。
+		if (!matchesCwd) void get().syncActiveCwd(targetCwd);
+		const state = get();
 
 		// Agent 主动触达画布核心动作：自动展开右侧画布、切 Tab、聚焦产物并刷新
 		switch (event.kind) {

@@ -97,13 +97,15 @@ export function WenyouSearchPanel() {
 	const setBriefingSubView = useWenyouCanvasStore((s) => s.setBriefingSubView);
 	const setSelectedBriefingId = useWenyouCanvasStore((s) => s.setSelectedBriefingId);
 	const setSelectedPolicyId = useWenyouCanvasStore((s) => s.setSelectedPolicyId);
+	const openCanonDoc = useWenyouCanvasStore((s) => s.openCanonDoc);
 	const openSourceContext = useWenyouCanvasStore((s) => s.openSourceContext);
 
 	const [query, setQuery] = useState(searchInitialQuery);
 	const [scope, setScope] = useState<WenyouSearchScope>("all");
 	const [excludeNoise, setExcludeNoise] = useState(true);
 
-	const [localStats, setLocalStats] = useState<WenyouLocalWorldStats | null>(null);
+	const [statsData, setStatsData] = useState<{ cwd: string; stats: WenyouLocalWorldStats } | null>(null);
+	const localStats = statsData?.cwd === cwd ? statsData.stats : null;
 	const [loadingStats, setLoadingStats] = useState(false);
 	const [statsError, setStatsError] = useState<string | null>(null);
 
@@ -128,7 +130,7 @@ export function WenyouSearchPanel() {
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 导入新消息时即使世界目录未变化也要重读本地概况。
 	useEffect(() => {
 		if (!cwd) {
-			setLocalStats(null);
+			setStatsData(null);
 			return;
 		}
 		const seq = ++statsSeqRef.current;
@@ -139,12 +141,12 @@ export function WenyouSearchPanel() {
 			try {
 				const execApi = getExecutionApi(cwd) as unknown as WenyouExtendedExecApi;
 				if (typeof execApi.wenyouGetLocalStats !== "function") {
-					if (!cancelled && seq === statsSeqRef.current) setLocalStats(null);
+					if (!cancelled && seq === statsSeqRef.current) setStatsData(null);
 					return;
 				}
 				const res = await execApi.wenyouGetLocalStats({ cwd });
 				if (!cancelled && seq === statsSeqRef.current) {
-					setLocalStats(res);
+					setStatsData({ cwd, stats: res });
 				}
 			} catch (err) {
 				if (!cancelled && seq === statsSeqRef.current) {
@@ -162,7 +164,8 @@ export function WenyouSearchPanel() {
 		};
 	}, [cwd, totalEvidenceHint]);
 
-	// 有搜索词：200ms 防抖调 wenyouGlobalSearch
+	// 有搜索词：200ms 防抖调 wenyouGlobalSearch；入库消息变动时重检当前词。
+	// biome-ignore lint/correctness/useExhaustiveDependencies: totalEvidenceHint 用于触发索引刷新。
 	useEffect(() => {
 		const trimmed = query.trim();
 		if (!cwd || !trimmed) {
@@ -173,6 +176,8 @@ export function WenyouSearchPanel() {
 			return;
 		}
 		const seq = ++searchSeqRef.current;
+		// 新请求尚未返回时，旧结果不能继续冒充本次搜索或被引用。
+		setSearchResult(null);
 		setSearching(true);
 		setSearchError(null);
 		const timer = window.setTimeout(() => {
@@ -208,7 +213,7 @@ export function WenyouSearchPanel() {
 			void run();
 		}, 200);
 		return () => window.clearTimeout(timer);
-	}, [cwd, query, scope, excludeNoise]);
+	}, [cwd, query, scope, excludeNoise, totalEvidenceHint]);
 
 	const handleSelectHit = async (hit: WenyouSearchHit) => {
 		if (hit.category === "evidence" || (hit.category === "ledger" && hit.sourceId)) {
@@ -231,8 +236,8 @@ export function WenyouSearchPanel() {
 			return;
 		}
 		if (hit.category === "canon") {
-			setActiveTab("archive-export");
-			closeSearch();
+			if (hit.relPath) openCanonDoc(hit.relPath);
+			else setActiveTab("archive-export");
 			return;
 		}
 		if (hit.category === "policy") {

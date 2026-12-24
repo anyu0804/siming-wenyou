@@ -438,6 +438,14 @@ export class WenyouService {
 		}
 	}
 
+	/** 跨服务实例串行分配产物编号、读取发布游标和落盘，不能只锁单个实例。 */
+	private async withArtifactWriteLock<T>(cwd: string, task: () => Promise<T>): Promise<T> {
+		return this.withWorkspaceLock(cwd, async () => {
+			await mkdir(cwd, { recursive: true });
+			return withWorldFileLock(cwd, task);
+		});
+	}
+
 	async initCampaign(
 		cwd: string,
 		options?: { worldTitle?: string; currentEra?: string; sessionId?: string; scenarioScope?: WenyouScenarioScope },
@@ -1330,7 +1338,7 @@ export class WenyouService {
 		remainingUnreportedCount: number;
 		lintSummary?: WorldLintSummary;
 	}> {
-		return this.withWorkspaceLock(input.cwd, async () => {
+		return this.withArtifactWriteLock(input.cwd, async () => {
 			const archive = await loadEvidenceRecords(input.cwd);
 			const redact = createQqDocumentRedactor(archive);
 			const scope = await this.readScenarioScope(input.cwd);
@@ -1473,38 +1481,36 @@ export class WenyouService {
 			};
 
 			let addedLedgerCount = 0;
-			await withWorldFileLock(input.cwd, async () => {
-				// Validate before publishing or advancing the cursor. A corrupt
-				// ledger must never be treated as empty by a briefing append.
-				const ledger = input.ledgerUpdates?.length
-					? await this.loadRollingLedger(input.cwd, { strict: true })
-					: undefined;
+			// Validate before publishing or advancing the cursor. A corrupt
+			// ledger must never be treated as empty by a briefing append.
+			const ledger = input.ledgerUpdates?.length
+				? await this.loadRollingLedger(input.cwd, { strict: true })
+				: undefined;
 
-				await atomicWriteUtf8(join(input.cwd, jsonRel), `${JSON.stringify(briefing, null, 2)}\n`);
-				await atomicWriteUtf8(join(input.cwd, mdRel), this.renderBriefingMarkdown(briefing));
+			await atomicWriteUtf8(join(input.cwd, jsonRel), `${JSON.stringify(briefing, null, 2)}\n`);
+			await atomicWriteUtf8(join(input.cwd, mdRel), this.renderBriefingMarkdown(briefing));
 
-				// 追加 L1 滚动台账，强制标记 [未定案草案]
-				if (ledger && input.ledgerUpdates) {
-					for (const upd of input.ledgerUpdates) {
-						const tag = upd.category === "unconfirmed_draft" ? "[未定案草案]" : `[${upd.category}]`;
-						ledger.push({
-							id: `ledger-${randomUUID().slice(0, 8)}`,
-							category: upd.category,
-							tag,
-							...(upd.faction ? { faction: upd.faction } : {}),
-							summary:
-								upd.category === "unconfirmed_draft" && !upd.summary.includes("[未定案草案]")
-									? `[未定案草案] ${upd.summary.trim()}`
-									: upd.summary.trim(),
-							updatedAt: now,
-							sourceRefs: upd.sourceRefs ?? [],
-						});
-						addedLedgerCount += 1;
-					}
-					await commitWorldFiles(input.cwd, [{ key: "ledger", content: serializeRollingLedger(ledger) }]);
+			// 追加 L1 滚动台账，强制标记 [未定案草案]
+			if (ledger && input.ledgerUpdates) {
+				for (const upd of input.ledgerUpdates) {
+					const tag = upd.category === "unconfirmed_draft" ? "[未定案草案]" : `[${upd.category}]`;
+					ledger.push({
+						id: `ledger-${randomUUID().slice(0, 8)}`,
+						category: upd.category,
+						tag,
+						...(upd.faction ? { faction: upd.faction } : {}),
+						summary:
+							upd.category === "unconfirmed_draft" && !upd.summary.includes("[未定案草案]")
+								? `[未定案草案] ${upd.summary.trim()}`
+								: upd.summary.trim(),
+						updatedAt: now,
+						sourceRefs: upd.sourceRefs ?? [],
+					});
+					addedLedgerCount += 1;
 				}
-				await saveCursors(input.cwd, cursors);
-			});
+				await commitWorldFiles(input.cwd, [{ key: "ledger", content: serializeRollingLedger(ledger) }]);
+			}
+			await saveCursors(input.cwd, cursors);
 			if (exposedWindow) {
 				if (implicitCoveredIds) {
 					for (const sourceId of implicitCoveredIds) exposedWindow.delete(sourceId);
@@ -1797,7 +1803,7 @@ export class WenyouService {
 			}
 		}
 
-		return this.withWorkspaceLock(input.cwd, async () => {
+		return this.withArtifactWriteLock(input.cwd, async () => {
 			const dir = join(input.cwd, "03-国策与文书");
 			await mkdir(dir, { recursive: true });
 			const nextNum = await this.nextPolicySerialNumber(dir);

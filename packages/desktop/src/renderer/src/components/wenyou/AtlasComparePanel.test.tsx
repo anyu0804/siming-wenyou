@@ -337,6 +337,44 @@ describe("AtlasComparePanel 跨世界异步载入快照防串档", () => {
 		});
 	});
 
+	it("旧世界删除地图的迟到回执不得改变新世界地图选择", async () => {
+		const aMap = "05-沙盘与图集/a.png";
+		const aOther = "05-沙盘与图集/a-other.png";
+		const bMap = "05-沙盘与图集/b.png";
+		const overview = (paths: string[]) => ({
+			initialized: true, worldId: "test", worldTitle: "测试世界", currentEra: "元年",
+			cursors: [], briefings: [], policies: [], canonDocs: [],
+			maps: paths.map((relPath) => ({
+				relPath, name: relPath, assetUrl: "wenyou-asset://test/" + relPath,
+				sizeBytes: 128, modifiedAt: 1700000000000,
+			})),
+		}) as never;
+		execApiMocks.wenyouListMapSnapshots.mockResolvedValue([]);
+		const trash = deferred<{ trashed: boolean; relPath: string }>();
+		piMocks.wenyouTrashMapAssetDialog.mockReturnValueOnce(trash.promise);
+		useWenyouCanvasStore.setState({
+			overview: overview([aMap, aOther]), mapMode: "single",
+			leftMapPath: aMap, rightMapPath: aMap,
+		});
+		await act(async () => root.render(<AtlasComparePanel />));
+		await openMapTools();
+		const deleteMap = [...host.querySelectorAll("button")].find((b) => b.textContent === "删除此图");
+		expect(deleteMap).toBeDefined();
+		await act(async () => deleteMap!.click());
+		expect(piMocks.wenyouTrashMapAssetDialog).toHaveBeenCalledWith({
+			cwd: "D:\\worlds\\world-a", relPath: aMap,
+		});
+		await act(async () => {
+			useWenyouCanvasStore.setState({
+				cwd: "D:\\worlds\\world-b", overview: overview([bMap]),
+				leftMapPath: bMap, rightMapPath: bMap,
+			});
+		});
+		await act(async () => trash.resolve({ trashed: true, relPath: aMap }));
+		expect(useWenyouCanvasStore.getState().leftMapPath).toBe(bMap);
+		expect(useWenyouCanvasStore.getState().rightMapPath).toBe(bMap);
+	});
+
 	it("支持在动态沙盘删除快照；清空须等待匹配的确认，且不移除历史快照", async () => {
 		execApiMocks.wenyouListMapSnapshots.mockResolvedValue([
 			makeSnapshot("05-沙盘与图集/active-sandbox.json", "active-sandbox"),

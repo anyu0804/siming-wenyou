@@ -303,6 +303,60 @@ describe("WenyouService 端到端领域闭环", () => {
 		}
 	});
 
+	it("多个服务实例并发发布同名局势书时保留两份历史且游标不倒退", async () => {
+		const root = await mkdtemp(join(tmpdir(), "wenyou-briefing-multi-instance-"));
+		tempDirs.push(root);
+		const first = new WenyouService();
+		const second = new WenyouService();
+		await first.initCampaign(root, { worldTitle: "并发发布测试", currentEra: "T1" });
+		await ingestExternalMessages(root, [
+			{ sourceId: "m-1", groupId: "g1", groupName: "主群", sender: "甲", timestamp: "2026-11-26 10:00:00", text: "第一条" },
+			{ sourceId: "m-2", groupId: "g1", groupName: "主群", sender: "乙", timestamp: "2026-11-26 10:01:00", text: "第二条" },
+		]);
+		const input = {
+			cwd: root,
+			title: "同名局势书",
+			turnLabel: "T1",
+			progressItems: [],
+			diplomacySummary: "",
+			intelChecks: [],
+			strategicJudgment: "",
+		};
+		const [a, b] = await Promise.all([
+			first.publishBriefing({ ...input, headline: "完整报告", coveredSourceIds: ["m-1", "m-2"] }),
+			second.publishBriefing({ ...input, headline: "回溯报告", coveredSourceIds: ["m-1"] }),
+		]);
+		expect([a.briefing.id, b.briefing.id].sort()).toEqual(["briefing-001", "briefing-002"]);
+		const overview = await first.getOverview(root);
+		expect(overview.briefings.map((item) => item.headline).sort()).toEqual(["回溯报告", "完整报告"]);
+		expect(overview.cursors[0]?.lastReportedSourceId).toBe("m-2");
+		expect(overview.unreportedCount).toBe(0);
+		for (const result of [a, b]) {
+			expect(await readFile(join(root, result.briefing.jsonPath), "utf8")).toContain(result.briefing.headline);
+			expect(await readFile(join(root, result.briefing.markdownPath), "utf8")).toContain(result.briefing.headline);
+		}
+	});
+
+	it("多个服务实例并发生成同名自动编号国策时保留两套文件", async () => {
+		const root = await mkdtemp(join(tmpdir(), "wenyou-policy-multi-instance-"));
+		tempDirs.push(root);
+		const first = new WenyouService();
+		const second = new WenyouService();
+		await first.initCampaign(root, { worldTitle: "并发国策测试", currentEra: "T1" });
+		const [a, b] = await Promise.all([
+			first.writePolicyDocx({ cwd: root, title: "同名国策", content: "正文甲" }),
+			second.writePolicyDocx({ cwd: root, title: "同名国策", content: "正文乙" }),
+		]);
+		expect(a.ok && b.ok).toBe(true);
+		expect([a.artifact?.serialNo, b.artifact?.serialNo].sort()).toEqual(["001", "002"]);
+		const policies = await first.listPolicies(root);
+		expect(policies.map((item) => item.content.trim()).sort()).toEqual(["正文乙", "正文甲"]);
+		for (const result of [a, b]) {
+			expect(existsSync(join(root, result.artifact!.docxPath!))).toBe(true);
+			expect(await readFile(join(root, result.artifact!.markdownPath), "utf8")).toContain(result.artifact!.content);
+		}
+	});
+
 	it("publishBriefing 删旧不撞号、游标单调不倒退与未指定 coveredSourceIds 不卡死未报队列", async () => {
 		const root = await mkdtemp(join(tmpdir(), "wenyou-briefing-seq-"));
 		tempDirs.push(root);

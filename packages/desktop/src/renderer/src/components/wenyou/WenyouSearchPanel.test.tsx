@@ -26,6 +26,7 @@ const execMocks = vi.hoisted(() => ({
 		>(),
 	wenyouGetOverview: vi.fn(),
 	wenyouLookupSource: vi.fn(),
+	wenyouReadCanonDoc: vi.fn(),
 }));
 
 const piMocks = vi.hoisted(() => ({
@@ -255,6 +256,7 @@ beforeEach(() => {
 		searchInitialQuery: "",
 		selectedBriefingId: null,
 		selectedPolicyId: null,
+		pendingCanonDoc: null,
 		sourceDrawer: {
 			open: false,
 			loading: false,
@@ -326,6 +328,83 @@ describe("WenyouSearchPanel", () => {
 			excludeNoise: true,
 			limit: 60,
 		});
+	});
+
+	it("搜索概况跨世界切换时不得继续显示旧世界的群聊摘要与原文入口", async () => {
+		await act(async () => root.render(<WenyouSearchPanel />));
+		expect(host.textContent).toContain("已入库 128 条消息");
+		execMocks.wenyouGetLocalStats.mockImplementationOnce(() => new Promise(() => {}));
+		await act(async () => {
+			useWenyouCanvasStore.setState({ cwd: "/mock/world-b", overview: null });
+		});
+		expect(host.textContent).not.toContain("已入库 128 条消息");
+		expect(host.textContent).not.toContain("【第一回合公报】关中粮价平稳");
+		expect(host.textContent).toContain("正在读取本地世界概况");
+	});
+
+	it("新关键词检索期间和失败后不允许点击旧关键词的引用", async () => {
+		await act(async () => root.render(<WenyouSearchPanel />));
+		const input = host.querySelector<HTMLInputElement>('input[aria-label="全景搜索"]')!;
+		await act(async () => setInputValue(input, "威尼斯"));
+		await act(async () => vi.advanceTimersByTime(210));
+		expect(host.textContent).toContain("威尼斯商船已抵达泉州港");
+		execMocks.wenyouGlobalSearch.mockRejectedValueOnce(new Error("暂时无法读取索引"));
+		await act(async () => setInputValue(input, "新关键词"));
+		expect(host.textContent).not.toContain("威尼斯商船已抵达泉州港");
+		await act(async () => vi.advanceTimersByTime(210));
+		expect(host.textContent).toContain("暂时无法读取索引");
+		expect([...host.querySelectorAll("button")].some((b) => b.textContent === "引用")).toBe(false);
+	});
+
+	it("搜索未关闭时世界新入库消息也会刷新当前检索", async () => {
+		await act(async () => root.render(<WenyouSearchPanel />));
+		const input = host.querySelector<HTMLInputElement>('input[aria-label="全景搜索"]')!;
+		await act(async () => setInputValue(input, "威尼斯"));
+		await act(async () => vi.advanceTimersByTime(210));
+		expect(execMocks.wenyouGlobalSearch).toHaveBeenCalledTimes(1);
+		execMocks.wenyouGlobalSearch.mockResolvedValueOnce({
+			query: "威尼斯", scope: "all", totalMatched: 1,
+			hits: [{ id: "new", category: "evidence", title: "新资料", snippet: "新入库威尼斯原文", sourceId: "new-src" }],
+		});
+		await act(async () => useWenyouCanvasStore.setState({ overview: makeOverview(129) }));
+		await act(async () => vi.advanceTimersByTime(210));
+		expect(execMocks.wenyouGlobalSearch).toHaveBeenCalledTimes(2);
+		expect(host.textContent).toContain("新入库威尼斯原文");
+	});
+
+	it("点击全景搜索的设定档案命中直接打开对应原文", async () => {
+		execMocks.wenyouReadCanonDoc.mockResolvedValue({ content: "# 精确命中的海贸实册" });
+		await act(async () => root.render(<WenyouCanvas />));
+		const input = host.querySelector<HTMLInputElement>('input[aria-label="全景搜索"]')!;
+		await act(async () => setInputValue(input, "威尼斯"));
+		await act(async () => vi.advanceTimersByTime(210));
+		const canonBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("海贸实册"));
+		expect(canonBtn).toBeDefined();
+		await act(async () => canonBtn!.click());
+		expect(execMocks.wenyouReadCanonDoc).toHaveBeenCalledWith({
+			cwd: "/mock/world", relPath: "01-设定与国力实册/海贸实册.md",
+		});
+		expect(host.textContent).toContain("精确命中的海贸实册");
+	});
+
+	it("当前会话的跨工作区画布事件不得在新世界混入旧世界概览和原文抽屉", async () => {
+		sessionsMocks.activeSessionId = "active-session";
+		useWenyouCanvasStore.setState((state) => ({
+			sourceDrawer: { ...state.sourceDrawer, open: true, sourceId: "old-source" },
+			leftMapPath: "05-沙盘与图集/旧世界.png",
+		}));
+		execMocks.wenyouGetOverview.mockImplementation(() => new Promise(() => {}));
+		await act(async () => {
+			useWenyouCanvasStore.getState().handleCanvasEvent({
+				kind: "open_tab", cwd: "/mock/world-b", sessionId: "active-session", tab: "policy-desk",
+			});
+		});
+		const state = useWenyouCanvasStore.getState();
+		expect(state.cwd).toBe("/mock/world-b");
+		expect(state.overview).toBeNull();
+		expect(state.sourceDrawer.open).toBe(false);
+		expect(state.leftMapPath).toBeNull();
+		expect(state.activeTab).toBe("policy-desk");
 	});
 
 	it("200ms 防抖检索高亮关键词，支持证据抽屉/局势/设定/国策/历史会话精准直跳与「引用」回填输入框", async () => {

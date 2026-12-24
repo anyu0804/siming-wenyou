@@ -327,6 +327,7 @@ function LintIssueRow({
 export function ProposalsExportPanel() {
 	const cwd = useWenyouCanvasStore((s) => s.cwd);
 	const overview = useWenyouCanvasStore((s) => s.overview);
+	const pendingCanonDoc = useWenyouCanvasStore((s) => s.pendingCanonDoc);
 	const worldLintReport = useWenyouCanvasStore((s) => s.worldLintReport);
 	const worldLintScope = useWenyouCanvasStore((s) => s.worldLintScope);
 	const lintingWorld = useWenyouCanvasStore((s) => s.lintingWorld);
@@ -398,14 +399,22 @@ export function ProposalsExportPanel() {
 		setPreviewLoading(false);
 	}, [cwd]);
 
-	const handleOpenCanonDoc = async (relPath: string) => {
+	const handleOpenCanonDoc = useCallback(async (relPath: string) => {
 		if (!cwd) return;
 		setSubView("docs");
 		setPreviewDocPath(relPath);
 		setPreviewDocContent(null);
 		setPreviewError(null);
 		await loadCanonDoc(cwd, relPath);
-	};
+	}, [cwd, loadCanonDoc]);
+
+	useEffect(() => {
+		if (!pendingCanonDoc || !cwd || pendingCanonDoc.cwd !== cwd) return;
+		// 一次性消费搜索直跳请求，离开世界或重新打开档案页时不会重复加载旧文档。
+		if (useWenyouCanvasStore.getState().pendingCanonDoc !== pendingCanonDoc) return;
+		useWenyouCanvasStore.setState({ pendingCanonDoc: null });
+		void handleOpenCanonDoc(pendingCanonDoc.relPath);
+	}, [cwd, pendingCanonDoc, handleOpenCanonDoc]);
 
 	const handlePromptExtractState = () => {
 		fillWenyouPrompt(

@@ -1050,23 +1050,26 @@ export function AtlasComparePanel() {
 			try {
 				const res = await getPi().wenyouTrashMapAssetDialog({ cwd: requestRawCwd, relPath });
 				if (!mountedRef.current || !res?.trashed) return;
+				// 回收站操作属于原工作区；返回时用户可能已经切换世界或选了另一张图。
+				if (cwdRef.current !== requestCwd || worldGenRef.current !== requestWorldGen) return;
 				if (kind === "map") {
-					const remaining = maps.filter((m) => m.relPath !== relPath);
+					const current = useWenyouCanvasStore.getState();
+					const currentMaps = current.overview?.maps ?? [];
+					const currentLeft = currentMaps.find((m) => m.relPath === current.leftMapPath) ?? currentMaps[0];
+					const currentRight = currentMaps.find((m) => m.relPath === current.rightMapPath) ?? currentMaps[1] ?? currentMaps[0];
+					const remaining = currentMaps.filter((m) => m.relPath !== relPath);
 					const fallbackPath = remaining[0]?.relPath ?? null;
-					if (leftMapPath === relPath || leftMap?.relPath === relPath) {
+					if (current.leftMapPath === relPath || currentLeft?.relPath === relPath) {
 						setLeftMapPath(fallbackPath);
 					}
-					if (rightMapPath === relPath || rightMap?.relPath === relPath) {
+					if (current.rightMapPath === relPath || currentRight?.relPath === relPath) {
 						setRightMapPath(remaining[1]?.relPath ?? fallbackPath);
 					}
 					pushExtensionToast("info", "已将地图移入回收站", "司命");
 				} else {
-					if (selectedSandboxSnapshot === relPath) {
-						setSelectedSandboxSnapshot("");
-					}
+					setSelectedSandboxSnapshot((selected) => selected === relPath ? "" : selected);
 					pushExtensionToast("info", "已将快照移入回收站", "司命");
 				}
-				if (cwdRef.current !== requestCwd || worldGenRef.current !== requestWorldGen) return;
 				await refreshOverview(requestCwd, { silent: true });
 				if (!mountedRef.current || cwdRef.current !== requestCwd || worldGenRef.current !== requestWorldGen) {
 					return;
@@ -1088,12 +1091,6 @@ export function AtlasComparePanel() {
 			localWorkspace,
 			deletingAsset,
 			cwd,
-			maps,
-			leftMapPath,
-			rightMapPath,
-			leftMap?.relPath,
-			rightMap?.relPath,
-			selectedSandboxSnapshot,
 			setLeftMapPath,
 			setRightMapPath,
 			refreshOverview,
