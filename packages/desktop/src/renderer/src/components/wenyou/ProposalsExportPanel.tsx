@@ -11,12 +11,13 @@ import MarkdownRender, { type NodeComponentProps, setCustomComponents } from "ma
 import "markstream-react/index.css";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { getExecutionApi } from "../../environment-api";
+import { useT } from "../../i18n";
 import { useThemeStore } from "../../stores/theme";
 import { pushExtensionToast } from "../../stores/toasts";
 import { fillWenyouPrompt, useWenyouCanvasStore } from "../../stores/wenyou-canvas";
 import { markdownParseOptions } from "../chat/markdown-parse-options";
 import { SourceHoverTrigger } from "./SourceHoverPreview";
-import { createSourceNotes } from "./SourceNotes";
+import { createSourceNotes, parseSourceLinkSegments } from "./SourceNotes";
 
 // 档案是只读史料。保留 Markdown 层次和原文引用，不执行 HTML、访问外链或加载远程图片。
 const ArchiveNotes = createContext<ReturnType<typeof createSourceNotes> | null>(null);
@@ -38,6 +39,16 @@ setCustomComponents(ARCHIVE_RENDERER, {
 	),
 	link: ({ node }: NodeComponentProps<{ text: string }>) => <span className="font-medium">{node.text}</span>,
 });
+
+function archiveExcerpt(excerpt: string) {
+	const text = parseSourceLinkSegments(excerpt)
+		.map((part) => (part.kind === "text" ? part.text : ""))
+		.join("")
+		.trim();
+	// 目录摘录最多 80 字。截到下一句或列表序号时，收在上一个完整句末。
+	if (excerpt.length < 80 || !text) return text;
+	return text.match(/^.*[。！？][」』”’）】]*/u)?.[0] ?? `${text}…`;
+}
 
 function ArchiveDocument({ text }: { text: string }) {
 	const isDark = useThemeStore((state) => state.resolved === "dark");
@@ -325,6 +336,7 @@ function LintIssueRow({
 
 /** Tab 4 — 设定与编年史（设定档案只读速览 / 结构化核心硬状态 / 世界观体检） */
 export function ProposalsExportPanel() {
+	const t = useT();
 	const cwd = useWenyouCanvasStore((s) => s.cwd);
 	const overview = useWenyouCanvasStore((s) => s.overview);
 	const pendingCanonDoc = useWenyouCanvasStore((s) => s.pendingCanonDoc);
@@ -531,14 +543,27 @@ export function ProposalsExportPanel() {
 										<button
 											type="button"
 											onClick={() => void handleOpenCanonDoc(doc.relPath)}
-											className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left transition-colors hover:bg-hover"
+											className="block w-full space-y-1.5 px-5 py-4 text-left transition-colors hover:bg-hover"
 										>
-											<span className="wy-title min-w-0 truncate text-ui-15 font-medium text-ink">
-												{doc.title}
+											<span className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+												<span className="wy-title min-w-0 truncate text-ui-15 font-medium text-ink">
+													{doc.title}
+												</span>
+												<span className="min-w-0 truncate text-ui-11 text-ink-dim">
+													{[
+														doc.kind === "setting" ? t("wenyou.setting") : t("wenyou.chronicle"),
+														doc.era && !doc.title.includes(doc.era) ? doc.era : null,
+														doc.turn != null ? t("wenyou.turn", { turn: doc.turn }) : null,
+													]
+														.filter(Boolean)
+														.join(" · ")}
+												</span>
 											</span>
-											<span className="shrink-0 text-ui-12 text-ink-dim">
-												{doc.kind === "setting" ? "设定实册" : "编年史"}
-											</span>
+											{doc.excerpt && (
+												<span className="line-clamp-2 break-words text-ui-13 leading-relaxed text-ink-2">
+													{archiveExcerpt(doc.excerpt)}
+												</span>
+											)}
 										</button>
 									</div>
 								))}

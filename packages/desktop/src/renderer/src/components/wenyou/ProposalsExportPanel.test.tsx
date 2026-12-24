@@ -180,7 +180,16 @@ describe("ProposalsExportPanel 核心状态与 World Lint 交互渲染", () => {
 				rollingLedger: [],
 				policies: [],
 				maps: [],
-				canonDocs: [{ relPath: "01-设定与国力实册/北周国力实册.md", title: "北周国力实册", kind: "setting" }],
+				canonDocs: [
+					{
+						relPath: "01-设定与国力实册/北周国力实册.md",
+						title: "北周国力实册",
+						kind: "setting",
+						turn: 5,
+						era: "景平五年秋",
+						excerpt: "北周辖河朔六州、四十二县。",
+					},
+				],
 				worldState: {
 					schemaVersion: 1,
 					updatedAt: "2026-12-05T00:00:00.000Z",
@@ -224,6 +233,9 @@ describe("ProposalsExportPanel 核心状态与 World Lint 交互渲染", () => {
 
 		const el = mountPanel();
 		expect(el.textContent).toContain("设定档案 (1)");
+		expect(el.textContent).toContain("设定实册 · 景平五年秋 · 第 5 回合");
+		expect(el.textContent).toContain("北周辖河朔六州、四十二县。");
+		expect(execMocks.wenyouReadCanonDoc).not.toHaveBeenCalled();
 		expect(el.textContent).toContain("核心状态 (1)");
 		expect(el.textContent).toContain("世界观体检");
 		expect(el.textContent).toContain("3");

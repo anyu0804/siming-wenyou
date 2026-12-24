@@ -16,7 +16,7 @@ import {
 	useSortable,
 } from "@dnd-kit/sortable";
 import type { SessionMeta } from "@percho/shared";
-import type { ComponentProps } from "react";
+import type { ComponentProps, Ref } from "react";
 import { useCallback, useEffect, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
@@ -231,7 +231,7 @@ function SessionTab({
 
 /** 顶栏：macOS hiddenInset 红绿灯在左（预留 pl-20）；Windows 系统按钮覆盖层在右（预留 pr-[140px]）；
  *  Linux 原生框架两侧均不预留。会话 tab 从左排开，可拖拽排序（浏览器标签式） */
-export function SessionTabBar() {
+export function SessionTabBar({ deskHeaderRef }: { deskHeaderRef?: Ref<HTMLDivElement> }) {
 	const t = useT();
 	const platform = getPi().platform;
 	const sessions = useSessionsStore((s) => s.sessions);
@@ -294,6 +294,7 @@ export function SessionTabBar() {
 	const barSessions = barSessionsVisible
 		? resolveWorkspaceSessions(workspaceMembers, sessions, allSessions)
 		: [];
+	const showDeskHeader = deskHeaderRef && barSessions.length === 0;
 	/** 胶囊 → 成员键（× 需要文件路径）；展示集里实在缺 meta 时用 meta 自带的路径兜底 */
 	const memberOf = (session: SessionMeta): WorkspaceMember =>
 		workspaceMembers.find((m) => m.sessionId === session.sessionId) ?? {
@@ -372,13 +373,16 @@ export function SessionTabBar() {
 			>
 				<PanelLeftIcon size={16} />
 			</button>
-			{/* 胶囊区（含拖拽排序）：flex-1 吃掉中间剩余宽度 */}
+			{/* 案头模式复用空闲顶栏。有会话标签时，卷册导航回到画布内。 */}
+			{showDeskHeader && <div ref={deskHeaderRef} className="wy-titlebar-slot h-full min-w-0 flex-1" />}
 			<div
 				ref={setStripRef}
-				className="flex min-w-0 flex-1 items-center gap-1 overflow-x-scroll [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+				className={
+					showDeskHeader
+						? "hidden"
+						: "flex min-w-0 flex-1 items-center gap-1 overflow-x-scroll [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+				}
 			>
-				{/* 空态不提示文字：顶栏空着就是空着（原来那句「打开过的会话会显示在这里」是想解释
-				    工作区不是全量会话表，但顶栏本身就是个容器，解释反而多一行噪声） */}
 				<DndContext
 					sensors={sensors}
 					collisionDetection={closestCenter}
@@ -458,6 +462,7 @@ export function SessionTabBar() {
 				}`}
 				onClick={toggleWenyouOpen}
 				data-wenyou-toggle=""
+				aria-pressed={wenyouOpen}
 				title={t("wenyou.toggleCanvas")}
 				aria-label={t("wenyou.toggleCanvas")}
 			>

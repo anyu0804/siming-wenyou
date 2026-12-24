@@ -11,7 +11,7 @@
   <a href="https://github.com/anyu0804/siming-wenyou/releases"><img src="https://img.shields.io/github/v/release/anyu0804/siming-wenyou?style=flat-square" alt="Release"></a>
   <a href="https://github.com/anyu0804/siming-wenyou/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/siming-wenyou/ci.yml?label=CI&style=flat-square" alt="CI"></a>
   <a href="https://github.com/anyu0804/siming-wenyou/actions/workflows/wenyou-release.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/siming-wenyou/wenyou-release.yml?label=Release%20Build&style=flat-square" alt="Release Build"></a>
-  <img src="https://img.shields.io/badge/version-v0.5.1-C83E37?style=flat-square" alt="Version v0.5.1">
+  <img src="https://img.shields.io/badge/version-v0.5.2-C83E37?style=flat-square" alt="Version v0.5.2">
   <img src="https://img.shields.io/badge/node-%3E%3D22.19-339933?logo=nodedotjs&style=flat-square" alt="Node >=22.19">
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue?style=flat-square" alt="Windows | macOS | Linux">
 </p>
@@ -31,9 +31,9 @@ Siming keeps each campaign as local files. The setting dossier, the map state an
 
 Website (Chinese): <https://anyu0804.cv/>
 
-## 0.5.1 · Campaign desk
+## 0.5.2 · Campaign desk layout and map view
 
-This patch keeps simultaneous campaigns with the same name in separate folders, isolates pending rulings when switching worlds, saves manually entered group IDs and prevents an old map restore from overwriting a manual load. If the initial digest fails, Siming keeps the local records and reports the error before any model call.
+In narrow windows, long model names shorten to keep the Send button full size. Footnotes stay with the end of the sentence, and the inbox and source drawers now have opaque backgrounds. Maps open with the entire image in view. The archive lists excerpts, eras and turn numbers when available.
 
 The campaign desk now takes up about two thirds of the workspace, with chat on the right. Select **对话为主** to switch back to a larger chat pane. Siming remembers your choice.
 

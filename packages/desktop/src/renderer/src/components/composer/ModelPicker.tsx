@@ -136,17 +136,17 @@ export function ModelPicker() {
 		current?.label ?? (current ? `${current.provider}/${current.id}` : t("composer.modelDefault"));
 
 	return (
-		<div ref={ref} className="relative">
+		<div ref={ref} className="relative max-w-[208px]">
 			<button
 				type="button"
-				className="flex max-w-[208px] items-center gap-1 rounded-full px-2.5 py-1 text-ui-14 leading-[calc(1_/_0.75)] text-ink-dim transition-colors hover:bg-hover hover:text-ink"
+				className="flex max-w-full items-center gap-1 rounded-full px-2.5 py-1 text-ui-14 leading-[calc(1_/_0.75)] text-ink-dim transition-colors hover:bg-hover hover:text-ink"
 				onClick={() => setOpen((v) => !v)}
 			>
 				{/* 模型名先截断，档位后缀永不截断（否则长模型名下看不到当前档位） */}
 				<span className="truncate">{label}</span>
 				<span className="shrink-0 text-ink-faint">·</span>
 				<span className="shrink-0 text-ink-faint">{t(thinkingLevelKey(display))}</span>
-				<ChevronDownIcon className={open ? "rotate-180 transition-transform" : "transition-transform"} />
+				<ChevronDownIcon className={`shrink-0 transition-transform ${open ? "rotate-180" : ""}`} />
 			</button>
 			{/* 右对齐（不是 left-0）：模型按钮就在 composer 右侧，288px 弹层向左展开才能留在视口内。
 			    旧版 left-0 会让面板右缘越出视口约 12px（1100/900/700px 窗口实测均如此），

@@ -34,6 +34,9 @@ export const zh = {
 	wenyou: {
 		workbenchLabel: "文游工作台",
 		toggleCanvas: "展开或收起文游工作台",
+		setting: "设定实册",
+		chronicle: "编年史",
+		turn: "第 {turn} 回合",
 	},
 	storageStartup: {
 		preparing: "正在准备…",

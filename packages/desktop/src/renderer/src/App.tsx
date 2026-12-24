@@ -1,6 +1,6 @@
 import type { TrustRequest } from "@percho/shared";
 import { environmentEntityRef, LOCAL_ENVIRONMENT } from "@percho/shared";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getPi } from "./api";
 import { CornerStack } from "./components/chat/CornerStack";
 import { EmptyState } from "./components/chat/EmptyState";
@@ -43,8 +43,8 @@ import { initTaskNotificationNavigation } from "./stores/task-notification-navig
 import { backgroundImageUrl, useThemeStore } from "./stores/theme";
 import { useTranscriptStore } from "./stores/transcript";
 import { useUiPreferencesStore } from "./stores/ui-preferences";
-import { useWenyouCanvasStore } from "./stores/wenyou-canvas";
 import { initUpdateStore } from "./stores/update";
+import { useWenyouCanvasStore } from "./stores/wenyou-canvas";
 
 /**
  * 压缩后 UI 历史保留：SDK compaction 只裁剪 LLM 上下文（agent.state.messages），
@@ -135,6 +135,7 @@ export default function App() {
 	};
 
 	const desk = useWenyouCanvasStore((s) => s.open && s.maximized && s.overview?.initialized);
+	const [deskHeaderHost, setDeskHeaderHost] = useState<HTMLDivElement | null>(null);
 	const bgImage = useThemeStore((s) => s.background.image);
 	const bgDim = useThemeStore((s) => s.background.dim);
 
@@ -147,7 +148,7 @@ export default function App() {
 				</>
 			)}
 			<div className="relative z-10 flex h-full flex-col">
-				<SessionTabBar />
+				<SessionTabBar deskHeaderRef={desk ? setDeskHeaderHost : undefined} />
 				<div className="wy-workspace relative flex min-h-0 flex-1" data-layout={desk ? "desk" : "chat"}>
 					<Sidebar />
 					{/* 聊天页容器：会话推/出过渡的动画主体（lib/session-page-slide.ts 认 data-session-page 找它，
@@ -172,7 +173,7 @@ export default function App() {
 						</main>
 						<DockSlot sessionId={activeSessionId} hideComposer={showEmpty} />
 					</div>
-					<WenyouCanvas />
+					<WenyouCanvas headerHost={desk ? deskHeaderHost : null} />
 				</div>
 			</div>
 			<SettingsDialog />

@@ -12,8 +12,8 @@ import { EnvironmentContext } from "../../environment-context";
 import { useActiveModelInfo, useSessionReadOnly } from "../../hooks/use-session-state";
 import { useT } from "../../i18n";
 import { selectActiveCwd } from "../../lib/active-cwd";
-import { WENYOU_QUICK_CARDS } from "../../lib/wenyou-actions";
 import { prepareImageAttachment } from "../../lib/image-attachment";
+import { WENYOU_QUICK_CARDS } from "../../lib/wenyou-actions";
 import {
 	COMPOSER_FOCUS_EVENT,
 	draftText,
@@ -516,7 +516,7 @@ export function Composer({ centered = false }: { centered?: boolean }) {
 							/>
 						</div>
 					</div>
-					<div className="flex items-center gap-2 px-3 pb-2">
+					<div className="flex flex-wrap items-center gap-2 px-3 pb-2">
 						<input
 							ref={fileInputRef}
 							type="file"
@@ -530,7 +530,7 @@ export function Composer({ centered = false }: { centered?: boolean }) {
 						/>
 						<button
 							type="button"
-							className="-ml-1 flex h-7 w-7 items-center justify-center rounded-lg text-ink-dim transition-colors hover:bg-hover hover:text-ink disabled:opacity-30 disabled:hover:bg-transparent"
+							className="-ml-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-ink-dim transition-colors hover:bg-hover hover:text-ink disabled:opacity-30 disabled:hover:bg-transparent"
 							aria-label={t("composer.addImage")}
 							title={!imagesSupported ? t("composer.imageUnsupported") : undefined}
 							disabled={readOnly || !imagesSupported}
@@ -543,31 +543,33 @@ export function Composer({ centered = false }: { centered?: boolean }) {
 								<PermissionPicker />
 							</EnvironmentContext.Provider>
 						</div>
-						<div className="flex-1" />
-						<ContextRing />
-						<div className={readOnly ? "pointer-events-none opacity-40" : undefined}>
-							<ModelPicker />
+						{/* 窄栏先省略模型名。字号放大或空间过小时，模型和发送键一起换行。 */}
+						<div className="flex min-w-0 grow basis-[12.5em] items-center justify-end gap-2 text-ui-14">
+							<ContextRing />
+							<div className={`min-w-0 ${readOnly ? "pointer-events-none opacity-40" : ""}`}>
+								<ModelPicker />
+							</div>
+							{isStreaming && !hasContent ? (
+								<button
+									type="button"
+									className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-ink text-on-ink transition-colors hover:bg-red-600"
+									onClick={() => void send.handleStop()}
+									aria-label={t("composer.stop")}
+								>
+									<StopIcon />
+								</button>
+							) : (
+								<button
+									type="button"
+									className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent transition-opacity hover:opacity-85 disabled:opacity-30"
+									disabled={readOnly || !hasContent || sending}
+									onClick={() => void sendWhenReady()}
+									aria-label={t("composer.send")}
+								>
+									<ArrowUpIcon size={20} />
+								</button>
+							)}
 						</div>
-						{isStreaming && !hasContent ? (
-							<button
-								type="button"
-								className="flex h-8 w-8 items-center justify-center rounded-full bg-ink text-on-ink transition-colors hover:bg-red-600"
-								onClick={() => void send.handleStop()}
-								aria-label={t("composer.stop")}
-							>
-								<StopIcon />
-							</button>
-						) : (
-							<button
-								type="button"
-								className="flex h-8 w-8 items-center justify-center rounded-full bg-accent text-on-accent transition-opacity hover:opacity-85 disabled:opacity-30"
-								disabled={readOnly || !hasContent || sending}
-								onClick={() => void sendWhenReady()}
-								aria-label={t("composer.send")}
-							>
-								<ArrowUpIcon size={20} />
-							</button>
-						)}
 					</div>
 				</div>
 			</div>

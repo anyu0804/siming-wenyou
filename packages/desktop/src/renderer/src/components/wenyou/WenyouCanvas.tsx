@@ -1,6 +1,7 @@
 import type { WenyouCanvasTab } from "@percho/shared";
 import {
 	type CSSProperties,
+	type ReactNode,
 	type PointerEvent as ReactPointerEvent,
 	useCallback,
 	useEffect,
@@ -8,13 +9,14 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { getPi } from "../../api";
 import {
 	useWenyouCanvasStore,
 	WENYOU_CANVAS_MAX_WIDTH,
 	WENYOU_CANVAS_MIN_WIDTH,
 } from "../../stores/wenyou-canvas";
-import { CloseIcon, SearchIcon } from "../icons";
+import { SearchIcon } from "../icons";
 import { AtlasComparePanel } from "./AtlasComparePanel";
 import { BriefingPanel } from "./BriefingPanel";
 import { PendingRulingsDrawer } from "./PendingRulingsDrawer";
@@ -269,8 +271,13 @@ function InitCampaignGuide({
 	);
 }
 
+function CanvasHeader({ host, children }: { host: HTMLElement | null; children: ReactNode }) {
+	const header = <header className="wy-head">{children}</header>;
+	return host ? createPortal(header, host) : header;
+}
+
 /** 右侧并排可拖拽「文游动态画布」 */
-export function WenyouCanvas() {
+export function WenyouCanvas({ headerHost = null }: { headerHost?: HTMLElement | null }) {
 	const open = useWenyouCanvasStore((s) => s.open);
 	const maximized = useWenyouCanvasStore((s) => s.maximized);
 	const width = useWenyouCanvasStore((s) => s.width);
@@ -281,7 +288,6 @@ export function WenyouCanvas() {
 	const error = useWenyouCanvasStore((s) => s.error);
 	const searchModeOpen = useWenyouCanvasStore((s) => s.searchModeOpen);
 
-	const setOpen = useWenyouCanvasStore((s) => s.setOpen);
 	const setCreateWorldDialogOpen = useWenyouCanvasStore((s) => s.setCreateWorldDialogOpen);
 	const toggleMaximized = useWenyouCanvasStore((s) => s.toggleMaximized);
 	const setActiveTab = useWenyouCanvasStore((s) => s.setActiveTab);
@@ -353,7 +359,7 @@ export function WenyouCanvas() {
 		>
 			{!desk && <WenyouCanvasResizeHandle value={renderWidth} onResizingChange={setResizing} />}
 
-			<header className="wy-head">
+			<CanvasHeader host={headerHost}>
 				<div className="wy-identity">
 					<span className="wy-title truncate text-ui-14 font-semibold text-ink" title={overview?.worldTitle}>
 						{overview?.initialized ? overview.worldTitle : "文游工作台"}
@@ -407,7 +413,7 @@ export function WenyouCanvas() {
 								</svg>
 								<span className="wy-pending-label text-ui-11">待裁定</span>
 								{pendingRulingCount > 0 && (
-									<span className="font-semibold text-accent">{pendingRulingCount}</span>
+									<span className="font-semibold tabular-nums text-warn">{pendingRulingCount}</span>
 								)}
 							</button>
 							<button
@@ -469,17 +475,8 @@ export function WenyouCanvas() {
 							<span className="wy-pending-label text-ui-11">{desk ? "对话为主" : "案头为主"}</span>
 						</button>
 					)}
-					<button
-						type="button"
-						className="wy-btn"
-						onClick={() => setOpen(false)}
-						title="收起工作台"
-						aria-label="收起工作台"
-					>
-						<CloseIcon size={12} />
-					</button>
 				</div>
-			</header>
+			</CanvasHeader>
 
 			{/* 内容视口（含原文核查浮层抽屉） */}
 			<div key={cwd} className="relative min-h-0 flex-1 overflow-hidden">

@@ -780,7 +780,7 @@ export function AtlasComparePanel() {
 
 	const [toolsOpen, setToolsOpen] = useState(false);
 	const [developerOpen, setDeveloperOpen] = useState(false);
-	const [fillSingle, setFillSingle] = useState(true);
+	const [fillSingle, setFillSingle] = useState(false);
 	const toolbarRef = useRef<HTMLDivElement>(null);
 	const moreRef = useRef<HTMLButtonElement>(null);
 
@@ -1156,7 +1156,8 @@ export function AtlasComparePanel() {
 	);
 
 	useEffect(() => {
-		// 同一世界退出沙盘又回来时，旧 iframe 的读档、定时器和忙碌状态也必须作废。
+		// 切换世界、沙盘地址或重新加载时，即使模式不变也要作废旧 iframe 的读档和定时器。
+		void restoreKey;
 		autoRestoreSeqRef.current += 1;
 		loadSnapshotSeqRef.current += 1;
 		clearBridgeTimer();
@@ -1906,7 +1907,7 @@ export function AtlasComparePanel() {
 	};
 
 	return (
-		<div className="relative flex h-full min-h-0 flex-col">
+		<div className="relative isolate flex h-full min-h-0 flex-col">
 			<div
 				ref={toolbarRef}
 				className={
@@ -1940,37 +1941,39 @@ export function AtlasComparePanel() {
 					</button>
 				) : (
 					<>
-						{groupedOptions.length > 0 && (
-							<Select
-								ariaLabel="选择主图或左侧地图"
-								variant="ghost"
-								className="h-7 min-w-0 flex-1 px-1.5!"
-								value={leftMap ? `map:${leftMap.relPath}` : "选择地图"}
-								options={groupedOptions}
-								onChange={changeAsset}
-							/>
-						)}
-						{mapMode !== "single" && imageOptions.length > 0 && (
-							<>
-								<button
-									type="button"
-									onClick={swapMaps}
-									className={`${toolClass} w-6`}
-									title="交换左右地图"
-									aria-label="交换左右地图"
-								>
-									⇄
-								</button>
+						<div className="flex min-w-0 flex-1 items-center gap-1">
+							{groupedOptions.length > 0 && (
 								<Select
-									ariaLabel="选择右侧比对地图"
+									ariaLabel="选择主图或左侧地图"
 									variant="ghost"
-									className="h-7 min-w-0 flex-1 px-1.5!"
-									value={rightMap?.relPath ?? ""}
-									options={imageOptions}
-									onChange={setRightMapPath}
+									className="h-7 min-w-0 px-1.5!"
+									value={leftMap ? `map:${leftMap.relPath}` : "选择地图"}
+									options={groupedOptions}
+									onChange={changeAsset}
 								/>
-							</>
-						)}
+							)}
+							{mapMode !== "single" && imageOptions.length > 0 && (
+								<>
+									<button
+										type="button"
+										onClick={swapMaps}
+										className={`${toolClass} w-6`}
+										title="交换左右地图"
+										aria-label="交换左右地图"
+									>
+										⇄
+									</button>
+									<Select
+										ariaLabel="选择右侧比对地图"
+										variant="ghost"
+										className="h-7 min-w-0 px-1.5!"
+										value={rightMap?.relPath ?? ""}
+										options={imageOptions}
+										onChange={setRightMapPath}
+									/>
+								</>
+							)}
+						</div>
 						{leftMap && (
 							<>
 								<button
@@ -2314,7 +2317,11 @@ export function AtlasComparePanel() {
 												: "仅供预览，暂不支持此格式建图"}
 									</span>
 									{failedPreview !== preview.src && (
-										<button type="button" className="wy-btn shrink-0" onClick={() => setFillPreview(!fillPreview)}>
+										<button
+											type="button"
+											className="wy-btn shrink-0"
+											onClick={() => setFillPreview(!fillPreview)}
+										>
 											{fillPreview ? "全图" : "铺满"}
 										</button>
 									)}

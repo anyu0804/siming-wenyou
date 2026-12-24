@@ -36,6 +36,9 @@ export const en: Messages = {
 	wenyou: {
 		workbenchLabel: "Campaign Desk",
 		toggleCanvas: "Toggle Wenyou Campaign Canvas",
+		setting: "Setting",
+		chronicle: "Chronicle",
+		turn: "Turn {turn}",
 	},
 	storageStartup: {
 		preparing: "Preparing…",

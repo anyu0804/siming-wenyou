@@ -1,4 +1,4 @@
-import { Fragment } from "react";
+import { Fragment, type ReactElement, type ReactNode } from "react";
 import { useWenyouCanvasStore } from "../../stores/wenyou-canvas";
 import { SourceHoverTrigger } from "./SourceHoverPreview";
 
@@ -56,6 +56,45 @@ export function parseSourceLinkSegments(
 	return segments.length > 0 ? segments : [{ kind: "text", text, offset: 0 }];
 }
 
+const words = new Intl.Segmenter("zh", { granularity: "word" });
+
+/** 末词、句末标点与连续脚注一起换行。整组超过栏宽时仍允许在组内折行。 */
+function groupNotes(parts: (string | ReactElement)[]) {
+	const result: ReactNode[] = [];
+	let text = "";
+	let notes: ReactElement[] = [];
+	const flush = () => {
+		const base = text.replace(/[\p{P}\p{Zs}\t]+$/u, "");
+		const last = words.segment(base).containing(base.length - 1);
+		const start = last && !/\s/u.test(last.segment) ? last.index : base.length;
+		result.push(
+			<Fragment key={notes[0]?.key}>
+				{text.slice(0, start)}
+				<span className="inline-block max-w-full align-baseline">
+					{text.slice(start)}
+					<sup className="relative -top-0.5 ml-px align-baseline text-ui-10 leading-none">{notes}</sup>
+				</span>
+			</Fragment>,
+		);
+		notes = [];
+	};
+	for (const [index, part] of parts.entries()) {
+		if (typeof part !== "string") {
+			notes.push(part);
+			continue;
+		}
+		if (notes.length) {
+			// 引用之间的水平空白不拆组，保留显式换行和段尾空白。
+			if (index < parts.length - 1 && /^[\p{Zs}\t]+$/u.test(part)) continue;
+			flush();
+		}
+		text = part;
+	}
+	if (notes.length) flush();
+	else result.push(text);
+	return result;
+}
+
 /** 按首次出现顺序编号。同一条原话跨段复用编号，段尾只补充未在行内标出的出处。 */
 export function createSourceNotes(knownSourceIds?: ReadonlySet<string>, fullText?: string) {
 	const numbers = new Map<string, number>();
@@ -76,34 +115,26 @@ export function createSourceNotes(knownSourceIds?: ReadonlySet<string>, fullText
 		const note = (id: string, key: string) => {
 			const n = number(id);
 			return (
-				<sup
+				<SourceHoverTrigger
 					key={key}
-					className="relative -top-0.5 mx-px inline-block align-baseline text-ui-10 leading-none"
+					sourceIds={[id]}
+					ariaLabel={`脚注 ${n}，查看群聊原文`}
+					onClick={() => void useWenyouCanvasStore.getState().openSourceContext(id)}
+					className="min-w-3.5 cursor-pointer rounded-sm px-0.5 py-1 font-medium text-ink-dim tabular-nums hover:bg-hover hover:text-accent focus-visible:text-accent focus-visible:outline-accent"
 				>
-					<SourceHoverTrigger
-						sourceIds={[id]}
-						ariaLabel={`脚注 ${n}，查看群聊原文`}
-						onClick={() => void useWenyouCanvasStore.getState().openSourceContext(id)}
-						className="min-w-3.5 cursor-pointer rounded-sm px-0.5 py-1 font-medium text-accent tabular-nums hover:bg-hover focus-visible:outline-accent"
-					>
-						{n}
-					</SourceHoverTrigger>
-				</sup>
+					{n}
+				</SourceHoverTrigger>
 			);
 		};
 		const inline = (value: string) =>
 			parseSourceLinkSegments(value, known).map((segment) =>
-				segment.kind === "text" ? (
-					<Fragment key={segment.offset}>{segment.text}</Fragment>
-				) : (
-					note(segment.id, String(segment.offset))
-				),
+				segment.kind === "text" ? segment.text : note(segment.id, String(segment.offset)),
 			);
 		const heading = inline(title);
 		const body = inline(text);
 		for (const ref of sourceRefs) {
 			if (ref && !cited.has(ref)) body.push(note(ref, `ref-${ref}`));
 		}
-		return { heading, body, ids: [...cited] };
+		return { heading: groupNotes(heading), body: groupNotes(body), ids: [...cited] };
 	};
 }

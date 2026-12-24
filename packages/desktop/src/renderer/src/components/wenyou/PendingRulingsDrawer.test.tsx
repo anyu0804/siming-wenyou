@@ -222,6 +222,26 @@ describe("PendingRulingsDrawer 信箱交互", () => {
 		expect(useWenyouCanvasStore.getState().sourceDrawer.sourceId).toBe("dice-r1");
 	});
 
+	it("台账草案只显示一次重复摘要，保留标题出处和其他事项的补充说明", () => {
+		const title = "抽调朔北镇八千人夜袭南岸";
+		setOverviewState([
+			makeItem({
+				id: "ledger:1",
+				origin: "ledger_draft",
+				originLabel: "台账草案",
+				title,
+				detail: `[未定案草案] ${title}`,
+				sourceRefs: ["src-1", "src-2"],
+			}),
+			makeItem({ id: "b1" }),
+		]);
+		renderDrawer();
+		expect(container!.textContent?.split(title)).toHaveLength(2);
+		expect(container!.textContent).toContain("等待掷骰 1d100");
+		const heading = [...container!.querySelectorAll("p")].find((p) => p.textContent?.includes(title));
+		expect(heading?.querySelectorAll("sup button")).toHaveLength(2);
+	});
+
 	it("pending 卡片支持忽略、标为已裁定（带备注）与恢复", async () => {
 		execMocks.wenyouUpdatePendingRuling.mockResolvedValue([makeItem({ id: "a1" })]);
 		setOverviewState([makeItem({ id: "a1" })]);
@@ -295,7 +315,9 @@ describe("PendingRulingsDrawer 信箱交互", () => {
 		});
 		expect(draftMocks.updateDraft).toHaveBeenCalledTimes(1);
 		const [, updater] = draftMocks.updateDraft.mock.calls[0] as [unknown, (entry: unknown) => unknown];
-		const entry = updater({ document: composerDocumentFromText("先核河防") }) as { document: ComposerDocument };
+		const entry = updater({ document: composerDocumentFromText("先核河防") }) as {
+			document: ComposerDocument;
+		};
 		const text = composerDocumentText(entry.document);
 		expect(text).toMatch(/^先核河防\n/);
 		expect(text).toContain("南岸攻势侦察检定");

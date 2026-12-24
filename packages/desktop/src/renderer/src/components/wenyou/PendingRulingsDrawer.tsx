@@ -70,7 +70,16 @@ export function PendingRulingsDrawer() {
 		if (!open) return [];
 		const annotate = createSourceNotes();
 		const list = filter === "all" ? items : items.filter((r) => r.status === filter);
-		return list.map((item) => ({ item, note: annotate(item.detail || "", item.sourceRefs, item.title) }));
+		return list.map((item) => {
+			// 台账草案的标题已去掉草案标记。只合并重复行，保留原始记录和出处。
+			const detail = item.detail?.trim() ?? "";
+			const plain = item.origin === "ledger_draft" ? detail.replace(/^\[未定案草案\]\s*/, "") : detail;
+			const hasDetail = !!detail && plain !== item.title.trim();
+			const note = hasDetail
+				? annotate(item.detail, item.sourceRefs, item.title)
+				: annotate(item.title, item.sourceRefs);
+			return { item, note, hasDetail };
+		});
 	}, [items, filter, open]);
 
 	if (!open) return null;
@@ -118,11 +127,7 @@ export function PendingRulingsDrawer() {
 	};
 
 	return (
-		<div
-			className="absolute inset-0 z-10 flex flex-col bg-canvas/96 backdrop-blur-xs"
-			role="dialog"
-			aria-label="待裁定信箱"
-		>
+		<div className="absolute inset-0 z-10 flex flex-col bg-canvas" role="dialog" aria-label="待裁定信箱">
 			{/* 顶部：标题 + 计数 + 新增/关闭 */}
 			<div className="wy-toolbar justify-between">
 				<div className="flex min-w-0 items-center gap-2">
@@ -221,7 +226,7 @@ export function PendingRulingsDrawer() {
 					<div className="py-12 text-center text-ui-12 text-ink-faint">当前筛选条件下暂无待裁定事项。</div>
 				) : (
 					<div className="wy-card mx-auto max-w-[48rem]">
-						{filtered.map(({ item, note }, idx) => (
+						{filtered.map(({ item, note, hasDetail }, idx) => (
 							<SourceHoverTrigger
 								key={item.id}
 								sourceIds={note.ids}
@@ -248,10 +253,9 @@ export function PendingRulingsDrawer() {
 									</details>
 								</div>
 								<p className="mt-1.5 select-text text-ui-14 font-medium text-ink">
-									{note.heading}
-									{!item.detail && note.body}
+									{hasDetail ? note.heading : note.body}
 								</p>
-								{item.detail && (
+								{hasDetail && (
 									<p className="mt-1 select-text whitespace-pre-wrap text-ui-13 leading-relaxed text-ink-2">
 										{note.body}
 									</p>

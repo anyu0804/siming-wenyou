@@ -14,17 +14,17 @@ import { SourceHoverTrigger } from "./SourceHoverPreview";
 import { createSourceNotes } from "./SourceNotes";
 import { formatShortTime, isRemoteCwd, unwrapCwdPath } from "./wenyou-helpers";
 
-type Status = { label: string; tone?: "ok" | "warn" | "err" | "accent" };
+type Status = { label: string; tone?: "ok" | "warn" | "err" };
 const PROGRESS_STATUS_META: Record<BriefingProgressItem["status"], Status> = {
 	settled: { label: "已定案", tone: "ok" },
-	in_progress: { label: "推进中", tone: "accent" },
+	in_progress: { label: "推进中", tone: "warn" },
 	pending_roll: { label: "待掷骰", tone: "warn" },
 	blocked: { label: "受阻", tone: "err" },
 };
 
 const RELIABILITY_META: Record<IntelReliability, Status> = {
 	gm_fact: { label: "GM 裁定事实", tone: "ok" },
-	propaganda: { label: "单方宣传口径", tone: "err" },
+	propaganda: { label: "单方宣传口径" },
 	unconfirmed_draft: { label: "小群未定案草案", tone: "warn" },
 	player_ooc: { label: "玩家 OOC" },
 };
@@ -231,7 +231,7 @@ export function BriefingPanel() {
 											}))}
 										/>
 									) : (
-										<span className="text-accent">{currentBriefing.turnLabel}</span>
+										<span>{currentBriefing.turnLabel}</span>
 									)}
 									<details className="min-w-0 text-right">
 										<summary className="cursor-pointer hover:text-ink">详情</summary>

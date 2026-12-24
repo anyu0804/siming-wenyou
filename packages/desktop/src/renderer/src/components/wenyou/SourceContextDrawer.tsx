@@ -50,7 +50,7 @@ export function SourceContextDrawer() {
 
 	return (
 		<div
-			className="absolute inset-0 z-20 flex flex-col bg-canvas/95 backdrop-blur-xs"
+			className="absolute inset-0 z-20 flex flex-col bg-canvas"
 			role="dialog"
 			aria-label="群聊原文核查抽屉"
 		>

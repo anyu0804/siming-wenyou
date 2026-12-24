@@ -173,6 +173,28 @@
 .wy-nav-short {
 	display: none;
 }
+/* 沿用画布的宽度断点。窗口标题栏留出拖动区，按钮单独接收点击。 */
+.wy-titlebar-slot {
+	container: canvas / inline-size;
+}
+.wy-titlebar-slot .wy-head {
+	height: 100%;
+	min-height: 0;
+	padding-block: 0;
+}
+.wy-titlebar-slot .wy-actions {
+	flex: 1;
+	justify-content: flex-end;
+}
+.wy-titlebar-slot button {
+	-webkit-app-region: no-drag;
+}
+.wy-titlebar-slot .wy-nav button {
+	height: 3rem;
+}
+.wy-titlebar-slot .wy-nav button[aria-pressed="true"]::after {
+	bottom: 0;
+}
 @container canvas (max-width: 760px) {
 	.wy-head {
 		padding-inline: 0.625rem;

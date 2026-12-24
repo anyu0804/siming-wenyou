@@ -193,13 +193,13 @@ it("全文脚注按首现编号，行内与结构化出处去重，点击仍传�
 						{
 							title: "渡江",
 							status: "pending_roll",
-							detail: `已移师南岸[${first}]`,
+							detail: `已移师南岸。[${first}]`,
 							sourceRefs: [first, second, second],
 						},
 					],
 					diplomacySummary: "暂无",
 					intelChecks: [],
-					strategicJudgment: `核实消息[${second}]`,
+					strategicJudgment: `核实「消息！」[${second}] [${first}]`,
 					coveredSourceIds: [first, second],
 					markdownPath: "",
 					jsonPath: "",
@@ -216,7 +216,11 @@ it("全文脚注按首现编号，行内与结构化出处去重，点击仍传�
 		root = createRoot(container);
 		act(() => root!.render(createElement(BriefingPanel)));
 		const notes = [...container.querySelectorAll<HTMLButtonElement>("sup button")];
-		expect(notes.map((button) => button.textContent)).toEqual(["1", "1", "2", "2"]);
+		expect(notes.map((button) => button.textContent)).toEqual(["1", "1", "2", "2", "1"]);
+		const groups = [...container.querySelectorAll("sup")];
+		expect(groups.map((group) => group.textContent)).toEqual(["1", "12", "21"]);
+		expect(groups[1]?.parentElement?.textContent).toMatch(/岸。12$/);
+		expect(groups[2]?.parentElement?.textContent).toMatch(/息！」21$/);
 		expect(container.textContent).not.toContain(first);
 		expect(container.textContent).toContain("待掷骰");
 		expect(container.querySelector("details:not([open])")?.textContent).toContain("briefing-001");
