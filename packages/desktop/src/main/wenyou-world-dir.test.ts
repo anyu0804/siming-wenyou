@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -33,6 +33,21 @@ describe("wenyou-world-dir", () => {
 		await writeFile(join(copy, "world-state.json"), '{"currentEra":"景平七年"}');
 		expect(await ensureDemoCampaign(source, root)).toBe(copy);
 		expect(await readFile(join(copy, "world-state.json"), "utf8")).toContain("景平七年");
+	});
+
+	it("并发首次打开同一示例时共享一个已完成的副本", async () => {
+		const root = await mkdtemp(join(tmpdir(), "wenyou-demo-concurrent-"));
+		createdRoots.push(root);
+		const source = join(__dirname, "../../../../fixtures/demo-campaign");
+		const copies = await Promise.all(
+			Array.from({ length: 8 }, () => ensureDemoCampaign(source, root)),
+		);
+		expect(new Set(copies).size).toBe(1);
+		expect(await readdir(root)).toEqual([basename(copies[0]!)]);
+		expect(await readFile(join(copies[0]!, ".wenyou/demo-origin"), "utf8")).toBe("canglan-era");
+		await writeFile(join(copies[0]!, "world-state.json"), '{"currentEra":"景平七年"}');
+		expect(await ensureDemoCampaign(source, root)).toBe(copies[0]);
+		expect(await readFile(join(copies[0]!, "world-state.json"), "utf8")).toContain("景平七年");
 	});
 
 	it("sanitizeWorldFolderName 保留中文、过滤路径穿越字符并规避 Windows 保留设备名", () => {

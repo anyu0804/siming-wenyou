@@ -1354,6 +1354,7 @@ async function withMapWriteLock<T>(cwd: string, task: () => Promise<T>): Promise
 /**
  * 将沙盘导出的 wenyou-project JSON 校验后原子落盘至 05-沙盘与图集/。
  * 强制执行工作区互斥锁、父目录与目标文件 realpath 符号链接越界校验，并在异常时清理临时文件。
+ * 仅当前自动存档可以覆盖；历史快照重名时分配独立文件。
  */
 export async function saveMapSnapshot(
 	cwd: string,
@@ -1380,51 +1381,68 @@ export async function saveMapSnapshot(
 	if (!safeStem || safeStem === "." || safeStem === "..") {
 		throw new Error(`非法快照文件名：${fileName}`);
 	}
-	const relPath = normalizeVaultPath(`05-沙盘与图集/${safeStem}.json`);
-	const intentionallyEmpty = relPath === WENYOU_ACTIVE_SANDBOX_PATH && content.trim() === WENYOU_EMPTY_SANDBOX_CONTENT;
+	const requestedPath = normalizeVaultPath(`05-沙盘与图集/${safeStem}.json`);
+	const isAutosave = requestedPath === WENYOU_ACTIVE_SANDBOX_PATH;
+	const intentionallyEmpty = isAutosave && content.trim() === WENYOU_EMPTY_SANDBOX_CONTENT;
 	const parsed = intentionallyEmpty ? null : parseMapSnapshotContent(content, ".json", basename(rawName, ".json"));
 	if (!intentionallyEmpty && parsed?.format !== "wenyou-project") {
 		throw new Error("保存失败：content 必须是合法的 wenyou-project JSON");
 	}
-	if (isPrivateVaultPath(relPath)) {
+	if (isPrivateVaultPath(requestedPath)) {
 		throw new Error("快照写入路径不得落入受限目录");
 	}
 	return withMapWriteLock(cwd, async () => {
-		const checked = await assertRealTargetInsideWorkspace(cwd, relPath);
-		if (!checked.realRelPath.startsWith("05-沙盘与图集/") || isPrivateVaultPath(checked.realRelPath)) {
-			throw new Error("快照写入路径越界或落入受限目录，已拒绝写入");
-		}
-		const absPath = checked.absPath;
-		try {
-			const existingStat = await lstat(absPath);
-			if (existingStat.isSymbolicLink()) {
-				throw new Error("符号链接目标禁止覆盖写入，已拒绝保存快照");
+		for (let suffix = 1; suffix <= (isAutosave ? 1 : 999); suffix++) {
+			const relPath = suffix === 1 ? requestedPath : normalizeVaultPath(`05-沙盘与图集/${safeStem}-${suffix}.json`);
+			const checked = await assertRealTargetInsideWorkspace(cwd, relPath);
+			if (!checked.realRelPath.startsWith("05-沙盘与图集/") || isPrivateVaultPath(checked.realRelPath)) {
+				throw new Error("快照写入路径越界或落入受限目录，已拒绝写入");
 			}
-		} catch (err) {
-			if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") {
-				throw err;
+			const absPath = checked.absPath;
+			try {
+				const existingStat = await lstat(absPath);
+				if (existingStat.isSymbolicLink()) {
+					throw new Error("符号链接目标禁止覆盖写入，已拒绝保存快照");
+				}
+				if (!existingStat.isFile()) throw new Error("目标快照路径不是常规文件");
+				if (!isAutosave) continue;
+			} catch (err) {
+				if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") throw err;
 			}
+			await mkdir(dirname(absPath), { recursive: true });
+			const verifiedAfterMkdir = await assertRealTargetInsideWorkspace(cwd, relPath);
+			if (
+				!verifiedAfterMkdir.realRelPath.startsWith("05-沙盘与图集/") ||
+				isPrivateVaultPath(verifiedAfterMkdir.realRelPath)
+			) {
+				throw new Error("快照写入路径越界或落入受限目录，已拒绝写入");
+			}
+			const tmpPath = `${absPath}.tmp-${randomUUID()}`;
+			let reserved = false;
+			try {
+				await writeFile(tmpPath, content, "utf8");
+				if (!isAutosave) {
+					// 先独占占位；即使另一进程在检查后抢先写入，也绝不覆盖其历史快照。
+					try {
+						await writeFile(absPath, "", { flag: "wx" });
+						reserved = true;
+					} catch (err) {
+						if ((err as NodeJS.ErrnoException)?.code === "EEXIST") continue;
+						throw err;
+					}
+				}
+				await rename(tmpPath, absPath);
+				reserved = false;
+			} finally {
+				await unlink(tmpPath).catch(() => undefined);
+				if (reserved) await unlink(absPath).catch(() => undefined);
+			}
+			const info = await stat(absPath);
+			return parsed
+				? buildSnapshotSummary(relPath, parsed, info.size, info.mtimeMs)
+				: buildEmptySandboxSummary(relPath, info.size, info.mtimeMs);
 		}
-		await mkdir(dirname(absPath), { recursive: true });
-		const verifiedAfterMkdir = await assertRealTargetInsideWorkspace(cwd, relPath);
-		if (
-			!verifiedAfterMkdir.realRelPath.startsWith("05-沙盘与图集/") ||
-			isPrivateVaultPath(verifiedAfterMkdir.realRelPath)
-		) {
-			throw new Error("快照写入路径越界或落入受限目录，已拒绝写入");
-		}
-		const tmpPath = `${absPath}.tmp-${randomUUID().slice(0, 8)}`;
-		try {
-			await writeFile(tmpPath, content, "utf8");
-			await rename(tmpPath, absPath);
-		} catch (err) {
-			await unlink(tmpPath).catch(() => undefined);
-			throw err;
-		}
-		const info = await stat(absPath);
-		return parsed
-			? buildSnapshotSummary(relPath, parsed, info.size, info.mtimeMs)
-			: buildEmptySandboxSummary(relPath, info.size, info.mtimeMs);
+		throw new Error("同名历史快照过多，请更换快照名");
 	});
 }
 

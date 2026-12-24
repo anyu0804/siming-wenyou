@@ -717,7 +717,7 @@ describe("map-state 纯算法与多格式解析/跨回合差分/安全边界", (
 		expect(insp.states.find((s) => s.name === "赵国")?.cellCount).toBe(2);
 	});
 
-	it("saveMapSnapshot 拒绝符号链接越界写穿、串行并发写入并在 rename 失败时清理 .tmp 残留", async () => {
+	it("saveMapSnapshot 拒绝符号链接越界和非文件目标；并发历史快照不覆盖，自动存档可覆盖", async () => {
 		const parent = await mkdtemp(join(tmpdir(), "wenyou-map-sec-"));
 		tempDirs.push(parent);
 		const root = join(parent, "vault");
@@ -738,13 +738,13 @@ describe("map-state 纯算法与多格式解析/跨回合差分/安全边界", (
 		expect(existsSync(join(outside, "escape.json"))).toBe(false);
 		await rm(mapDir, { recursive: true, force: true });
 
-		// 2. rename 失败（目标位置被目录占用）时清理 .tmp-* 临时文件
+		// 2. 目标位置被目录占用时拒绝写入，不遗留 .tmp-* 临时文件
 		await mkdir(join(mapDir, "occupied.json"), { recursive: true });
 		await expect(saveMapSnapshot(root, "occupied.json", validJson)).rejects.toThrow();
 		const leftover = (await readdir(mapDir)).filter((name) => name.includes(".tmp-"));
 		expect(leftover).toEqual([]);
 
-		// 3. 并发写入同一快照经互斥锁串行完成且内容完整有效 JSON
+		// 3. 并发保存同名历史快照经互斥锁分配不同文件，两份原文均保留
 		const service = new WenyouService();
 		const v2 = makeProjectV4Json({
 			statesByCell: [2, 2],
@@ -755,9 +755,22 @@ describe("map-state 纯算法与多格式解析/跨回合差分/安全边界", (
 			service.saveMapSnapshot(root, "concurrent.json", validJson),
 			service.saveMapSnapshot(root, "concurrent.json", v2),
 		]);
-		expect(results).toHaveLength(2);
-		const finalRaw = await readFile(join(mapDir, "concurrent.json"), "utf8");
-		expect(() => JSON.parse(finalRaw)).not.toThrow();
+		expect(results.map((item) => item.relPath)).toEqual([
+			"05-沙盘与图集/concurrent.json",
+			"05-沙盘与图集/concurrent-2.json",
+		]);
+		expect(await readMapSnapshotRaw(root, results[0]!.relPath)).toMatchObject({ content: validJson });
+		expect(await readMapSnapshotRaw(root, results[1]!.relPath)).toMatchObject({ content: v2 });
+		const third = await service.saveMapSnapshot(root, "concurrent.json", validJson);
+		expect(third.relPath).toBe("05-沙盘与图集/concurrent-3.json");
+		expect(await readMapSnapshotRaw(root, results[1]!.relPath)).toMatchObject({ content: v2 });
+		expect((await readdir(mapDir)).filter((name) => name.includes(".tmp-"))).toEqual([]);
+
+		// 当前自动存档仍可覆盖，不能每次编辑都产生一份新历史快照。
+		await service.saveMapSnapshot(root, WENYOU_ACTIVE_SANDBOX_FILE, validJson);
+		const auto = await service.saveMapSnapshot(root, WENYOU_ACTIVE_SANDBOX_FILE, v2);
+		expect(auto.relPath).toBe(WENYOU_ACTIVE_SANDBOX_PATH);
+		expect(await readMapSnapshotRaw(root, auto.relPath)).toMatchObject({ content: v2 });
 	});
 
 	it("v0.3.0 listMapSnapshots 扫描工作区根目录顶层 .map 但绝不扫描根目录 .json（防止误扫 manifest.json）", async () => {

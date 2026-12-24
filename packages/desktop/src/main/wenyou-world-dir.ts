@@ -7,8 +7,25 @@ export function defaultWorldsRootDir(): string {
 	return join(homedir(), ".wenyou-pro", "worlds");
 }
 
-/** 只复制示例的公开资料。复用本机已完成的副本，保留玩家的裁定和沙盘改动。 */
+const pendingDemoCopies = new Map<string, Promise<string>>();
+
+/** 同一父目录的并发首次打开复用一个建档任务，避免看到未完成的副本后重复建档。 */
 export async function ensureDemoCampaign(source: string, parent = defaultWorldsRootDir()): Promise<string> {
+	const resolvedParent = resolve(parent);
+	const key = process.platform === "win32" ? resolvedParent.toLowerCase() : resolvedParent;
+	const pending = pendingDemoCopies.get(key);
+	if (pending) return pending;
+	const copy = copyDemoCampaign(source, resolvedParent);
+	pendingDemoCopies.set(key, copy);
+	try {
+		return await copy;
+	} finally {
+		pendingDemoCopies.delete(key);
+	}
+}
+
+/** 只复制示例的公开资料。复用本机已完成的副本，保留玩家的裁定和沙盘改动。 */
+async function copyDemoCampaign(source: string, parent: string): Promise<string> {
 	const name = "沧澜纪元·河朔风云（示例）";
 	await mkdir(parent, { recursive: true });
 	for (let suffix = 1; suffix < 1000; suffix++) {
@@ -35,7 +52,13 @@ export async function ensureDemoCampaign(source: string, parent = defaultWorldsR
 			}
 		}
 		// 独占创建，缺少完成标识的旧目录或同名世界永不覆盖。
-		await mkdir(cwd);
+		try {
+			await mkdir(cwd);
+		} catch (error) {
+			// 其他进程若抢先占用该目录，继续寻找，不覆盖，也不向用户报 EEXIST。
+			if ((error as NodeJS.ErrnoException).code === "EEXIST") continue;
+			throw error;
+		}
 		for (const item of await readdir(source)) {
 			await cp(join(source, item), join(cwd, item), {
 				recursive: true,
