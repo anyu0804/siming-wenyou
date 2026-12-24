@@ -305,6 +305,30 @@ describe("PendingRulingsDrawer 信箱交互", () => {
 });
 
 describe("useWenyouCanvasStore 待裁定轻提示基线", () => {
+	it("旧世界裁定迟到，即使两边条目同名同编号也不能替换当前信箱", async () => {
+		setOverviewState([makeItem({})]);
+		const other = { ...makeOverview([makeItem({})]), cwd: "/mock/other" };
+		execMocks.wenyouGetOverview.mockResolvedValueOnce(other);
+		const canvas = useWenyouCanvasStore.getState();
+		execMocks.wenyouUpdatePendingRuling.mockImplementationOnce(async () => {
+			await canvas.syncActiveCwd(other.cwd);
+			return [makeItem({ status: "resolved" })];
+		});
+		await canvas.updatePendingRuling({ id: makeItem({}).id, status: "resolved" });
+		expect(useWenyouCanvasStore.getState().overview).toEqual(other);
+	});
+
+	it("旧世界的保存回调不会打断新世界首次读取", async () => {
+		setOverviewState([]);
+		const other = { ...makeOverview([]), cwd: "/mock/other" };
+		execMocks.wenyouGetOverview.mockResolvedValueOnce(other);
+		const canvas = useWenyouCanvasStore.getState();
+		const loading = canvas.syncActiveCwd(other.cwd);
+		await canvas.refreshOverview("/mock/world", { silent: true });
+		await loading;
+		expect(useWenyouCanvasStore.getState().overview).toEqual(other);
+	});
+
 	it("首次加载只记基线不弹 Toast；同工作区增量出现新 pending 才弹 warning", async () => {
 		const first = makeOverview([makeItem({ id: "p1", title: "首轮待裁事项" })]);
 		execMocks.wenyouGetOverview.mockResolvedValue(first);

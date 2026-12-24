@@ -810,6 +810,41 @@ it("底图预览不会盖住异步恢复的快照", async () => {
 	expect(host.textContent).not.toContain("用此图建战区");
 });
 
+it("用户载入快照后，迟到的自动恢复不得强制覆盖该快照", async () => {
+	const restoring = deferred<{ fileName: string; content: string }>();
+	execApiMocks.wenyouReadMapSnapshotRaw
+		.mockReturnValueOnce(restoring.promise)
+		.mockResolvedValueOnce({ fileName: "manual.json", content: "manual" });
+	await act(async () => root.render(<AtlasComparePanel />));
+	const { mockWin, postMessage } = attachMockIframeWindow(host.querySelector("iframe")!);
+	await act(async () => dispatchSandboxState(mockWin, { activeMapId: null }));
+	await openMapTools();
+	const load = [...host.querySelectorAll("button")].find((b) => b.textContent === "载入快照")!;
+	await act(async () => load.click());
+	await act(async () => restoring.resolve({ fileName: "old.json", content: "old" }));
+	const sent = postMessage.mock.calls.map(([message]) => message).filter((m) => m.type === "load_project");
+	expect(sent.map((m) => m.payload.projectJson)).toEqual(["manual"]);
+});
+
+it("读档中退出再回到同一沙盘，新窗口可用且不接收旧读档结果", async () => {
+	const reading = deferred<{ fileName: string; content: string }>();
+	execApiMocks.wenyouReadMapSnapshotRaw.mockReturnValueOnce(reading.promise);
+	await act(async () => root.render(<AtlasComparePanel />));
+	const previous = attachMockIframeWindow(host.querySelector("iframe")!);
+	await act(async () => dispatchSandboxState(previous.mockWin, { activeMapId: "original" }));
+	await openMapTools();
+	const load = [...host.querySelectorAll("button")].find((b) => b.textContent === "载入快照")!;
+	await act(async () => load.click());
+	await act(async () => useWenyouCanvasStore.getState().setMapMode("single"));
+	await act(async () => useWenyouCanvasStore.getState().setMapMode("pixi-sandbox"));
+	const next = attachMockIframeWindow(host.querySelector("iframe")!);
+	await act(async () => dispatchSandboxState(next.mockWin, { activeMapId: "current" }));
+	await openMapTools();
+	expect([...host.querySelectorAll("button")].find((b) => b.textContent === "载入快照")?.disabled).toBe(false);
+	await act(async () => reading.resolve({ fileName: "old.json", content: "old" }));
+	expect(next.postMessage.mock.calls.some(([msg]) => msg.type === "load_project")).toBe(false);
+});
+
 it("does not treat a later legacy empty ready as startup", async () => {
 	await act(async () => root.render(<AtlasComparePanel />));
 	const { mockWin, postMessage } = attachMockIframeWindow(host.querySelector("iframe")!);

@@ -373,6 +373,18 @@ describe("CreateWorldDialog", () => {
 		expect(useUiPreferencesStore.getState().onboardingForceOpen).toBe(false);
 	});
 
+	it("改选群聊时世界名跟随当前选择，移除原主群后不带入旧名字", async () => {
+		await act(async () => root.render(<CreateWorldDialog />));
+		const [first, second] = document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+		const name = document.querySelector<HTMLInputElement>('input[placeholder*="留空则自动使用主群名"]')!;
+		await act(async () => first!.click());
+		await act(async () => second!.click());
+		await act(async () => first!.click());
+		expect(name.value).toBe("示例内阁");
+		await act(async () => second!.click());
+		expect(name.value).toBe("");
+	});
+
 	it("上一步保留手工填写内容，另选空白开局不夹带原来勾选的群", async () => {
 		await act(async () => root.render(<CreateWorldDialog />));
 		const button = (s: string) =>
@@ -528,6 +540,34 @@ describe("CreateWorldDialog", () => {
 		await act(async () => button("创建并本地同步").click());
 		expect(toastMock).toHaveBeenCalledWith("info", expect.stringContaining("没有新消息"), "司命");
 		expect(toastMock).not.toHaveBeenCalledWith("warning", expect.any(String), "司命");
+	});
+
+	it("初始化目录时切走，继续完成原世界的群聊同步，但不抢回页面或自动发送", async () => {
+		execMocks.wenyouInitCampaign.mockImplementationOnce(async ({ cwd }) => {
+			sessionsState.newSessionDraft.cwd = "/mock/另一世界";
+			return makeOverview(cwd, "初始世界");
+		});
+		const result = await bootstrapCampaignWorld({
+			bindings: [{ groupId: "100000001", groupName: "初始世界", role: "main" }],
+			ntqqReady: true,
+		});
+		expect(piMocks.wenyouNtqqSyncCampaign).toHaveBeenCalledWith({ cwd: result.cwd, limit: 500 });
+		expect(sessionsState.activateNewSessionDraftForCwd).not.toHaveBeenCalled();
+		expect(sessionsState.createSession).not.toHaveBeenCalled();
+		expect(sessionsState.newSessionDraft.cwd).toBe("/mock/另一世界");
+	});
+
+	it("按日期建档的摘要生成失败时保留本地记录，不自动启动模型重新抓群", async () => {
+		execMocks.wenyouBuildBootstrapDigest.mockRejectedValueOnce(new Error("写入摘要失败"));
+		const result = await bootstrapCampaignWorld({
+			bindings: [{ groupId: "100000001", role: "main" }],
+			ntqqReady: true,
+			since: "2026-04-01",
+		});
+		expect(result.agentTriggered).toBe("skipped");
+		expect(sessionsState.createSession).not.toHaveBeenCalled();
+		expect(execMocks.prompt).not.toHaveBeenCalled();
+		expect(toastMock).toHaveBeenCalledWith("warning", expect.stringContaining("写入摘要失败"), "司命");
 	});
 
 	it("等待建档摘要时切换世界，迟到的群聊不会写进新草稿或发给其他卷宗", async () => {
@@ -798,6 +838,7 @@ describe("CreateWorldDialog", () => {
 		expect(piMocks.wenyouNtqqSyncCampaign).not.toHaveBeenCalled();
 		expect(execMocks.wenyouPullQq).toHaveBeenCalledWith({
 			cwd: expect.any(String),
+			skipNtqq: true,
 		});
 		expect(sessionsState.createSession).not.toHaveBeenCalled();
 		expect(execMocks.prompt).not.toHaveBeenCalled();
@@ -1004,6 +1045,27 @@ describe("CreateWorldDialog", () => {
 });
 
 describe("NtqqGroupBindDialog 日期抽取与 Token 预估", () => {
+	it("直接保存时保留手填群号，清空自选日期不能触发不限日期的同步", async () => {
+		piMocks.wenyouNtqqGetCampaignBindings.mockResolvedValueOnce([]);
+		useWenyouCanvasStore.setState({ cwd: "/mock/world", createWorldDialogOpen: false });
+		await act(async () => root.render(<NtqqGroupBindDialog onClose={vi.fn()} />));
+		const button = (label: string) =>
+			[...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === label)!;
+		const gid = document.querySelector<HTMLInputElement>('input[placeholder="手动输入群号"]')!;
+		await act(async () => setInputValue(gid, "100000003"));
+		await act(async () => button("自选开局日").click());
+		await act(async () => setInputValue(document.querySelector<HTMLInputElement>('input[type="date"]')!, ""));
+		await act(async () => button("保存并立即同步").click());
+		expect(document.body.textContent).toContain("请填写开局日期");
+		expect(piMocks.wenyouNtqqSaveCampaignBindings).not.toHaveBeenCalled();
+		expect(piMocks.wenyouNtqqSyncCampaign).not.toHaveBeenCalled();
+		await act(async () => button("仅保存绑定").click());
+		expect(piMocks.wenyouNtqqSaveCampaignBindings).toHaveBeenCalledWith({
+			cwd: "/mock/world",
+			bindings: [{ groupId: "100000003", groupName: "100000003", role: "main" }],
+		});
+	});
+
 	it("支持自选开局日期透传 since 给 wenyouNtqqSyncCampaign，并展示 wenyouPreviewDigest 实时 Token 预估", async () => {
 		piMocks.wenyouNtqqGetCampaignBindings.mockResolvedValueOnce([
 			{ groupId: "100000001", groupName: "示例推演主群", role: "main" },

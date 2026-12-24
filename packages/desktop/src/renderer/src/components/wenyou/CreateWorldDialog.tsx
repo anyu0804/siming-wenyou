@@ -75,8 +75,7 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 	const modelPrefs = useLocalSettingsStore((s) => s.modelPrefs);
 	const defaultWeightMode = resolveWenyouWeightMode(modelPrefs);
 
-	const [worldTitle, setWorldTitle] = useState("");
-	const [titleTouched, setTitleTouched] = useState(false);
+	const [manualTitle, setManualTitle] = useState<string | null>(null);
 	const [defaultWorldsDir, setDefaultWorldsDir] = useState("");
 	const [customParentDir, setCustomParentDir] = useState<string | null>(null);
 
@@ -213,18 +212,11 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 		[datePreset, customSinceDate],
 	);
 
-	const maybeAutofillTitle = (candidateName: string) => {
-		const clean = candidateName.trim();
-		if (!titleTouched && !worldTitle.trim() && clean && !/^\d+$/.test(clean)) {
-			setWorldTitle(clean);
-		}
-	};
+	const mainGroup = bindings.find((binding) => binding.role === "main") ?? bindings[0];
+	const groupName = mainGroup?.groupName?.trim() ?? "";
+	const worldTitle = manualTitle ?? (source === "local" && !/^\d+$/.test(groupName) ? groupName : "");
 
 	const toggleGroup = (group: NtqqGroupSummary) => {
-		const exists = bindings.some((b) => b.groupId === group.groupId);
-		if (!exists && bindings.length === 0) {
-			maybeAutofillTitle(group.groupName);
-		}
 		setBindings((prev) => {
 			if (prev.some((b) => b.groupId === group.groupId)) {
 				return prev.filter((b) => b.groupId !== group.groupId);
@@ -253,10 +245,6 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 		}
 		setError(null);
 		const name = manualGroupName.trim() || gid;
-		const exists = bindings.some((b) => b.groupId === gid);
-		if (!exists && bindings.length === 0 && manualGroupName.trim()) {
-			maybeAutofillTitle(manualGroupName);
-		}
 		setBindings((prev) => {
 			if (prev.some((b) => b.groupId === gid)) return prev;
 			const isFirst = prev.length === 0;
@@ -438,10 +426,7 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 									<input
 										type="text"
 										value={worldTitle}
-										onChange={(e) => {
-											setWorldTitle(e.target.value);
-											setTitleTouched(true);
-										}}
+										onChange={(e) => setManualTitle(e.target.value)}
 										placeholder="留空则自动使用主群名"
 										className="wy-field w-full text-ui-13"
 									/>
@@ -464,8 +449,6 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 											disabled={submitting || pickingExport}
 											onClick={() => {
 												setSource(value);
-												if (!titleTouched)
-													setWorldTitle(value === "local" ? bindings[0]?.groupName || "" : "");
 												setPhoneGuide(false);
 												setError(null);
 											}}

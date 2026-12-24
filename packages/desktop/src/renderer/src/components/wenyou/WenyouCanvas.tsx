@@ -482,7 +482,7 @@ export function WenyouCanvas() {
 			</header>
 
 			{/* 内容视口（含原文核查浮层抽屉） */}
-			<div className="relative min-h-0 flex-1 overflow-hidden">
+			<div key={cwd} className="relative min-h-0 flex-1 overflow-hidden">
 				{error && (
 					<div className="m-4 rounded-xl border border-err/30 bg-err/8 px-3.5 py-2.5 text-ui-12 text-err">
 						读取文游工作区失败：{error}

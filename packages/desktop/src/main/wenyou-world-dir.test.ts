@@ -41,6 +41,17 @@ describe("wenyou-world-dir", () => {
 		expect(sanitizeWorldFolderName("  ...  ")).toBe("wenyou-world");
 		expect(sanitizeWorldFolderName("CON")).toBe("CON-world");
 		expect(sanitizeWorldFolderName("nul")).toBe("nul-world");
+		expect(sanitizeWorldFolderName("CON.txt")).toBe("CON-world.txt");
+		expect(sanitizeWorldFolderName(`${"甲".repeat(63)}.后缀`)).toBe("甲".repeat(63));
+	});
+
+	it("并发创建同名世界时，每次都分配独立目录", async () => {
+		const parentDir = await mkdtemp(join(tmpdir(), "wenyou-world-race-"));
+		createdRoots.push(parentDir);
+		const worlds = await Promise.all(
+			Array.from({ length: 12 }, () => createWorldDirectory({ parentDir, worldTitle: "同名世界" })),
+		);
+		expect(new Set(worlds.map(({ cwd }) => cwd)).size).toBe(worlds.length);
 	});
 
 	it("createWorldDirectory 在指定父目录下新建空白目录，同名时自动递增后缀且绝不覆盖已有文件", async () => {

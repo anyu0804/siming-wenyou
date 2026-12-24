@@ -243,34 +243,37 @@ export function NtqqGroupBindDialog({ onClose }: { onClose: () => void }) {
 		setBindings((prev) => prev.map((b) => (b.groupId === groupId ? { ...b, role } : b)));
 	};
 
-	const handleAddManual = () => {
+	const addManualGroup = (): CampaignNtqqGroupBinding[] | null => {
 		const gid = manualGroupId.trim();
 		if (!/^\d{5,15}$/.test(gid)) {
 			setError("请输入 5～15 位纯数字 QQ 群号");
-			return;
+			return null;
 		}
 		setError(null);
-		setBindings((prev) => {
-			if (prev.some((b) => b.groupId === gid)) return prev;
-			return [
-				...prev,
-				{
-					groupId: gid,
-					groupName: manualGroupName.trim() || gid,
-					role: prev.length === 0 ? "main" : "other",
-				},
-			];
-		});
+		const next: CampaignNtqqGroupBinding[] = boundMap.has(gid)
+			? bindings
+			: [
+					...bindings,
+					{ groupId: gid, groupName: manualGroupName.trim() || gid, role: bindings.length ? "other" : "main" },
+				];
+		setBindings(next);
 		setManualGroupId("");
 		setManualGroupName("");
+		return next;
 	};
 
 	const handleSave = async (syncNow: boolean) => {
-		if (!rawCwd) return;
+		if (!rawCwd || loading || saving) return;
+		if (syncNow && datePreset === "custom" && !resolvedSince) {
+			setError("请填写开局日期，或选择「不限日期」。");
+			return;
+		}
+		const selected = manualGroupId.trim() ? addManualGroup() : bindings;
+		if (!selected || (syncNow && !selected.length)) return;
 		setSaving(true);
 		setError(null);
 		try {
-			const saved = await getPi().wenyouNtqqSaveCampaignBindings({ cwd: rawCwd, bindings });
+			const saved = await getPi().wenyouNtqqSaveCampaignBindings({ cwd: rawCwd, bindings: selected });
 			if (syncNow && saved.length > 0) {
 				const syncCampaign = getPi().wenyouNtqqSyncCampaign as unknown as (args: {
 					cwd: string;
@@ -583,7 +586,7 @@ export function NtqqGroupBindDialog({ onClose }: { onClose: () => void }) {
 								/>
 								<button
 									type="button"
-									onClick={handleAddManual}
+									onClick={addManualGroup}
 									className="shrink-0 rounded-lg border border-border bg-surface px-3 py-1.5 text-ui-12 text-ink-2 hover:bg-hover hover:text-ink"
 								>
 									添加
@@ -698,7 +701,7 @@ export function NtqqGroupBindDialog({ onClose }: { onClose: () => void }) {
 						<>
 							<button
 								type="button"
-								disabled={saving}
+								disabled={loading || saving}
 								onClick={() => void handleSave(false)}
 								className="wy-btn"
 							>
@@ -706,7 +709,7 @@ export function NtqqGroupBindDialog({ onClose }: { onClose: () => void }) {
 							</button>
 							<button
 								type="button"
-								disabled={saving || bindings.length === 0}
+								disabled={loading || saving || (!bindings.length && !manualGroupId.trim())}
 								onClick={() => void handleSave(true)}
 								className="wy-primary"
 							>

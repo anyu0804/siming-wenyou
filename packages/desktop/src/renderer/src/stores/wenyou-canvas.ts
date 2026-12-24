@@ -143,6 +143,7 @@ const EMPTY_SOURCE_DRAWER: SourceContextDrawerState = {
 };
 
 let overviewRequestSeq = 0;
+let workspaceGeneration = 0;
 let sourceRequestSeq = 0;
 let initCampaignRequestSeq = 0;
 let pullQqRequestSeq = 0;
@@ -383,6 +384,7 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 
 	addPendingRuling: async (input) => {
 		const cwd = get().cwd;
+		const generation = workspaceGeneration;
 		const title = input.title.trim();
 		if (!cwd) {
 			pushExtensionToast("warning", "当前未打开文游工作区，无法登记待裁定事项", "待裁定提醒");
@@ -401,6 +403,7 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 				...(input.turnLabel?.trim() ? { turnLabel: input.turnLabel.trim() } : {}),
 				...(input.sourceRefs?.length ? { sourceRefs: input.sourceRefs } : {}),
 			});
+			if (generation !== workspaceGeneration || !sameDirectoryPath(get().cwd, cwd)) return null;
 			// 用户手动登记的条目直接记入 seen 基线，避免紧接着的刷新误报「外部新增」
 			seenPendingIdsByCwd.get(seenPendingKey(cwd))?.add(item.id);
 			pushExtensionToast("info", `已登记待裁定事项：${item.title}`, "待裁定提醒");
@@ -418,6 +421,7 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 
 	updatePendingRuling: async (input) => {
 		const cwd = get().cwd;
+		const generation = workspaceGeneration;
 		if (!cwd || !input.id.trim()) return;
 		try {
 			const pendingRulings = await getExecutionApi(cwd).wenyouUpdatePendingRuling({
@@ -426,6 +430,7 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 				status: input.status,
 				...(input.note !== undefined && input.note.trim() ? { note: input.note.trim() } : {}),
 			});
+			if (generation !== workspaceGeneration || !sameDirectoryPath(get().cwd, cwd)) return;
 			set((state) => (state.overview ? { overview: { ...state.overview, pendingRulings } } : {}));
 		} catch (error) {
 			pushExtensionToast(
@@ -442,6 +447,7 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 			if (prevCwd !== cwd) set({ cwd });
 			return;
 		}
+		workspaceGeneration += 1;
 		overviewRequestSeq += 1;
 		sourceRequestSeq += 1;
 		initCampaignRequestSeq += 1;
@@ -477,6 +483,8 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 
 	refreshOverview: async (targetCwd, opts) => {
 		const cwd = targetCwd !== undefined ? targetCwd : get().cwd;
+		// 其他世界的保存回调不能占用当前世界的请求序号，否则在途的首次加载会被丢弃。
+		if (cwd !== get().cwd && !sameDirectoryPath(get().cwd, cwd)) return;
 		if (!cwd) {
 			set({ overview: null, loading: false, error: null });
 			return;

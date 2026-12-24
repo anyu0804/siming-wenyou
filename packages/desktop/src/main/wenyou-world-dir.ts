@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { cp, lstat, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -79,13 +78,11 @@ export function sanitizeWorldFolderName(rawTitle: string): string {
 		.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "-")
 		.replace(/\s+/g, "-")
 		.replace(/-+/g, "-")
-		.replace(/^[.\-\s]+|[.\-\s]+$/g, "")
-		.slice(0, 64);
+		.replace(/^[.\-\s]+/, "")
+		.slice(0, 64)
+		.replace(/[.\-\s]+$/g, "");
 	if (!cleaned || cleaned === "." || cleaned === "..") return "wenyou-world";
-	if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(cleaned)) {
-		return `${cleaned}-world`;
-	}
-	return cleaned;
+	return cleaned.replace(/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?=\.|$)/i, "$1-world");
 }
 
 export interface CreateWorldDirOptions {
@@ -124,16 +121,15 @@ export async function createWorldDirectory(options?: CreateWorldDirOptions): Pro
 	const worldTitle = options?.worldTitle?.trim() || defaultWorldTitle(now);
 	const baseFolder = sanitizeWorldFolderName(worldTitle);
 
-	let candidate = join(baseDir, baseFolder);
-	let suffix = 2;
-	while (existsSync(candidate)) {
-		candidate = join(baseDir, `${baseFolder}-${suffix}`);
-		suffix += 1;
-		if (suffix > 999) {
-			throw new Error("同名世界目录过多，请换一个世界名称或存放目录");
+	// 由文件系统独占分配目录。先检查再递归创建会让并发建档共用一个世界。
+	for (let suffix = 1; suffix <= 999; suffix++) {
+		const cwd = join(baseDir, suffix === 1 ? baseFolder : `${baseFolder}-${suffix}`);
+		try {
+			await mkdir(cwd);
+			return { cwd, worldTitle };
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
 		}
 	}
-
-	await mkdir(candidate, { recursive: true });
-	return { cwd: candidate, worldTitle };
+	throw new Error("同名世界目录过多，请换一个世界名称或存放目录");
 }

@@ -907,30 +907,19 @@ export function AtlasComparePanel() {
 	// 切换世界时清空桥接状态和快照列表；已确认的清空标记只写回原工作区。
 	useEffect(() => {
 		if (cwd !== cwdRef.current) return;
-		clearBridgeTimer();
 		worldGenRef.current += 1;
 		snapshotsSeqRef.current += 1;
-		autoRestoreSeqRef.current += 1;
-		loadSnapshotSeqRef.current += 1;
 		pendingImageTheaterRef.current = null;
 		pendingSnapshotLoadRef.current = null;
-		pendingResetRef.current = null;
 		intentionallyEmptyKeyRef.current = null;
-		pendingExportRef.current = false;
-		silentAutoLoadRef.current = false;
-		autoRestoredKeyRef.current = null;
-		setBridgeBusy(false);
-		setBridgeReady(false);
 		setBridgeStatus("等待沙盘连接");
-		setBlankSession(null);
-		setSelectionHint(null);
 		setSnapshots([]);
 		setDiffFromPath("");
 		setDiffToPath("");
 		setDiffResult(null);
 		setDiffError(null);
 		setSelectedSandboxSnapshot("");
-	}, [cwd, clearBridgeTimer]);
+	}, [cwd]);
 
 	useEffect(() => {
 		setPixiDraftUrl(pixiUrl);
@@ -1113,7 +1102,8 @@ export function AtlasComparePanel() {
 	);
 
 	const sanitizedPixiUrl = useMemo(() => sanitizePixiSandboxUrl(pixiUrl), [pixiUrl]);
-	sandboxSessionKeyRef.current = `${cwd ?? ""}::${sanitizedPixiUrl ?? ""}::${pixiNonce}::${mapMode}`;
+	const restoreKey = `${cwd ?? ""}::${sanitizedPixiUrl ?? ""}::${pixiNonce}`;
+	sandboxSessionKeyRef.current = `${restoreKey}::${mapMode}`;
 
 	const isBuiltinSandbox = useMemo(
 		() => Boolean(sanitizedPixiUrl && isBuiltinSandboxUrl(sanitizedPixiUrl)),
@@ -1169,16 +1159,27 @@ export function AtlasComparePanel() {
 	);
 
 	useEffect(() => {
+		// 同一世界退出沙盘又回来时，旧 iframe 的读档、定时器和忙碌状态也必须作废。
+		autoRestoreSeqRef.current += 1;
+		loadSnapshotSeqRef.current += 1;
+		clearBridgeTimer();
+		pendingResetRef.current = null;
+		pendingExportRef.current = false;
+		silentAutoLoadRef.current = false;
+		autoRestoredKeyRef.current = null;
+		setBridgeBusy(false);
+		setBridgeReady(false);
+		setBlankSession(null);
+		setSelectionHint(null);
 		if (mapMode !== "pixi-sandbox") {
-			autoRestoredKeyRef.current = null;
-			setBlankSession(null);
+			pendingImageTheaterRef.current = null;
+			pendingSnapshotLoadRef.current = null;
 			return;
 		}
-		setBridgeReady(false);
-		setSelectionHint(null);
-		if (!isBuiltinSandbox) {
-			void probeSandboxTargets();
-		}
+	}, [mapMode, restoreKey, clearBridgeTimer]);
+
+	useEffect(() => {
+		if (mapMode === "pixi-sandbox" && !isBuiltinSandbox) void probeSandboxTargets();
 	}, [mapMode, isBuiltinSandbox, probeSandboxTargets]);
 
 	const activeProbe = sanitizedPixiUrl ? probeMap[sanitizedPixiUrl] : undefined;
@@ -1218,7 +1219,10 @@ export function AtlasComparePanel() {
 	);
 
 	const dispatchLoadSnapshotByPath = useCallback(
-		async (requestCwd: string, requestRelPath: string, options?: { silent?: boolean }) => {
+		async (requestCwd: string, requestRelPath: string) => {
+			// 手动选中的快照优先。后台自恢复可能仍在读取旧文件，不能随后强制覆盖。
+			autoRestoreSeqRef.current += 1;
+			autoRestoredKeyRef.current = restoreKey;
 			const requestWorldGen = worldGenRef.current;
 			const requestSeq = ++loadSnapshotSeqRef.current;
 			const requestSessionKey = sandboxSessionKeyRef.current;
@@ -1236,7 +1240,7 @@ export function AtlasComparePanel() {
 				});
 				// 异步读取期间若已切换世界、卸载或重建沙盘，立即中止，绝不向新世界 iframe 发送 forceOverwrite load_project
 				if (isStale()) return;
-				silentAutoLoadRef.current = options?.silent === true;
+				silentAutoLoadRef.current = false;
 				const ok = sendHostMessage({
 					protocol: WENYOU_MAP_BRIDGE_PROTOCOL,
 					type: "load_project",
@@ -1248,11 +1252,8 @@ export function AtlasComparePanel() {
 					},
 				});
 				if (!ok) {
-					silentAutoLoadRef.current = false;
 					setBridgeBusy(false);
-					if (!options?.silent) {
-						pushExtensionToast("warning", "沙盘尚未就绪，无法发送快照", "司命");
-					}
+					pushExtensionToast("warning", "沙盘尚未就绪，无法发送快照", "司命");
 					return;
 				}
 				setBridgeStatus(`正在载入 ${raw.fileName}…`);
@@ -1262,16 +1263,14 @@ export function AtlasComparePanel() {
 				silentAutoLoadRef.current = false;
 				clearBridgeTimer();
 				setBridgeBusy(false);
-				if (!options?.silent) {
-					pushExtensionToast(
-						"error",
-						`读取快照失败：${error instanceof Error ? error.message : String(error)}`,
-						"司命",
-					);
-				}
+				pushExtensionToast(
+					"error",
+					`读取快照失败：${error instanceof Error ? error.message : String(error)}`,
+					"司命",
+				);
 			}
 		},
-		[sendHostMessage, armBridgeTimeout, clearBridgeTimer],
+		[sendHostMessage, armBridgeTimeout, clearBridgeTimer, restoreKey],
 	);
 
 	const ensureSandboxUrlReady = useCallback(() => {
@@ -1454,8 +1453,10 @@ export function AtlasComparePanel() {
 				} else {
 					silentAutoLoadRef.current = false;
 				}
-			} catch {
+			} catch (error) {
+				if (isStale()) return;
 				silentAutoLoadRef.current = false;
+				setBridgeStatus(`自动恢复失败：${error instanceof Error ? error.message : String(error)}`);
 			}
 		},
 		[sendHostMessage, armBridgeTimeout],
@@ -1524,7 +1525,6 @@ export function AtlasComparePanel() {
 
 	const handleResetSandbox = () => {
 		if (bridgeBusy) return;
-		const restoreKey = `${cwd ?? ""}::${sanitizedPixiUrl ?? ""}::${pixiNonce}`;
 		autoRestoreSeqRef.current += 1;
 		autoRestoredKeyRef.current = restoreKey;
 		pendingSnapshotLoadRef.current = null;
@@ -1549,7 +1549,6 @@ export function AtlasComparePanel() {
 
 	useEffect(() => {
 		if (mapMode !== "pixi-sandbox") return;
-		const restoreKey = `${cwd ?? ""}::${sanitizedPixiUrl ?? ""}::${pixiNonce}`;
 		const matchesWorkspaceKey = (payloadWorkspaceKey?: string): boolean => {
 			if (!payloadWorkspaceKey) {
 				return isBuiltinSandbox && !rawCwd;
@@ -1595,6 +1594,8 @@ export function AtlasComparePanel() {
 					if (data.type === "ready" && intentionalClear) {
 						// Cancel a restore already reading a file and supersede older queued saves.
 						autoRestoreSeqRef.current += 1;
+						loadSnapshotSeqRef.current += 1;
+						setBridgeBusy(false);
 						autoRestoredKeyRef.current = restoreKey;
 						setSelectionHint(null);
 						setBridgeStatus("已清空当前沙盘");
@@ -1794,8 +1795,7 @@ export function AtlasComparePanel() {
 		mapMode,
 		targetOrigin,
 		isBuiltinSandbox,
-		sanitizedPixiUrl,
-		pixiNonce,
+		restoreKey,
 		cwd,
 		rawCwd,
 		effectiveWorkspaceKey,

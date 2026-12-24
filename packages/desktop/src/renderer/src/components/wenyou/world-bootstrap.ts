@@ -314,21 +314,30 @@ async function openWorldBriefing(cwd: string): Promise<void> {
 
 let openingDemo = false;
 
+function captureNavigation() {
+	const { activeSessionId, newSessionDraft } = useSessionsStore.getState();
+	const cwd = newSessionDraft?.cwd;
+	const generation = newSessionDraft?.generation;
+	return () => {
+		const current = useSessionsStore.getState();
+		return (
+			current.activeSessionId === activeSessionId &&
+			current.newSessionDraft?.cwd === cwd &&
+			current.newSessionDraft?.generation === generation
+		);
+	};
+}
+
 /** 打开本机示例副本。只读现有局势与地图，不触发初始化、采群或模型。 */
 export async function openDemoCampaign(): Promise<void> {
 	if (openingDemo) return;
 	openingDemo = true;
 	try {
-		const { activeSessionId, newSessionDraft } = useSessionsStore.getState();
+		const stillOnStartPage = captureNavigation();
 		const cwd = await getPi().wenyouOpenDemoCampaign();
-		const sessions = useSessionsStore.getState();
-		if (
-			sessions.activeSessionId !== activeSessionId ||
-			sessions.newSessionDraft?.cwd !== newSessionDraft?.cwd
-		)
-			return;
+		if (!stillOnStartPage()) return;
 		useProjectsStore.getState().addKnownProject(cwd);
-		sessions.activateNewSessionDraftForCwd(cwd, LOCAL_ENVIRONMENT);
+		useSessionsStore.getState().activateNewSessionDraftForCwd(cwd, LOCAL_ENVIRONMENT);
 		await openWorldBriefing(cwd);
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
@@ -350,6 +359,7 @@ export async function bootstrapCampaignWorld(
 	input: BootstrapCampaignWorldInput,
 ): Promise<BootstrapCampaignWorldResult> {
 	const pi = getPi();
+	const stillOnStartPage = captureNavigation();
 	const execApi = getExecutionApi(LOCAL_ENVIRONMENT);
 	const extendedExec = execApi as unknown as WenyouExtendedExecApi;
 
@@ -384,17 +394,18 @@ export async function bootstrapCampaignWorld(
 	// 信任前置 + 加入左侧项目列表 + 切换到该世界的新会话草稿页
 	void execApi.ensureProjectTrust({ cwd }).catch(() => {});
 	useProjectsStore.getState().addKnownProject(cwd);
-	useSessionsStore.getState().activateNewSessionDraftForCwd(cwd, LOCAL_ENVIRONMENT);
+	const activate = stillOnStartPage();
+	if (activate) useSessionsStore.getState().activateNewSessionDraftForCwd(cwd, LOCAL_ENVIRONMENT);
 	const generation = useSessionsStore.getState().newSessionDraft?.generation;
 	if (!input.existingCwd && !input.chatExportId && !input.bindings.length && bootstrapMode === "zero_token") {
-		await openWorldBriefing(cwd);
+		if (activate) await openWorldBriefing(cwd);
+		else pushExtensionToast("info", `已在后台创建「${finalTitle}」`, "司命");
 		return { cwd, worldTitle: finalTitle, syncResult: null, syncWarning: null, agentTriggered: "skipped" };
 	}
 
 	let syncResult: NtqqSyncCampaignResult | null = null;
 	let syncWarning: string | null = null;
 	let pullQqResult: WenyouPullQqResult | null = null;
-	let ranNtqqSync = false;
 
 	if (input.chatExportId) {
 		try {
@@ -408,7 +419,6 @@ export async function bootstrapCampaignWorld(
 	if (!input.chatExportId && input.bindings.length > 0) {
 		await pi.wenyouNtqqSaveCampaignBindings({ cwd, bindings: input.bindings });
 		if (input.ntqqReady) {
-			ranNtqqSync = true;
 			try {
 				const limit = Math.max(1, Math.min(20_000, Math.floor(input.syncLimit ?? 500)));
 				const syncCampaign = pi.wenyouNtqqSyncCampaign as unknown as (args: {
@@ -431,13 +441,13 @@ export async function bootstrapCampaignWorld(
 		}
 	}
 
-	// 兼收离线 00-群聊收集/（若本轮已执行直读同步，显式 skipNtqq 避免双跑 Python NTQQ 同步及突破 syncLimit）
+	// 这里只扫描离线文件。已有绑定时，直读由上一步按就绪状态和用户选择的上限处理。
 	if (!(input.chatExportId && syncWarning) && typeof extendedExec.wenyouPullQq === "function") {
 		try {
 			pullQqResult = await extendedExec.wenyouPullQq({
 				cwd,
 				...(since ? { since } : {}),
-				...(ranNtqqSync || input.chatExportId ? { skipNtqq: true } : {}),
+				...(input.bindings.length || input.chatExportId ? { skipNtqq: true } : {}),
 			});
 		} catch {
 			if (input.chatExportId)
@@ -466,6 +476,7 @@ export async function bootstrapCampaignWorld(
 	const isStillFocusedOnNewWorldDraft = (): boolean => {
 		const sessions = useSessionsStore.getState();
 		return (
+			activate &&
 			sessions.activeSessionId === null &&
 			sessions.newSessionDraft?.generation === generation &&
 			sameDirectoryPath(sessions.newSessionDraft?.cwd, cwd)
@@ -488,7 +499,7 @@ export async function bootstrapCampaignWorld(
 		if (!fileResultReported)
 			pushExtensionToast(
 				"info",
-				`空白世界「${finalTitle}」已创建完成（你已切换到其他会话，未覆盖当前视图）`,
+				`「${finalTitle}」已在后台建档，未切换当前会话${syncWarning ? `。群聊同步提示：${syncWarning}` : ""}`,
 				"司命",
 			);
 		return { cwd, worldTitle: finalTitle, syncResult, syncWarning, agentTriggered: "skipped" };
@@ -563,6 +574,7 @@ export async function bootstrapCampaignWorld(
 
 	// 轻量 / 重量建档：存在绑定群或本地群聊证据时先本地生成预提纯史料包
 	let digest: WenyouBootstrapDigestResult | null = null;
+	let digestError: string | null = null;
 	const hasAnyGroupOrEvidence =
 		input.bindings.length > 0 ||
 		(syncResult?.totalEvidenceCount ?? 0) > 0 ||
@@ -575,26 +587,23 @@ export async function bootstrapCampaignWorld(
 				mode: bootstrapMode,
 				...(since ? { since } : {}),
 			});
-		} catch {
-			digest = null;
+		} catch (error) {
+			digestError = `生成建档摘要失败，${error instanceof Error ? error.message : String(error)}`;
 		}
 	}
 
 	if (!isStillFocusedOnNewWorldDraft()) return skipped();
-	// 所选日期内无有效消息且绑定了群（非 NTQQ 未就绪导致的跳过）：不浪费 Token 空跑会话
-	const shouldAbortEmptyDigest =
-		Boolean(digest?.emptyReason) &&
-		!digest?.digestId &&
-		input.bindings.length > 0 &&
-		(!syncWarning || Boolean(since));
-
-	if ((input.scenarioScope && !digest?.digestId) || (shouldAbortEmptyDigest && digest?.emptyReason)) {
+	// 摘要失败或为空时，禁止退回会再次抓群的通用指令自动消耗模型额度。
+	const missingDigest = !digest?.digestId || !digest.digestText.trim();
+	const needsDigest =
+		input.scenarioScope || (hasAnyGroupOrEvidence && (hasConfiguredModel() || !syncWarning || since));
+	if (digestError || (needsDigest && missingDigest)) {
 		canvas.openSearch("");
-		pushExtensionToast(
-			"warning",
-			`${digest?.emptyReason || "找不到指定的开本消息，请核对出处编号"}，未启动模型`,
-			"司命",
-		);
+		const reason =
+			digestError ||
+			digest?.emptyReason ||
+			(input.scenarioScope ? "找不到指定的开本消息，请核对出处编号" : "没有可用的建档摘要，请检查群聊同步结果");
+		pushExtensionToast("warning", `${reason}，未启动模型`, "司命");
 		return { cwd, worldTitle: finalTitle, syncResult, syncWarning, agentTriggered: "skipped" };
 	}
 

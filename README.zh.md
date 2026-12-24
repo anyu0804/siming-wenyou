@@ -11,7 +11,7 @@
   <a href="https://github.com/anyu0804/siming-wenyou/releases"><img src="https://img.shields.io/github/v/release/anyu0804/siming-wenyou?style=flat-square" alt="Release"></a>
   <a href="https://github.com/anyu0804/siming-wenyou/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/siming-wenyou/ci.yml?label=CI&style=flat-square" alt="CI"></a>
   <a href="https://github.com/anyu0804/siming-wenyou/actions/workflows/wenyou-release.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/siming-wenyou/wenyou-release.yml?label=Release%20Build&style=flat-square" alt="Release Build"></a>
-  <img src="https://img.shields.io/badge/version-v0.5.0-C83E37?style=flat-square" alt="Version v0.5.0">
+  <img src="https://img.shields.io/badge/version-v0.5.1-C83E37?style=flat-square" alt="Version v0.5.1">
   <img src="https://img.shields.io/badge/node-%3E%3D22.19-339933?logo=nodedotjs&style=flat-square" alt="Node >=22.19">
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue?style=flat-square" alt="Windows | macOS | Linux">
 </p>
@@ -31,7 +31,9 @@
 
 官网：<https://anyu0804.cv/>
 
-## 0.5.0 · 案头为主
+## 0.5.1 · 案头为主
+
+本次修复了同名世界并发建档冲突、切换世界后信箱串档、手填群号漏绑和沙盘读档冲突。建档摘要生成失败时，司命保留本地记录并提示原因，暂停自动调用模型。
 
 打开世界，局势书、国策书案、地图沙盘和设定实册占据主视口，司命在右侧参谋栏。想长聊时，点工作台右上角的「对话为主」，下次沿用上次的布局。
 
