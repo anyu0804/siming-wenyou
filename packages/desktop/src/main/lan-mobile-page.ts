@@ -20,7 +20,7 @@ export function renderMobileManifest(): string {
 		orientation: "portrait",
 		background_color: "#0b0d10",
 		theme_color: "#0b0d10",
-		icons: [{ src: "/icon.png", sizes: "512x512", type: "image/png", purpose: "any" }],
+		icons: [{ src: "/icon.png", sizes: "1024x1024", type: "image/png", purpose: "any" }],
 	});
 }
 
@@ -842,6 +842,8 @@ export function renderMobileObserverHtml(): string {
 <meta name="referrer" content="no-referrer" />
 <title>司命 · 文游工作台</title>
 <link rel="manifest" href="/manifest.webmanifest" />
+<link rel="icon" type="image/png" href="/icon.png" />
+<link rel="apple-touch-icon" href="/icon.png" />
 <style>${MOBILE_CSS}</style>
 </head>
 <body>

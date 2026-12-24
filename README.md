@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="packages/desktop/build/icon.svg" alt="Siming (司命) scroll and calligraphy brush icon" width="120" height="120">
+  <img src="packages/desktop/build/icon.svg" alt="Siming (司命)" width="120" height="120">
 </p>
 <h1 align="center">Siming Wenyou (司命·文游)</h1>
 <p align="center">
@@ -11,7 +11,7 @@
   <a href="https://github.com/anyu0804/siming-wenyou/releases"><img src="https://img.shields.io/github/v/release/anyu0804/siming-wenyou?style=flat-square" alt="Release"></a>
   <a href="https://github.com/anyu0804/siming-wenyou/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/siming-wenyou/ci.yml?label=CI&style=flat-square" alt="CI"></a>
   <a href="https://github.com/anyu0804/siming-wenyou/actions/workflows/wenyou-release.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/siming-wenyou/wenyou-release.yml?label=Release%20Build&style=flat-square" alt="Release Build"></a>
-  <img src="https://img.shields.io/badge/version-v0.5.3-C83E37?style=flat-square" alt="Version v0.5.3">
+  <img src="https://img.shields.io/badge/version-v0.5.4-C83E37?style=flat-square" alt="Version v0.5.4">
   <img src="https://img.shields.io/badge/node-%3E%3D22.19-339933?logo=nodedotjs&style=flat-square" alt="Node >=22.19">
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue?style=flat-square" alt="Windows | macOS | Linux">
 </p>
@@ -31,7 +31,9 @@ Siming keeps each campaign as local files. The setting dossier, the map state an
 
 Website (Chinese): <https://anyu0804.cv/>
 
-## 0.5.3 · Source Han Serif for policies
+## 0.5.4 · New app icon and Source Han Serif for policies
+
+Look for the white curved S on a black background in the installer, on your desktop and on the mobile companion page.
 
 The policy preview and newly generated Word documents now use Source Han Serif SC (思源宋体). Install the font on the device you use for reading. Existing files retain their formatting.
 

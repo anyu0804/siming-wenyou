@@ -1,6 +1,6 @@
 # 司命（Siming）全仓目录索引
 
-> 目标版本：**`v0.5.3`**｜公开仓库：`https://github.com/anyu0804/siming-wenyou`｜整理与维护：**安钰**（基于 [`Jaxton07/percho`](https://github.com/Jaxton07/percho) MIT 开源底座深度定制）
+> 目标版本：**`v0.5.4`**｜公开仓库：`https://github.com/anyu0804/siming-wenyou`｜整理与维护：**安钰**（基于 [`Jaxton07/percho`](https://github.com/Jaxton07/percho) MIT 开源底座深度定制）
 >
 > 本文件提供全仓库的权威目录映射、四大核心工程包源码索引、发布与云端防锁死工具链清单，以及文游世界存档（Vault）的标准目录结构。如需按研发专题与底座子系统深入定位，请配合阅读 [docs/INDEX.md](docs/INDEX.md) 与 [ACCEPTANCE.md](ACCEPTANCE.md)。
 
@@ -160,7 +160,7 @@ packages/
 | [packages/desktop/resources/wenyou-skills/wenyou-situation-memory/SKILL.md](packages/desktop/resources/wenyou-skills/wenyou-situation-memory/SKILL.md) | 随包技能：多群防重报采集与 L0/L1/L2 三层局势记忆维护指南 |
 | [packages/desktop/resources/wenyou-skills/wenyou-worldbuilding/SKILL.md](packages/desktop/resources/wenyou-skills/wenyou-worldbuilding/SKILL.md) | 随包技能：世界观生成、单一真相源 `world-state.json`、确定性公式结算与 `World Lint` 质检指引 |
 | [packages/desktop/scripts/after-pack.cjs](packages/desktop/scripts/after-pack.cjs) | 打包后钩子：裁剪 `locales/` 仅保留 `zh-CN.pak` 与 `en-US.pak` 回退语言包 |
-| [packages/desktop/build/app-channels.json](packages/desktop/build/app-channels.json) / [packages/desktop/build/icon.svg](packages/desktop/build/icon.svg) | 多通道应用身份定义与书卷落笔风矢量主图标（含 `icon.png`、`wenyou-pro.ico`、`icon-beta.*`、`icon-dev.*`） |
+| [packages/desktop/build/app-channels.json](packages/desktop/build/app-channels.json) / [packages/desktop/build/icon.svg](packages/desktop/build/icon.svg) | 多通道应用身份定义与黑白圆弧矢量主图标（含 `icon.png`、`wenyou-pro.ico`、`icon-beta.*`、`icon-dev.*`） |
 | [packages/desktop/electron-builder.wenyou.yml](packages/desktop/electron-builder.wenyou.yml) | 司命（Siming）跨平台打包清单（Windows NSIS/Portable、macOS arm64/x64 DMG/ZIP、Linux AppImage） |
 
 ### 2.4 `packages/pixi-sandbox/`（内置离线 Pixi 动态推演沙盘）
@@ -187,7 +187,7 @@ packages/
 | --- | --- |
 | [scripts/wenyou-release/scan-repo-paths.mjs](scripts/wenyou-release/scan-repo-paths.mjs)（单测：[scan-repo-paths.test.mjs](scripts/wenyou-release/scan-repo-paths.test.mjs)） | **全仓防开盒与本机路径脱敏硬门禁**（`npm run check:paths`）：扫描全部入库及未忽略文本文件，拦截含系统用户名的本机绝对路径与硬编码盘符工作区路径，零违规时输出 `ok: true` |
 | [scripts/wenyou-release/configure-github-repo.mjs](scripts/wenyou-release/configure-github-repo.mjs)（单测：[configure-github-repo.test.mjs](scripts/wenyou-release/configure-github-repo.test.mjs)） | **云端防锁死校验与配置器**（`npm run repo:guard` 对应 `--verify`）：支持 `--verify`（离线校验 `CODEOWNERS`、工作流 `timeout-minutes <= 60`、并发取消与归档发布触发约束）、`--dry-run [--repo <owner/name>]`（输出 Actions 最小权限与 Anti-Lockout Branch Ruleset JSON 载荷）及 `--apply [--repo <owner/name>]`（通过 `gh api` 幂等应用，确保 Repository Admin 始终拥有绕过权且无单人自锁规则） |
-| [scripts/wenyou-release/generate-wenyou-icons.mjs](scripts/wenyou-release/generate-wenyou-icons.mjs)（单测：[generate-wenyou-icons.test.mjs](scripts/wenyou-release/generate-wenyou-icons.test.mjs)） | **图标构建管线**（`npm run icons:wenyou`）：生成书卷落笔风 1024px PNG、多分辨率 Windows `.ico` 及 `beta`/`dev` 角标变体 |
+| [scripts/wenyou-release/generate-wenyou-icons.mjs](scripts/wenyou-release/generate-wenyou-icons.mjs)（单测：[generate-wenyou-icons.test.mjs](scripts/wenyou-release/generate-wenyou-icons.test.mjs)） | **图标构建管线**（`npm run icons:wenyou`）：生成黑白圆弧 1024px PNG、多分辨率 Windows `.ico` 及 `beta`/`dev` 角标变体 |
 | [scripts/wenyou-release/build-installer.mjs](scripts/wenyou-release/build-installer.mjs)（单测：[build-installer.test.mjs](scripts/wenyou-release/build-installer.test.mjs)） | **跨平台打包与归档器**（`npm run package:wenyou` / `npm run package:wenyou:mac`）：统筹内置沙盘编译、Electron 打包（Windows NSIS/Portable、macOS arm64/x64 DMG/ZIP、Linux AppImage），自动生成 `SHA256SUMS.txt` 与对应平台 `使用说明.txt` |
 | [scripts/wenyou-release/verify-package.mjs](scripts/wenyou-release/verify-package.mjs)（单测：[verify-package.test.mjs](scripts/wenyou-release/verify-package.test.mjs)） | **产物闭包与签名验包器**（`npm run package:wenyou:verify` / `package:wenyou:verify:mac`）：校验 `app.asar` 精简依赖边界（拦截测试/已移除前端重依赖）、`locales/` 仅留 `zh-CN.pak` + `en-US.pak`、移除残留 `resources/ui-plugins` 拦截、macOS ad-hoc `codesign` 与 `hdiutil` 挂载、Windows 便携版解压闭包、SHA256 哈希及包内路径脱敏 |
 | [scripts/wenyou-release/sync-shortcut.mjs](scripts/wenyou-release/sync-shortcut.mjs) & [sync-shortcut.ps1](scripts/wenyou-release/sync-shortcut.ps1)（单测：[sync-shortcut.test.mjs](scripts/wenyou-release/sync-shortcut.test.mjs)） | **Windows 桌面快捷方式原子同步器**（`npm run shortcut:sync`）：将桌面「司命.lnk」安全指向最新打包产物 `Siming.exe`，并自动备份清理旧版快捷方式，支持 fail-closed 目标核验、字节级备份、回读校验与异常回滚 |
@@ -216,7 +216,7 @@ packages/
 | `npm run test:release` | 仅运行 `scripts/release/*.test.mjs` 发布契约单测 |
 | `npm --prefix packages/pixi-sandbox run test` | 运行 Pixi 沙盘基础单测 |
 | `npm --prefix packages/pixi-sandbox run build:desktop` | 编译内置 Pixi 沙盘静态资源至 `packages/desktop/resources/pixi-sandbox/` |
-| `npm run icons:wenyou` | 重新生成全套书卷落笔风 PNG / ICO / 多通道应用图标 |
+| `npm run icons:wenyou` | 重新生成全套黑白圆弧 PNG / ICO / 多通道应用图标 |
 | `npm run package:wenyou` / `npm run package:wenyou:mac` | 打包 Windows x64（Setup + Portable）或 macOS（arm64/x64 DMG + ZIP）分发包 |
 | `npm run package:wenyou:verify` / `npm run package:wenyou:verify:mac` | 对打包产物执行闭包、签名与脱敏验包 |
 | `npm run release:wenyou -- --bump patch` | 一键升小版本、跑门禁、本地重打验包、推送 GitHub 与打标签发版（支持 `--dry-run` / `--bump-only` / `--no-package` / `--no-push`） |

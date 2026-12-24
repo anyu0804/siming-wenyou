@@ -6,7 +6,7 @@ import os from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const ICO_SIZES = Object.freeze([16, 24, 32, 48, 64, 128, 256]);
+export const ICO_SIZES = Object.freeze([16, 20, 24, 32, 40, 48, 64, 96, 128, 256]);
 export const MAIN_PNG_SIZE = 1024;
 export const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -15,55 +15,9 @@ const DEFAULT_CHANNELS = Object.freeze({
 	dev: { badge: "DEV", badgeColor: "#5271c4" },
 });
 
-/**
- * 构建「司命（Siming）」1024×1024 极简书卷落笔风主图标 SVG。
- * 视觉结构：温润宣纸暖白圆角底板 + 现代几何展开双页书卷 + 45° 斜切毛笔 + 点睛朱砂小印。
- */
-export function buildBaseIconSvg() {
-	return `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-	<title>司命</title>
-	<defs>
-		<linearGradient id="paper-bg" x1="128" y1="96" x2="896" y2="928" gradientUnits="userSpaceOnUse">
-			<stop offset="0%" stop-color="#FAF8F3" />
-			<stop offset="55%" stop-color="#F6F3EB" />
-			<stop offset="100%" stop-color="#F2EFE7" />
-		</linearGradient>
-	</defs>
-	<!-- 温润宣纸圆角底板与克制内描边 -->
-	<rect x="64" y="64" width="896" height="896" rx="220" fill="url(#paper-bg)" />
-	<rect x="68" y="68" width="888" height="888" rx="216" fill="none" stroke="#DDD8CC" stroke-width="8" />
-	<!-- 展开双页书卷柔白纸面底衬 -->
-	<path
-		id="scroll-pages-fill"
-		d="M 492 422 C 422 374 300 368 196 384 L 196 700 C 300 684 422 692 492 738 C 562 692 684 684 788 700 L 788 384 C 684 368 562 374 492 422 Z"
-		fill="#FFFDF9"
-		fill-opacity="0.78"
-	/>
-	<!-- 现代几何展开双页书卷主轮廓与书脊中轴（右页上沿为毛笔留出对称圆头负空间断点） -->
-	<g id="scroll-book" fill="none" stroke="#1F2329" stroke-linecap="round" stroke-linejoin="round">
-		<!-- 左页 + 下沿 + 右页外侧 + 右上肩（止于毛笔两侧对称圆头断点） -->
-		<path
-			d="M 564 389 C 538 396 512 408 492 422 C 422 374 300 368 196 384 L 196 700 C 300 684 422 692 492 738 C 562 692 684 684 788 700 L 788 384 C 774 382 758 380 742 379"
-			stroke-width="38"
-		/>
-		<line x1="492" y1="422" x2="492" y2="738" stroke-width="34" />
-	</g>
-	<!-- 左页两道极简书简横纹 -->
-	<g id="scroll-lines" fill="none" stroke="#7A7E87" stroke-width="22" stroke-linecap="round">
-		<path d="M 272 486 C 324 478 380 480 424 492" />
-		<path d="M 272 560 C 316 553 364 554 400 564" />
-	</g>
-	<!-- 点睛朱砂小印 -->
-	<rect id="cinnabar-seal" x="648" y="574" width="62" height="62" rx="14" fill="#C83E37" />
-	<!-- 45° 斜切现代几何毛笔（笔锋与笔杆间留干净负空间环槽） -->
-	<g id="calligraphy-brush" transform="translate(544 514) rotate(-45)" fill="#1F2329">
-		<!-- 饱满水滴锥形笔锋 -->
-		<path d="M 0 0 C 32 -4 60 -42 96 -40 C 120 -39 134 -31 140 -25 Q 146 0 140 25 C 134 31 120 39 96 40 C 60 42 32 4 0 0 Z" />
-		<!-- 极简微收几何笔杆（与笔头留 30px 负空间环槽） -->
-		<path d="M 170 -25 Q 176 0 170 25 L 386 21 A 21 21 0 0 0 386 -21 Z" />
-	</g>
-</svg>
-`;
+/** 主图标直接使用仓库里的矢量原稿，生成通道角标时保留原稿。 */
+export function buildBaseIconSvg(source = new URL("../../packages/desktop/build/icon.svg", import.meta.url)) {
+	return readFileSync(source, "utf8");
 }
 
 /**
@@ -371,6 +325,7 @@ async function rasterizeSvgsWithElectron({ electronBin, tasks }) {
 		const result = spawnSync(electronBin, [helperPath, jobPath], {
 			env,
 			encoding: "utf8",
+			windowsHide: true,
 			timeout: 60_000,
 		});
 
@@ -423,15 +378,14 @@ export async function generateWenyouIcons(options = {}) {
 	const icoSizes = options.sizes ?? ICO_SIZES;
 
 	const channels = await readChannelMetadata(buildDir);
-	const baseSvg = buildBaseIconSvg();
+	const iconSvgPath = join(buildDir, "icon.svg");
+	const baseSvg = buildBaseIconSvg(iconSvgPath);
 	const betaSvg = buildChannelIconSvg(baseSvg, channels.beta);
 	const devSvg = buildChannelIconSvg(baseSvg, channels.dev);
 
-	const iconSvgPath = join(buildDir, "icon.svg");
 	const betaSvgPath = join(buildDir, "icon-beta.svg");
 	const devSvgPath = join(buildDir, "icon-dev.svg");
 
-	await writeFile(iconSvgPath, baseSvg, "utf8");
 	await writeFile(betaSvgPath, betaSvg, "utf8");
 	await writeFile(devSvgPath, devSvg, "utf8");
 
@@ -467,7 +421,6 @@ export async function generateWenyouIcons(options = {}) {
 		icoBytes: icoBuffer.length,
 		mainPngBytes: mainPng.length,
 		files: [
-			"packages/desktop/build/icon.svg",
 			"packages/desktop/build/icon-beta.svg",
 			"packages/desktop/build/icon-dev.svg",
 			"packages/desktop/build/icon.png",

@@ -2,13 +2,13 @@ appId: io.github.anyu.wenyou-pro
 productName: Siming
 copyright: "Copyright © 2026 安钰 (Based on Percho MIT)"
 extraMetadata:
-  version: 0.5.3
+  version: 0.5.4
   releaseChannel: stable
   productName: Siming
   disableAutoUpdate: true
 afterPack: scripts/after-pack.cjs
 directories:
-  output: ../../dist/siming-0.5.3-win-x64/raw
+  output: ../../dist/siming-0.5.4-win-x64/raw
 files:
   - out/**
   - package.json
@@ -16,6 +16,8 @@ files:
 asarUnpack:
   - "**/*.node"
 extraResources:
+  - from: "build/icon.png"
+    to: "icon.png"
   - from: "../../fixtures/demo-campaign"
     to: "demo-campaign"
     filter: ["manifest.json", "world-state.json", ".wenyou/evidence.jsonl", ".wenyou/cursors.json", "0[0-5]-*/**/*.{json,txt,md,docx,svg}"]

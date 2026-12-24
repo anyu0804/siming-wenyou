@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="packages/desktop/build/icon.svg" alt="司命（Siming）书卷落笔风图标" width="120" height="120">
+  <img src="packages/desktop/build/icon.svg" alt="司命（Siming）" width="120" height="120">
 </p>
 <h1 align="center">司命·文游（Siming Wenyou）</h1>
 <p align="center">
@@ -11,7 +11,7 @@
   <a href="https://github.com/anyu0804/siming-wenyou/releases"><img src="https://img.shields.io/github/v/release/anyu0804/siming-wenyou?style=flat-square" alt="Release"></a>
   <a href="https://github.com/anyu0804/siming-wenyou/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/siming-wenyou/ci.yml?label=CI&style=flat-square" alt="CI"></a>
   <a href="https://github.com/anyu0804/siming-wenyou/actions/workflows/wenyou-release.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/siming-wenyou/wenyou-release.yml?label=Release%20Build&style=flat-square" alt="Release Build"></a>
-  <img src="https://img.shields.io/badge/version-v0.5.3-C83E37?style=flat-square" alt="Version v0.5.3">
+  <img src="https://img.shields.io/badge/version-v0.5.4-C83E37?style=flat-square" alt="Version v0.5.4">
   <img src="https://img.shields.io/badge/node-%3E%3D22.19-339933?logo=nodedotjs&style=flat-square" alt="Node >=22.19">
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue?style=flat-square" alt="Windows | macOS | Linux">
 </p>
@@ -31,7 +31,9 @@
 
 官网：<https://anyu0804.cv/>
 
-## 0.5.3 · 国策改用思源宋体
+## 0.5.4 · 司命换新图标，国策改用思源宋体
+
+安装包、桌面应用和手机观察页都换上了黑底白色圆弧图标。
 
 国策书案预览和新生成的 Word 文档统一使用思源宋体（Source Han Serif SC）。请在阅读设备上安装该字体。原有国策文件保留原排版。
 

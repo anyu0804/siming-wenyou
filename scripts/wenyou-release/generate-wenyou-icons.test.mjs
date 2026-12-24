@@ -41,7 +41,7 @@ function makeFakePng(width, height) {
 }
 
 describe("SVG builders and binary ICO codec", () => {
-	test("buildBaseIconSvg produces clean 1024x1024 Siming scroll-and-brush artwork", () => {
+	test("buildBaseIconSvg produces clean 1024x1024 Siming arc artwork", () => {
 		const svg = buildBaseIconSvg();
 		assert.match(svg, /width="1024"/);
 		assert.match(svg, /height="1024"/);
@@ -49,10 +49,9 @@ describe("SVG builders and binary ICO codec", () => {
 		assert.match(svg, /<title>司命<\/title>/);
 		assert.doesNotMatch(svg, /percho/i);
 		assert.doesNotMatch(svg, /正四棱锥/);
-		assert.match(svg, /#FAF8F3/i);
-		assert.match(svg, /#F2EFE7/i);
-		assert.match(svg, /#1F2329/i);
-		assert.match(svg, /#C83E37/i);
+		assert.match(svg, /#09090a/i);
+		assert.match(svg, /#ffffff/i);
+		assert.doesNotMatch(svg, /scroll-book|calligraphy-brush/);
 	});
 
 	test("buildChannelIconSvg appends channel badge cleanly", () => {
@@ -67,17 +66,17 @@ describe("SVG builders and binary ICO codec", () => {
 		assert.throws(() => buildChannelIconSvg(base, { badge: "", badgeColor: "#c47417" }));
 	});
 
-	test("encodeIco and parseIco round-trip all 7 sizes including 256px 0x00 encoding", () => {
+	test("encodeIco and parseIco round-trip all 10 sizes including 256px 0x00 encoding", () => {
 		const frames = ICO_SIZES.map((size) => ({ size, png: makeFakePng(size, size) }));
 		const ico = encodeIco(frames);
 		const parsed = parseIco(ico);
 
 		assert.equal(parsed.reserved, 0);
 		assert.equal(parsed.type, 1);
-		assert.equal(parsed.count, 7);
+		assert.equal(parsed.count, 10);
 		assert.deepEqual(
 			parsed.entries.map((e) => e.width),
-			[16, 24, 32, 48, 64, 128, 256],
+			[16, 20, 24, 32, 40, 48, 64, 96, 128, 256],
 		);
 		const entry256 = parsed.entries.find((e) => e.width === 256);
 		assert.ok(entry256);
@@ -118,7 +117,7 @@ describe("SVG builders and binary ICO codec", () => {
 });
 
 describe("Generated Siming icon artifacts on disk", () => {
-	test("packages/desktop/build/wenyou-pro.ico has 7 crisp PNG frames covering 16..256 and exceeds 20KB", async () => {
+	test("packages/desktop/build/wenyou-pro.ico has 10 crisp PNG frames covering 16..256 and exceeds 20KB", async () => {
 		const icoPath = join(BUILD_DIR, "wenyou-pro.ico");
 		const icoBuffer = await readFile(icoPath);
 		const info = await stat(icoPath);
@@ -130,17 +129,17 @@ describe("Generated Siming icon artifacts on disk", () => {
 		const parsed = parseIco(icoBuffer);
 		assert.equal(parsed.reserved, 0);
 		assert.equal(parsed.type, 1);
-		assert.equal(parsed.count, 7);
+		assert.equal(parsed.count, 10);
 		assert.deepEqual(
 			parsed.entries.map((entry) => entry.width),
-			[16, 24, 32, 48, 64, 128, 256],
+			[16, 20, 24, 32, 40, 48, 64, 96, 128, 256],
 		);
 		assert.deepEqual(
 			parsed.entries.map((entry) => entry.height),
-			[16, 24, 32, 48, 64, 128, 256],
+			[16, 20, 24, 32, 40, 48, 64, 96, 128, 256],
 		);
 
-		const entry256 = parsed.entries[6];
+		const entry256 = parsed.entries.at(-1);
 		assert.equal(entry256.rawWidth, 0);
 		assert.equal(entry256.rawHeight, 0);
 

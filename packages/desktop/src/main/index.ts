@@ -126,7 +126,9 @@ if (hasSingleInstanceLock) {
 			lanService = new DesktopLanService({
 				backend,
 				userDataDir: app.getPath("userData"),
-				iconPng: await loadLanIcon(join(__dirname, "../../build/icon.png")),
+				iconPng: await loadLanIcon(
+					app.isPackaged ? join(process.resourcesPath, "icon.png") : join(__dirname, "../../build/icon.png"),
+				),
 			});
 			await lanService.initialize();
 
