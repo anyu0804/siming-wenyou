@@ -72,7 +72,7 @@ function groupNotes(parts: (string | ReactElement)[]) {
 				{text.slice(0, start)}
 				<span className="inline-block max-w-full align-baseline">
 					{text.slice(start)}
-					<sup className="relative -top-0.5 ml-px align-baseline text-ui-10 leading-none">{notes}</sup>
+					<sup className="relative top-0 ml-1 align-baseline text-ui-15 leading-none">{notes}</sup>
 				</span>
 			</Fragment>,
 		);
@@ -104,7 +104,7 @@ export function createSourceNotes(knownSourceIds?: ReadonlySet<string>, fullText
 			if (part.kind === "source" && !numbers.has(part.id)) numbers.set(part.id, numbers.size + 1);
 		}
 	}
-	return (text: string, sourceRefs: readonly string[] = [], title = "") => {
+	return (text: string, sourceRefs: readonly string[] = [], title = "", progressRow = false) => {
 		const known = knownSourceIds ?? new Set(sourceRefs);
 		const cited = new Set<string>();
 		const number = (id: string) => {
@@ -112,7 +112,7 @@ export function createSourceNotes(knownSourceIds?: ReadonlySet<string>, fullText
 			if (!numbers.has(id)) numbers.set(id, numbers.size + 1);
 			return numbers.get(id);
 		};
-		const note = (id: string, key: string) => {
+		const note = (id: string, key: string, showLabel = false) => {
 			const n = number(id);
 			return (
 				<SourceHoverTrigger
@@ -120,21 +120,34 @@ export function createSourceNotes(knownSourceIds?: ReadonlySet<string>, fullText
 					sourceIds={[id]}
 					ariaLabel={`脚注 ${n}，查看群聊原文`}
 					onClick={() => void useWenyouCanvasStore.getState().openSourceContext(id)}
-					className="min-w-3.5 cursor-pointer rounded-sm px-0.5 py-1 font-medium text-ink-dim tabular-nums hover:bg-hover hover:text-accent focus-visible:text-accent focus-visible:outline-accent"
+					className="inline-flex min-h-7 min-w-7 cursor-pointer items-center justify-center rounded-md px-1.5 py-1 text-ui-15 font-medium text-accent tabular-nums hover:bg-accent/10 focus-visible:outline-accent"
 				>
+					{showLabel && "原话 "}
 					{n}
 				</SourceHoverTrigger>
 			);
 		};
-		const inline = (value: string) =>
-			parseSourceLinkSegments(value, known).map((segment) =>
-				segment.kind === "text" ? segment.text : note(segment.id, String(segment.offset)),
-			);
-		const heading = inline(title);
+		const inline = (value: string, stripLinks = false) =>
+			parseSourceLinkSegments(value, known).map((segment) => {
+				if (segment.kind === "text") return segment.text;
+				if (!stripLinks) return note(segment.id, String(segment.offset));
+				number(segment.id);
+				return "";
+			});
+		const heading = inline(title, progressRow);
 		const body = inline(text);
 		for (const ref of sourceRefs) {
-			if (ref && !cited.has(ref)) body.push(note(ref, `ref-${ref}`));
+			if (!ref || cited.has(ref)) continue;
+			if (progressRow) number(ref);
+			else body.push(note(ref, `ref-${ref}`));
 		}
-		return { heading: groupNotes(heading), body: groupNotes(body), ids: [...cited] };
+		// 进度条目折叠后仍可核对所有出处，展开时保留段内原有的逐句引用。
+		const ids = [...cited];
+		return {
+			heading: progressRow ? heading.join("") : groupNotes(heading),
+			body: groupNotes(body),
+			ids,
+			links: progressRow ? ids.map((id) => note(id, id, true)) : undefined,
+		};
 	};
 }

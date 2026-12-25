@@ -7,7 +7,7 @@ import type {
 import { useEffect, useMemo, useState } from "react";
 import { getPi } from "../../api";
 import { fillWenyouPrompt, useWenyouCanvasStore } from "../../stores/wenyou-canvas";
-import { SearchIcon } from "../icons";
+import { CheckIcon, ChevronRightIcon, SearchIcon, WarningIcon } from "../icons";
 import { Select } from "../ui/Select";
 import { NtqqGroupBindDialog } from "./NtqqGroupBindDialog";
 import { SourceHoverTrigger } from "./SourceHoverPreview";
@@ -54,7 +54,7 @@ function annotateBriefing(briefing: SituationBriefing) {
 		headline: annotate(briefing.headline, [], briefing.title),
 		progress: briefing.progressItems.map((item) => ({
 			item,
-			note: annotate(item.detail, item.sourceRefs, item.title),
+			note: annotate(item.detail, item.sourceRefs, item.title, true),
 		})),
 		diplomacy: annotate(briefing.diplomacySummary),
 		intel: briefing.intelChecks.map((check) => ({
@@ -63,6 +63,65 @@ function annotateBriefing(briefing: SituationBriefing) {
 		})),
 		strategy: annotate(briefing.strategicJudgment),
 	};
+}
+
+function ProgressRow({ item, note }: ReturnType<typeof annotateBriefing>["progress"][number]) {
+	const [expanded, setExpanded] = useState(false);
+	const openSearch = useWenyouCanvasStore((s) => s.openSearch);
+	const status = PROGRESS_STATUS_META[item.status] ?? PROGRESS_STATUS_META.in_progress;
+	const keyword = briefingKeyword(item.title || item.detail);
+	const statusLabel = item.status === "pending_roll" ? "待裁定 · 待掷骰" : status.label;
+	const stateColor =
+		item.status === "settled"
+			? "bg-accent text-on-accent border-accent"
+			: item.status === "pending_roll"
+				? "border-border-strong"
+				: "border-accent text-accent";
+	return (
+		<li className="relative pb-3 pl-9 last:pb-0 not-last:before:absolute not-last:before:top-7 not-last:before:bottom-[-0.75rem] not-last:before:left-2.5 not-last:before:w-px not-last:before:bg-border">
+			<span
+				role="img"
+				aria-label={statusLabel}
+				title={statusLabel}
+				className={`absolute top-2 left-0 flex size-5 items-center justify-center overflow-hidden rounded-full border-2 ${stateColor}`}
+			>
+				{item.status === "settled" && <CheckIcon size={13} />}
+				{item.status === "in_progress" && <span className="absolute inset-y-0 left-0 w-1/2 bg-accent" />}
+				{item.status === "blocked" && <span className="h-0.5 w-2.5 bg-accent" />}
+			</span>
+			<div className="flex min-h-9 flex-wrap items-center justify-between gap-x-4">
+				<SourceHoverTrigger
+					sourceIds={note.ids}
+					fallbackQuery={keyword}
+					highlightQuote={item.detail}
+					expanded={expanded}
+					onClick={() => setExpanded(!expanded)}
+					className="flex min-h-9 min-w-0 items-center gap-2 text-left text-ui-15 font-semibold text-ink hover:text-accent"
+				>
+					<span className="break-words">{note.heading}</span>
+					<ChevronRightIcon size={17} className={`shrink-0 text-ink-dim ${expanded ? "rotate-90" : ""}`} />
+				</SourceHoverTrigger>
+				<div className="ml-auto flex max-w-full flex-wrap items-center gap-1">
+					{note.ids.length ? (
+						note.links
+					) : (
+						<SourceHoverTrigger
+							fallbackQuery={keyword}
+							onClick={() => openSearch(keyword)}
+							className="rounded-md px-1.5 py-1 text-ui-15 text-accent hover:bg-accent/10"
+						>
+							查原话
+						</SourceHoverTrigger>
+					)}
+				</div>
+			</div>
+			{expanded && (
+				<SourceHoverTrigger sourceIds={note.ids} fallbackQuery={keyword} highlightQuote={item.detail}>
+					<p className="py-2 whitespace-pre-wrap">{note.body}</p>
+				</SourceHoverTrigger>
+			)}
+		</li>
+	);
 }
 
 /** Tab 1 — 局势书与台账面板 */
@@ -75,6 +134,7 @@ export function BriefingPanel() {
 	const setSubView = useWenyouCanvasStore((s) => s.setBriefingSubView);
 	const pullingQq = useWenyouCanvasStore((s) => s.pullingQq);
 	const lastPullSummary = useWenyouCanvasStore((s) => s.lastPullSummary);
+	const lastPullError = useWenyouCanvasStore((s) => s.lastPullError);
 	const pullQqIncremental = useWenyouCanvasStore((s) => s.pullQqIncremental);
 	const openSearch = useWenyouCanvasStore((s) => s.openSearch);
 
@@ -109,6 +169,8 @@ export function BriefingPanel() {
 	const currentBriefing = briefings.find((b) => b.id === selectedBriefingId) ?? briefings[0] ?? null;
 	const ledger = overview?.rollingLedger ?? [];
 	const cursors = overview?.cursors ?? [];
+	const unreported = overview?.unreportedCount;
+	const pullIssue = lastPullError ?? lastPullSummary?.ntqqWarning;
 
 	const [showGroups, setShowGroups] = useState(false);
 	const notes = useMemo(
@@ -140,7 +202,7 @@ export function BriefingPanel() {
 
 	return (
 		<div className="flex h-full min-h-0 flex-col">
-			<div className="wy-toolbar">
+			<div className="wy-toolbar flex-wrap">
 				<button
 					className="wy-btn"
 					type="button"
@@ -159,23 +221,37 @@ export function BriefingPanel() {
 				</button>
 				<button
 					type="button"
-					className="wy-btn ml-auto"
+					className="ml-auto flex max-w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-lg px-2 py-1.5 text-ui-15 text-ink-2 hover:bg-hover aria-expanded:bg-hover @max-[48rem]/canvas:order-last @max-[48rem]/canvas:w-full"
 					aria-expanded={showGroups}
 					aria-label="群聊同步详情"
+					title={pullIssue}
 					onClick={() => setShowGroups(!showGroups)}
 				>
-					{cursors.length || boundGroupCount ? `${cursors.length || boundGroupCount} 群` : "群聊"}
-					{overview?.unreportedCount ? (
-						<span className="wy-status" data-tone="warn">
-							未报 {overview.unreportedCount}
-						</span>
-					) : (
-						lastPullSummary && <span className="tabular-nums">+{lastPullSummary.newlyIngested}</span>
-					)}
+					<span className="inline-flex items-center gap-1">
+						{cursors.length || boundGroupCount ? `${cursors.length || boundGroupCount} 群` : "群聊"}
+						<ChevronRightIcon size={15} className={showGroups ? "-rotate-90" : "rotate-90"} />
+					</span>
+					<span className={unreported ? "font-medium text-warn" : "text-ink-dim"} title="尚未写入局势书">
+						未报 <span className="tabular-nums">{unreported ?? "—"}</span>
+					</span>
+					<span className="tabular-nums">上次新增 {lastPullSummary?.newlyIngested ?? "—"}</span>
+					<span aria-live="polite" aria-atomic="true">
+						{pullIssue ? (
+							<span className={`flex items-center gap-1 ${lastPullError ? "text-err" : "text-warn"}`}>
+								<WarningIcon size={16} />
+								{lastPullError ? "同步失败" : "QQ 同步异常"}
+							</span>
+						) : lastPullSummary ? (
+							<span className="flex items-center gap-1 text-ok">
+								<CheckIcon size={16} />
+								同步成功
+							</span>
+						) : null}
+					</span>
 				</button>
 				<button
 					type="button"
-					className="wy-btn"
+					className="wy-btn @max-[48rem]/canvas:ml-auto"
 					disabled={pullingQq}
 					onClick={() => void pullQqIncremental()}
 				>
@@ -186,15 +262,25 @@ export function BriefingPanel() {
 				</button>
 			</div>
 			{showGroups && (
-				<div className="wy-card mx-3 my-1 max-h-[35%] shrink-0 space-y-2 overflow-y-auto px-4 py-3 text-ui-12 text-ink-dim">
-					<div className="flex items-center justify-between gap-2">
-						<span>{lastPullSummary ? `上次新增 ${lastPullSummary.newlyIngested} 条` : "群聊同步详情"}</span>
+				<div className="wy-card mx-3 my-1 max-h-[35%] shrink-0 space-y-2 overflow-y-auto px-4 py-3 text-ui-15 text-ink-dim">
+					<div className="flex flex-wrap items-center justify-between gap-2">
+						{lastPullSummary ? (
+							<span className="text-ui-13 tabular-nums">
+								{formatShortTime(new Date(lastPullSummary.at).toISOString())} · 去重{" "}
+								{lastPullSummary.skippedDuplicates} 条
+							</span>
+						) : (
+							<span>群聊同步详情</span>
+						)}
 						{isLocalCampaign && (
 							<button type="button" className="wy-btn" onClick={() => setBindDialogOpen(true)}>
 								绑定 QQ 群{boundGroupCount > 0 && ` (${boundGroupCount})`}
 							</button>
 						)}
 					</div>
+					{pullIssue && (
+						<p className={`break-words ${lastPullError ? "text-err" : "text-warn"}`}>{pullIssue}</p>
+					)}
 					{cursors.map((c) => (
 						<div key={c.groupId} className="flex items-center gap-3 tabular-nums">
 							<span className="min-w-0 flex-1 truncate text-ink">{c.groupName}</span>
@@ -202,9 +288,6 @@ export function BriefingPanel() {
 							<span>未报 {c.unreportedCount}</span>
 						</div>
 					))}
-					<p>
-						也可将 QQ 导出的 .txt、.json、.jsonl 放入世界目录的 <code>00-群聊收集/</code>，再扫描群聊。
-					</p>
 				</div>
 			)}
 			{bindDialogOpen && <NtqqGroupBindDialog onClose={() => setBindDialogOpen(false)} />}
@@ -215,9 +298,9 @@ export function BriefingPanel() {
 			>
 				{subView === "briefing" ? (
 					currentBriefing && notes ? (
-						<article className="wy-card mx-auto max-w-[48rem] space-y-5 break-words px-6 py-6 text-pretty text-ui-14 leading-[1.85] text-ink-2 select-text">
+						<article className="wy-card mx-auto max-w-[62rem] space-y-5 break-words px-[clamp(1rem,4%,3rem)] py-7 text-pretty text-ui-15 leading-[1.75] text-ink-2 select-text">
 							<header>
-								<div className="flex items-center justify-between gap-2 text-ui-12 text-ink-dim">
+								<div className="flex items-center justify-between gap-2 text-ui-15 text-ink-dim">
 									{briefings.length > 1 ? (
 										<Select
 											variant="ghost"
@@ -235,51 +318,39 @@ export function BriefingPanel() {
 									)}
 									<details className="min-w-0 text-right">
 										<summary className="cursor-pointer hover:text-ink">详情</summary>
-										<p className="break-all tabular-nums">
+										<p className="break-all text-ui-13 tabular-nums">
 											{currentBriefing.id} · {formatShortTime(currentBriefing.createdAt)}
 										</p>
 									</details>
 								</div>
-								<h2 className="wy-title mt-2 text-ui-18 font-semibold text-ink">{notes.headline.heading}</h2>
+								<h2 className="wy-title mt-2 text-ui-28 font-semibold leading-snug text-ink">
+									{notes.headline.heading}
+								</h2>
 								<p className="mt-2 whitespace-pre-wrap text-ink">{notes.headline.body}</p>
 							</header>
 							<div className="fade-rule" />
 							<section className="space-y-3">
-								<h3 className="wy-title text-ui-15 font-semibold text-ink">本轮进度</h3>
-								{!currentBriefing.progressItems.length && (
-									<p className="text-ui-12 text-ink-dim">本轮暂未记录进度。</p>
-								)}
-								{notes.progress.map(({ item, note }) => {
-									const status = PROGRESS_STATUS_META[item.status] ?? PROGRESS_STATUS_META.in_progress;
-									return (
-										<SourceHoverTrigger
+								<h3 className="wy-title text-ui-18 font-semibold text-ink">本轮进度</h3>
+								{!currentBriefing.progressItems.length && <p className="text-ink-dim">暂无进度</p>}
+								<ol aria-label="本轮进度">
+									{notes.progress.map(({ item, note }) => (
+										<ProgressRow
 											key={`${item.title}-${item.detail}-${note.ids.join(",")}`}
-											sourceIds={note.ids}
-											fallbackQuery={briefingKeyword(item.title || item.detail)}
-											highlightQuote={item.detail}
-										>
-											<div className="flex flex-wrap items-baseline gap-x-3">
-												<strong className="font-medium text-ink">{note.heading}</strong>
-												<span className="wy-status" data-tone={status.tone}>
-													{status.label}
-												</span>
-											</div>
-											<p className="whitespace-pre-wrap">{note.body}</p>
-										</SourceHoverTrigger>
-									);
-								})}
+											item={item}
+											note={note}
+										/>
+									))}
+								</ol>
 							</section>
 							<div className="fade-rule" />
 							<section className="space-y-2">
-								<h3 className="wy-title text-ui-15 font-semibold text-ink">外交局势</h3>
+								<h3 className="wy-title text-ui-18 font-semibold text-ink">外交局势</h3>
 								<p className="whitespace-pre-wrap">{notes.diplomacy.body}</p>
 							</section>
 							<div className="fade-rule" />
 							<section className="space-y-3">
-								<h3 className="wy-title text-ui-15 font-semibold text-ink">情报核查</h3>
-								{!currentBriefing.intelChecks.length && (
-									<p className="text-ui-12 text-ink-dim">本轮无待核查传闻或单方宣称。</p>
-								)}
+								<h3 className="wy-title text-ui-18 font-semibold text-ink">情报核查</h3>
+								{!currentBriefing.intelChecks.length && <p className="text-ink-dim">暂无待核查情报</p>}
 								{notes.intel.map(({ check, note }) => {
 									const status = RELIABILITY_META[check.reliability] ?? RELIABILITY_META.unconfirmed_draft;
 									return (
@@ -303,7 +374,7 @@ export function BriefingPanel() {
 							<div className="fade-rule" />
 							<section className="space-y-2">
 								<div className="flex flex-wrap items-center justify-between gap-2">
-									<h3 className="wy-title text-ui-15 font-semibold text-ink">战略判断与建议</h3>
+									<h3 className="wy-title text-ui-18 font-semibold text-ink">战略判断与建议</h3>
 									<button type="button" onClick={handleDraftPolicyFromBriefing} className="wy-btn">
 										据此起草国策 →
 									</button>
@@ -313,22 +384,16 @@ export function BriefingPanel() {
 						</article>
 					) : (overview?.totalEvidenceCount ?? 0) > 0 ? (
 						<div className="flex flex-col items-center gap-3 py-14 text-center">
-							<p className="wy-title text-ui-16 font-medium text-ink">
+							<p className="wy-title text-ui-18 font-medium text-ink">
 								已收录 {overview?.totalEvidenceCount} 条群聊
 							</p>
-							<p className="max-w-sm text-ui-12 leading-relaxed text-ink-dim">
-								可直接查原话、找公报、核对裁定。仅在本地搜索，不调用模型。
-							</p>
 							<button type="button" className="wy-btn" onClick={() => openSearch("")}>
-								<SearchIcon size={12} /> 搜索群聊与概况
+								<SearchIcon size={17} /> 搜索群聊与概况
 							</button>
 						</div>
 					) : (
 						<div className="flex flex-col items-center gap-3 py-14 text-center">
-							<p className="wy-title text-ui-16 font-medium text-ink">尚无局势书</p>
-							<p className="max-w-sm text-ui-12 leading-relaxed text-ink-dim">
-								绑定 QQ 群或导入群聊记录，扫描后即可核对原话、整理本轮局势。
-							</p>
+							<p className="wy-title text-ui-18 font-medium text-ink">尚无局势书</p>
 							<button
 								className="wy-btn"
 								type="button"
@@ -339,7 +404,7 @@ export function BriefingPanel() {
 						</div>
 					)
 				) : (
-					<div className="mx-auto max-w-[48rem] space-y-3">
+					<div className="mx-auto max-w-[62rem] space-y-3">
 						<div className="flex flex-wrap items-center gap-1">
 							{(
 								["all", "settlement", "fact", "treaty", "military", "economy", "unconfirmed_draft"] as const
@@ -356,7 +421,7 @@ export function BriefingPanel() {
 							))}
 						</div>
 						{filteredLedger.length === 0 ? (
-							<p className="py-12 text-center text-ui-12 text-ink-dim">暂无相关台账记录。</p>
+							<p className="py-12 text-center text-ui-15 text-ink-dim">暂无相关台账记录。</p>
 						) : (
 							<div className="wy-card">
 								{filteredLedger.map(({ entry, note }, idx) => {
@@ -370,7 +435,7 @@ export function BriefingPanel() {
 											className="px-4 pb-4"
 										>
 											{idx > 0 && <div className="fade-rule" />}
-											<div className="flex flex-wrap items-center gap-3 pt-4 text-ui-12 text-ink-dim">
+											<div className="flex flex-wrap items-center gap-3 pt-4 text-ui-15 text-ink-dim">
 												<span className="wy-status" data-tone={isDraft ? "warn" : undefined}>
 													{isDraft ? "未定案草案" : (LEDGER_CATEGORY_LABEL[entry.category] ?? entry.tag)}
 												</span>
@@ -380,7 +445,7 @@ export function BriefingPanel() {
 													{formatShortTime(entry.updatedAt)}
 												</details>
 											</div>
-											<p className="mt-1.5 select-text text-ui-14 leading-[1.8] text-ink">{note.body}</p>
+											<p className="mt-1.5 select-text text-ui-15 leading-[1.8] text-ink">{note.body}</p>
 											{entry.numericChanges && entry.numericChanges.length > 0 && (
 												<div className="mt-2 space-y-1 pt-1">
 													{entry.numericChanges.map((change) => {
@@ -390,7 +455,7 @@ export function BriefingPanel() {
 														return (
 															<div
 																key={`${entry.id}-chg-${change.targetKind}-${change.targetId}-${change.metric}-${change.before}-${change.after}-${change.reason ?? ""}`}
-																className="flex flex-wrap items-baseline justify-between gap-2 text-ui-11"
+																className="flex flex-wrap items-baseline justify-between gap-2 text-ui-15"
 															>
 																<span className="text-ink-2">
 																	{change.targetName} · {change.label || change.metric}
@@ -403,7 +468,7 @@ export function BriefingPanel() {
 																	{change.unit ?? ""}{" "}
 																	<span className={`font-semibold ${deltaTone}`}>({deltaText})</span>
 																	{change.clamped && (
-																		<span className="ml-1 text-ui-10 text-warn">[限幅]</span>
+																		<span className="ml-1 text-ui-15 text-warn">[限幅]</span>
 																	)}
 																</span>
 															</div>

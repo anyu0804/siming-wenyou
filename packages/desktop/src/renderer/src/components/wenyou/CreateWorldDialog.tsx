@@ -7,12 +7,14 @@ import {
 } from "@percho/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Select } from "../ui/Select";
 import { getPi } from "../../api";
 import { getExecutionApi } from "../../environment-api";
 import { resolveWenyouWeightMode, useLocalSettingsStore } from "../../stores/settings";
 import { useUiPreferencesStore } from "../../stores/ui-preferences";
 import { useWenyouCanvasStore } from "../../stores/wenyou-canvas";
+import { ChevronDownIcon, SlidersIcon } from "../icons";
+import { Select } from "../ui/Select";
+import { type ChatExport, WorldFileCard, WorldFilePicker } from "./WorldFilePicker";
 import {
 	bootstrapCampaignWorld,
 	DATE_FILTER_OPTIONS,
@@ -23,6 +25,24 @@ import {
 	WENYOU_SYNC_LIMIT_OPTIONS,
 	type WenyouBootstrapMode,
 } from "./world-bootstrap";
+
+const SOURCES = [
+	{
+		value: "local",
+		title: "QQ 同步",
+		path: "M14 16H9l-5 3v-4a4 4 0 0 1-2-3.5v-5A3.5 3.5 0 0 1 5.5 3h9A3.5 3.5 0 0 1 18 6.5v5a4.5 4.5 0 0 1-4 4.5ZM6 8h8M6 11h5M21 9a3 3 0 0 1 1 2.3V16a3 3 0 0 1-2 2.8V22l-4.5-3H11",
+	},
+	{
+		value: "file",
+		title: "导入文件",
+		path: "M3 8h18v9.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5V6.5A2.5 2.5 0 0 1 5.5 4H10l2 2h6.5A2.5 2.5 0 0 1 21 8.5M12 11v6m-3-3 3 3 3-3",
+	},
+	{
+		value: "empty",
+		title: "空白",
+		path: "M14 2H7a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7l-5-5ZM14 2v5h5M9 14h6m-3-3v6",
+	},
+] as const;
 
 const ROLE_OPTIONS: Array<{ value: GroupRole; label: string }> = [
 	{ value: "main", label: WENYOU_GROUP_ROLE_LABELS.main },
@@ -80,14 +100,14 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 	const [customParentDir, setCustomParentDir] = useState<string | null>(null);
 
 	const [step, setStep] = useState<1 | 2>(1);
-	const [source, setSource] = useState<"local" | "file" | "empty">("local");
+	const [selectedSource, setSource] = useState<(typeof SOURCES)[number]["value"] | null>(null);
 	const [phoneGuide, setPhoneGuide] = useState(false);
 	const [splitScenario, setSplitScenario] = useState(false);
 	const [scenarioLabel, setScenarioLabel] = useState("");
 	const [scenarioOpen, setScenarioOpen] = useState("");
 	const [scenarioClose, setScenarioClose] = useState("");
 	const [scenarioAssigned, setScenarioAssigned] = useState("");
-	const [chatExport, setChatExport] = useState<{ id: string; name: string; preview: string } | null>(null);
+	const [chatExport, setChatExport] = useState<ChatExport | null>(null);
 	const [pickingExport, setPickingExport] = useState(false);
 	const [snapshot, setSnapshot] = useState<NtqqStatusSnapshot | null>(null);
 	const [availableGroups, setAvailableGroups] = useState<NtqqGroupSummary[]>([]);
@@ -105,6 +125,7 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 	const [loadingGroups, setLoadingGroups] = useState(false);
 	const [submitting, setSubmitting] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	const [groupError, setGroupError] = useState<string | null>(null);
 	const mountedRef = useRef(true);
 	const modeTouchedRef = useRef(false);
 	const groupsSeqRef = useRef(0);
@@ -168,7 +189,7 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 					}
 				} catch (err) {
 					if (mountedRef.current && seq === groupsSeqRef.current) {
-						setError(stripInvokePrefix(err));
+						setGroupError(stripInvokePrefix(err));
 					}
 				} finally {
 					if (mountedRef.current && seq === groupsSeqRef.current) {
@@ -214,6 +235,9 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 
 	const mainGroup = bindings.find((binding) => binding.role === "main") ?? bindings[0];
 	const groupName = mainGroup?.groupName?.trim() ?? "";
+	const ready = snapshot?.status.ready === true;
+	// 尚未确认 QQ 就绪时也能立即导入。只有用户尚未操作时才跟随就绪状态。
+	const source = selectedSource ?? (ready ? "local" : "file");
 	const worldTitle = manualTitle ?? (source === "local" && !/^\d+$/.test(groupName) ? groupName : "");
 
 	const toggleGroup = (group: NtqqGroupSummary) => {
@@ -271,6 +295,7 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 	};
 
 	const handleRefreshGroups = () => {
+		setGroupError(null);
 		const seq = ++groupsSeqRef.current;
 		setLoadingGroups(true);
 		void getPi()
@@ -282,7 +307,7 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 			})
 			.catch((err) => {
 				if (mountedRef.current && seq === groupsSeqRef.current) {
-					setError(stripInvokePrefix(err));
+					setGroupError(stripInvokePrefix(err));
 				}
 			})
 			.finally(() => {
@@ -292,11 +317,15 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 			});
 	};
 
-	const pickChatExport = async () => {
+	const pickChatExport = async (files?: File[]) => {
+		if (submitting || pickingExport) return;
+		setSource("file");
 		setPickingExport(true);
 		setError(null);
 		try {
-			const selected = await getPi().wenyouPickChatExport();
+			const selected = files
+				? await getPi().wenyouPickChatExport({ files })
+				: await getPi().wenyouPickChatExport();
 			if (selected && mountedRef.current) setChatExport(selected);
 		} catch (err) {
 			if (mountedRef.current) setError(stripInvokePrefix(err));
@@ -305,7 +334,6 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 		}
 	};
 
-	const ready = snapshot?.status.ready === true;
 	const isOfflinePlatform = snapshot !== null && !snapshot.status.platformSupported;
 	const targetLocation = customParentDir ?? defaultWorldsDir;
 	const fromFile = source === "file";
@@ -316,6 +344,7 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 		(/^\d{5,15}$/.test(manualGroupId.trim()) && !boundMap.has(manualGroupId.trim()) ? 1 : 0);
 	const split = !empty && splitScenario;
 	const busy = submitting || pickingExport;
+	const visibleError = error ?? (fromLocal && step === 1 ? groupError : null);
 
 	const next = () => {
 		if (busy || (fromFile && !chatExport)) return;
@@ -328,7 +357,7 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 				handleAddManual();
 			}
 			if (!effectiveGroupCount) {
-				setError("请至少选一个群，或改选「空白开局」。");
+				setError("请至少选一个群，或改选「空白」。");
 				return;
 			}
 		}
@@ -395,507 +424,506 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 			role="dialog"
 			aria-modal="true"
 			aria-label="新建文游世界"
+			onDragOver={(event) => {
+				event.preventDefault();
+				event.stopPropagation();
+			}}
+			onDrop={(event) => {
+				// Keep file drops out of the composer’s window-level attachment handler.
+				event.preventDefault();
+				event.stopPropagation();
+			}}
 		>
-			<div className="flex max-h-[min(90vh,760px)] w-[620px] max-w-full flex-col overflow-hidden rounded-2xl bg-surface text-ink shadow-dialog">
-				<div className="fade-rule flex shrink-0 items-center justify-between gap-3 px-6 py-4">
-					<h2 className="wy-title text-ui-18 font-semibold">新建世界</h2>
-					<ol className="flex items-center gap-3 text-ui-12 text-ink-dim">
-						{(["开局来源", "建档设置"] as const).map((label, index) => (
-							<li
-								key={label}
-								aria-current={step === index + 1 ? "step" : undefined}
-								className="aria-[current=step]:font-medium aria-[current=step]:text-accent"
-							>
-								<span className="mr-1.5 tabular-nums">0{index + 1}</span>
-								{label}
-							</li>
-						))}
-					</ol>
+			<div className="flex max-h-[min(94vh,800px)] w-[680px] max-w-full flex-col overflow-hidden rounded-2xl bg-surface text-ui-15 text-ink shadow-dialog">
+				<div className="flex shrink-0 items-center justify-between gap-3 px-7 pt-6">
+					<h2 className="wy-title text-ui-28 font-semibold">
+						{step === 2 && fromFile ? "确认导入" : "新建世界"}
+					</h2>
+					<span className="text-ui-13 tabular-nums text-ink-dim" aria-label={`第 ${step} 步，共 2 步`}>
+						{step} / 2
+					</span>
 				</div>
-				<fieldset
-					key={step}
-					disabled={busy}
-					className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto px-6 py-5"
-				>
-					{step === 1 ? (
-						<>
-							{/* 世界名称与存放位置 */}
-							<div className="space-y-2">
-								<label className="block space-y-1">
-									<span className="text-ui-12 font-medium text-ink">世界名称（可选）</span>
-									<input
-										type="text"
-										value={worldTitle}
-										onChange={(e) => setManualTitle(e.target.value)}
-										placeholder="留空则自动使用主群名"
-										className="wy-field w-full text-ui-13"
-									/>
-								</label>
-							</div>
-							<div className="space-y-2">
-								<p className="text-ui-12 font-medium">开局方式</p>
-								<div className="flex flex-wrap gap-2" role="group" aria-label="群聊来源">
-									{(
-										[
-											["local", "从本机 QQ 同步"],
-											["file", "选择已导出的文件"],
-											["empty", "空白开局"],
-										] as const
-									).map(([value, label]) => (
+				<div key={step} className="min-h-0 min-w-0 overflow-y-auto">
+					<fieldset disabled={busy} className="min-w-0 space-y-4 px-7 py-4">
+						{step === 1 ? (
+							<>
+								<div className="grid grid-cols-3 gap-3" role="group" aria-label="开局方式">
+									{SOURCES.map(({ value, title, path }) => (
 										<button
 											key={value}
 											type="button"
 											aria-pressed={source === value}
-											disabled={submitting || pickingExport}
+											disabled={busy}
 											onClick={() => {
 												setSource(value);
 												setPhoneGuide(false);
 												setError(null);
 											}}
-											className={`wy-btn ${source === value ? "bg-hover font-medium text-accent" : ""}`}
+											className={`flex min-h-24 flex-col items-center justify-center gap-2 rounded-xl border px-1 py-3 text-ui-18 font-medium transition-colors ${
+												source === value
+													? "border-accent bg-accent/5 text-accent ring-1 ring-inset ring-accent"
+													: "border-border text-ink-2 hover:border-border-strong hover:bg-canvas"
+											}`}
 										>
-											{label}
+											<svg
+												width="30"
+												height="30"
+												viewBox="0 0 24 24"
+												fill="none"
+												stroke="currentColor"
+												strokeWidth="1.55"
+												strokeLinecap="round"
+												strokeLinejoin="round"
+												aria-hidden="true"
+											>
+												<path d={path} />
+											</svg>
+											{title}
 										</button>
 									))}
 								</div>
-								{source === "local" && (
-									<button
-										type="button"
-										aria-expanded={phoneGuide}
-										disabled={submitting || pickingExport}
-										onClick={() => {
-											setPhoneGuide(!phoneGuide);
-											setSource("local");
-											setError(null);
-										}}
-										className="text-ui-11 text-ink-dim hover:text-ink"
+								<div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+									<label className="flex min-w-0 flex-1 basis-64 items-center gap-4">
+										<span className="shrink-0 font-medium">世界名称</span>
+										<input
+											type="text"
+											value={worldTitle}
+											onChange={(e) => {
+												setSource(source);
+												setManualTitle(e.target.value);
+											}}
+											placeholder={fromLocal ? "留空则自动使用主群名" : "选填"}
+											className="wy-field min-w-0 flex-1 text-ui-15"
+										/>
+									</label>
+									{!empty && (
+										<button
+											type="button"
+											aria-expanded={phoneGuide}
+											aria-controls={phoneGuide ? "wy-phone-guide" : undefined}
+											disabled={busy}
+											onClick={() => {
+												setSource(source);
+												setPhoneGuide(!phoneGuide);
+											}}
+											className="inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-ui-15 font-medium text-accent hover:bg-accent/5 aria-expanded:bg-accent/5"
+										>
+											记录只在手机上？
+											<ChevronDownIcon size={18} className={phoneGuide ? "rotate-180" : ""} />
+										</button>
+									)}
+								</div>
+								{!empty && phoneGuide && (
+									<div
+										id="wy-phone-guide"
+										className="space-y-2 rounded-xl bg-canvas px-4 py-3 text-ui-15 text-ink-2"
 									>
-										记录只在手机上？
-									</button>
-								)}
-								{phoneGuide && (
-									<div className="space-y-2 text-ui-12 text-ink-dim">
 										<ol className="ml-5 list-decimal space-y-1.5 leading-relaxed">
 											<li>手机和电脑登录同一个 QQ，连同一个 Wi-Fi。</li>
 											<li>
 												手机 QQ 打开「设置 → 通用 → 聊天记录管理」，找「备份/迁移到电脑」。按 QQ
 												提示一次选所需的群，不用复制或转发消息。
 											</li>
-											<li>在电脑 QQ 搜一条手机上的旧消息。搜得到，刷新下面的群列表，再一次勾选多个群。</li>
+											<li>在电脑 QQ 搜一条手机上的旧消息。搜得到，切到「QQ 同步」选择群聊。</li>
 										</ol>
 										<p>电脑 QQ 搜不到旧消息时，请保留手机原记录和备份。司命目前打不开 QQ 原生备份包。</p>
-										<button
-											type="button"
-											disabled={!ready || loadingInit || loadingGroups || submitting}
-											onClick={() => {
-												modeTouchedRef.current = true;
-												setModeTouched(true);
-												setBootstrapMode("zero_token");
-												handleRefreshGroups();
-											}}
-											className="wy-btn bg-hover"
-										>
-											电脑 QQ 能找到旧消息，刷新群列表
-										</button>
-									</div>
-								)}
-							</div>
-							{source === "file" && (
-								<div className="space-y-2 text-ui-12">
-									<p className="text-ink-dim">
-										可一次多选 .txt / .json / .jsonl 文件，每个不超过 64
-										MB。确认后整批导入，记录留在本机，不调用模型。
-									</p>
-									<button
-										type="button"
-										disabled={pickingExport || submitting}
-										onClick={() => void pickChatExport()}
-										className="wy-btn bg-hover"
-									>
-										{pickingExport ? "正在读取…" : chatExport ? "更换文件" : "选择聊天记录文件"}
-									</button>
-									{chatExport && (
-										<div>
-											<p className="font-medium">预览：{chatExport.name}</p>
-											<pre className="mt-1 max-h-36 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-canvas p-3 font-sans text-ui-12 leading-relaxed">
-												{chatExport.preview}
-											</pre>
-										</div>
-									)}
-								</div>
-							)}
-							{/* 主要群聊绑定区 */}
-							{source === "local" && (
-								<div className="space-y-2.5">
-									<div className="flex items-center justify-between gap-2">
-										<span className="text-ui-12 font-medium text-ink">
-											主要群聊{bindings.length > 0 ? `（已选 ${bindings.length} 个）` : ""}
-										</span>
 										{ready && (
 											<button
 												type="button"
-												disabled={loadingGroups}
-												onClick={handleRefreshGroups}
-												className="text-ui-11 text-ink-dim hover:text-ink disabled:opacity-40"
+												disabled={loadingInit || loadingGroups || submitting}
+												onClick={() => {
+													setSource("local");
+													setPhoneGuide(false);
+													setError(null);
+													modeTouchedRef.current = true;
+													setModeTouched(true);
+													setBootstrapMode("zero_token");
+													handleRefreshGroups();
+												}}
+												className="wy-btn bg-hover"
 											>
-												{loadingGroups ? "读取群列表…" : "刷新本机群列表"}
+												电脑 QQ 能找到旧消息，刷新群列表
 											</button>
 										)}
 									</div>
-
-									{bindings.length > 0 && (
-										<div className="rounded-xl bg-canvas">
-											{bindings.map((b) => (
-												<div
-													key={b.groupId}
-													className="flex items-center justify-between gap-2 px-3 py-2 text-ui-12"
+								)}
+								{fromFile && (
+									<WorldFilePicker file={chatExport} picking={pickingExport} onPick={pickChatExport} />
+								)}
+								{/* 主要群聊绑定区 */}
+								{fromLocal && (
+									<div className="space-y-2.5">
+										<div className="flex items-center justify-between gap-2">
+											<span className="text-ui-18 font-medium text-ink">
+												主要群聊{bindings.length > 0 ? `（已选 ${bindings.length} 个）` : ""}
+											</span>
+											{ready && (
+												<button
+													type="button"
+													disabled={loadingGroups}
+													onClick={handleRefreshGroups}
+													className="text-ui-15 text-ink-dim hover:text-ink disabled:opacity-40"
 												>
-													<div className="min-w-0 flex-1">
-														<span className="truncate font-medium text-ink">{b.groupName || b.groupId}</span>
-														<span className="ml-2 tabular-nums text-ui-11 text-ink-faint">{b.groupId}</span>
+													{loadingGroups ? "读取群列表…" : "刷新本机群列表"}
+												</button>
+											)}
+										</div>
+
+										{bindings.length > 0 && (
+											<div className="rounded-xl bg-canvas">
+												{bindings.map((b) => (
+													<div
+														key={b.groupId}
+														className="flex items-center justify-between gap-2 px-3 py-2 text-ui-15"
+													>
+														<div className="min-w-0 flex-1">
+															<span className="truncate font-medium text-ink">
+																{b.groupName || b.groupId}
+															</span>
+															<span className="ml-2 tabular-nums text-ui-13 text-ink-dim">{b.groupId}</span>
+														</div>
+														<Select
+															ariaLabel={`设置 ${b.groupName || b.groupId} 群角色`}
+															variant="ghost"
+															className="text-ui-15"
+															value={b.role}
+															options={ROLE_OPTIONS}
+															onChange={(role) => updateRole(b.groupId, role as GroupRole)}
+														/>
+														<button
+															type="button"
+															onClick={() =>
+																setBindings((prev) => prev.filter((item) => item.groupId !== b.groupId))
+															}
+															className="rounded px-1.5 py-0.5 text-ui-15 text-ink-faint hover:bg-hover hover:text-err"
+														>
+															移除
+														</button>
 													</div>
-													<Select
-														ariaLabel={`设置 ${b.groupName || b.groupId} 群角色`}
-														variant="ghost"
-														value={b.role}
-														options={ROLE_OPTIONS}
-														onChange={(role) => updateRole(b.groupId, role as GroupRole)}
-													/>
-													<button
-														type="button"
-														onClick={() =>
-															setBindings((prev) => prev.filter((item) => item.groupId !== b.groupId))
-														}
-														className="rounded px-1.5 py-0.5 text-ui-11 text-ink-faint hover:bg-hover hover:text-err"
-													>
-														移除
-													</button>
+												))}
+											</div>
+										)}
+
+										{loadingInit ? (
+											<p className="py-4 text-center text-ui-15 text-ink-faint">正在读取本机群聊…</p>
+										) : ready ? (
+											<div className="space-y-2">
+												<input
+													type="text"
+													value={search}
+													onChange={(e) => setSearch(e.target.value)}
+													placeholder="搜索群名或群号"
+													className="wy-field w-full"
+												/>
+												<div className="max-h-40 overflow-y-auto rounded-xl bg-canvas/60">
+													{loadingGroups ? (
+														<p className="py-5 text-center text-ui-15 text-ink-faint">正在读取群列表…</p>
+													) : filteredGroups.length === 0 ? (
+														<p className="py-5 text-center text-ui-15 text-ink-faint">
+															未匹配到群，可在下方直接输入群号
+														</p>
+													) : (
+														filteredGroups.slice(0, 80).map((g) => {
+															const checked = boundMap.has(g.groupId);
+															return (
+																<label
+																	key={g.groupId}
+																	className="flex cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-ui-15 hover:bg-hover/60"
+																>
+																	<span className="flex min-w-0 items-center gap-2">
+																		<input
+																			type="checkbox"
+																			checked={checked}
+																			onChange={() => toggleGroup(g)}
+																			className="accent-accent"
+																		/>
+																		<span className="truncate text-ink">{g.groupName}</span>
+																	</span>
+																	<span className="shrink-0 tabular-nums text-ui-13 text-ink-dim">
+																		{g.groupId}
+																	</span>
+																</label>
+															);
+														})
+													)}
 												</div>
-											))}
-										</div>
-									)}
-
-									{loadingInit ? (
-										<p className="py-4 text-center text-ui-12 text-ink-faint">正在读取本机群聊…</p>
-									) : ready ? (
-										<div className="space-y-2">
-											<input
-												type="text"
-												value={search}
-												onChange={(e) => setSearch(e.target.value)}
-												placeholder="搜索本机 QQ 群名或群号，勾选主群 / 内阁群 / 骰子群…"
-												className="wy-field w-full"
-											/>
-											<div className="max-h-40 overflow-y-auto rounded-xl bg-canvas/60">
-												{loadingGroups ? (
-													<p className="py-5 text-center text-ui-12 text-ink-faint">正在读取群列表…</p>
-												) : filteredGroups.length === 0 ? (
-													<p className="py-5 text-center text-ui-12 text-ink-faint">
-														未匹配到群，可在下方直接输入群号
-													</p>
-												) : (
-													filteredGroups.slice(0, 80).map((g) => {
-														const checked = boundMap.has(g.groupId);
-														return (
-															<label
-																key={g.groupId}
-																className="flex cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-ui-12 hover:bg-hover/60"
-															>
-																<span className="flex min-w-0 items-center gap-2">
-																	<input
-																		type="checkbox"
-																		checked={checked}
-																		onChange={() => toggleGroup(g)}
-																		className="accent-accent"
-																	/>
-																	<span className="truncate text-ink">{g.groupName}</span>
-																</span>
-																<span className="shrink-0 tabular-nums text-ui-11 text-ink-faint">
-																	{g.groupId}
-																</span>
-															</label>
-														);
-													})
-												)}
 											</div>
-										</div>
-									) : isOfflinePlatform ? (
-										<div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-canvas px-3.5 py-2.5 text-ui-12">
-											<span className="min-w-0 flex-1 text-ink-dim">
-												当前系统暂不支持一键直采本机 QQ。可切换至「选择已导出的文件」导入 .txt 或 .json
-												聊天记录。
-											</span>
-											<button
-												type="button"
-												onClick={() => {
-													onClose();
-													useUiPreferencesStore.getState().openOnboarding(2);
-												}}
-												className="wy-btn shrink-0"
-											>
-												手动导入密钥
-											</button>
-										</div>
-									) : (
-										<div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-canvas px-3.5 py-2.5 text-ui-12">
-											<span className="min-w-0 flex-1 text-ink-dim">
-												本机 QQ 只读抓取未就绪。可先登记群号，或导入已导出的记录。
-											</span>
-											<button
-												type="button"
-												onClick={() => {
-													onClose();
-													useUiPreferencesStore.getState().openOnboarding(2);
-												}}
-												className="wy-btn shrink-0"
-											>
-												去配置 QQ 号与密钥
-											</button>
-										</div>
-									)}
+										) : isOfflinePlatform ? (
+											<div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-canvas px-3.5 py-2.5 text-ui-15">
+												<span className="min-w-0 flex-1 text-ink-dim">
+													当前系统暂不支持一键直采本机 QQ。请导入 .txt、.json 或 .jsonl。
+												</span>
+												<button
+													type="button"
+													onClick={() => {
+														onClose();
+														useUiPreferencesStore.getState().openOnboarding(2);
+													}}
+													className="wy-btn shrink-0"
+												>
+													手动导入密钥
+												</button>
+											</div>
+										) : (
+											<div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-canvas px-3.5 py-2.5 text-ui-15">
+												<span className="min-w-0 flex-1 text-ink-dim">本机 QQ 只读抓取未就绪。</span>
+												<button
+													type="button"
+													onClick={() => {
+														onClose();
+														useUiPreferencesStore.getState().openOnboarding(2);
+													}}
+													className="wy-btn shrink-0"
+												>
+													去配置 QQ 号与密钥
+												</button>
+											</div>
+										)}
 
-									<details className="text-ui-12 text-ink-2">
-										<summary className="cursor-pointer py-1 text-ink-dim hover:text-ink">
-											手动登记群号
-										</summary>
-										<div className="flex items-center gap-2">
-											<input
-												type="text"
-												value={manualGroupId}
-												onChange={(e) => setManualGroupId(e.target.value)}
-												onKeyDown={(e) => {
-													if (e.key === "Enter") handleAddManual();
-												}}
-												placeholder="输入 QQ 群号（如 100000001）"
-												className="wy-field min-w-0 flex-1 tabular-nums"
-											/>
-											<input
-												type="text"
-												value={manualGroupName}
-												onChange={(e) => setManualGroupName(e.target.value)}
-												onKeyDown={(e) => {
-													if (e.key === "Enter") handleAddManual();
-												}}
-												placeholder="群备注名（可选）"
-												className="wy-field min-w-0 flex-1"
-											/>
-											<button type="button" onClick={handleAddManual} className="wy-btn shrink-0">
-												添加
-											</button>
-										</div>
-									</details>
-								</div>
-							)}
-							{empty && (
-								<p className="rounded-xl bg-canvas p-4 text-ui-12 leading-relaxed text-ink-dim">
-									只建空白档案。后续可随时绑群、录入设定或导入地图。
-								</p>
-							)}
-						</>
-					) : (
-						<>
-							<div className="rounded-xl bg-canvas px-4 py-3 text-ui-12">
-								<h3 className="wy-title break-words text-ui-16 font-semibold">
-									{worldTitle.trim() || "新世界"}
-								</h3>
-								<p className="mt-1 break-words text-ink-dim">
-									{fromLocal
-										? bindings
-												.map((b) => `${WENYOU_GROUP_ROLE_LABELS[b.role]} · ${b.groupName || b.groupId}`)
-												.join("　")
-										: fromFile
-											? chatExport?.name
-											: "空白开局"}
-								</p>
-							</div>
-							{fromLocal ? (
-								<>
-									{/* 建档模式选择（单行三选，严格单层轻边框） */}
-									<div className="space-y-2">
-										<span className="text-ui-12 font-medium text-ink">建档模式</span>
-										<div
-											role="radiogroup"
-											aria-label="建档模式"
-											className="grid grid-cols-1 gap-2 sm:grid-cols-3"
-										>
-											{BOOTSTRAP_MODE_OPTIONS.map((opt) => {
-												const active = bootstrapMode === opt.value;
-												return (
-													<button
-														key={opt.value}
-														type="button"
-														role="radio"
-														aria-checked={active}
-														onClick={() => {
-															setBootstrapMode(opt.value);
-															setModeTouched(true);
-															modeTouchedRef.current = true;
-														}}
-														className={`flex flex-col rounded-xl px-3 py-3 text-left transition-colors ${
-															active
-																? "bg-accent/8 text-accent ring-1 ring-inset ring-accent/25"
-																: "bg-canvas/70 text-ink-2 hover:bg-hover hover:text-ink"
-														}`}
-													>
-														<span className="text-ui-13 font-medium">{opt.title}</span>
-														<span className="mt-1 text-ui-11 leading-snug text-ink-dim">{opt.desc}</span>
-													</button>
-												);
-											})}
-										</div>
+										<details className="text-ui-15 text-ink-2">
+											<summary className="cursor-pointer py-1 text-ink-dim hover:text-ink">
+												手动登记群号
+											</summary>
+											<div className="flex items-center gap-2">
+												<input
+													type="text"
+													value={manualGroupId}
+													onChange={(e) => setManualGroupId(e.target.value)}
+													onKeyDown={(e) => {
+														if (e.key === "Enter") handleAddManual();
+													}}
+													placeholder="输入 QQ 群号（如 100000001）"
+													className="wy-field min-w-0 flex-1 tabular-nums"
+												/>
+												<input
+													type="text"
+													value={manualGroupName}
+													onChange={(e) => setManualGroupName(e.target.value)}
+													onKeyDown={(e) => {
+														if (e.key === "Enter") handleAddManual();
+													}}
+													placeholder="群备注名（可选）"
+													className="wy-field min-w-0 flex-1"
+												/>
+												<button type="button" onClick={handleAddManual} className="wy-btn shrink-0">
+													添加
+												</button>
+											</div>
+										</details>
 									</div>
-									{!split && (
-										<div className="space-y-1.5 pt-1">
-											<div className="flex flex-wrap items-center justify-between gap-2 text-ui-11">
-												<span className="font-medium text-ink-2">抽取起始日期</span>
-												{resolvedSince && (
-													<span className="tabular-nums text-ink-dim">仅拉取 {resolvedSince} 及之后消息</span>
-												)}
+								)}
+							</>
+						) : (
+							<>
+								{fromFile && chatExport ? (
+									<WorldFileCard file={chatExport} title={worldTitle.trim()} />
+								) : (
+									<div className="rounded-xl bg-canvas px-4 py-3">
+										<h3 className="wy-title break-words text-ui-18 font-semibold">
+											{worldTitle.trim() || "新世界"}
+										</h3>
+										{fromLocal && (
+											<p className="mt-1 break-words text-ink-2">
+												{bindings
+													.map((b) => `${WENYOU_GROUP_ROLE_LABELS[b.role]} · ${b.groupName || b.groupId}`)
+													.join("　")}
+											</p>
+										)}
+									</div>
+								)}
+								{fromLocal && (
+									<>
+										{/* 建档模式选择（单行三选，严格单层轻边框） */}
+										<div className="space-y-2">
+											<div className="flex items-baseline justify-between gap-3">
+												<span className="text-ui-18 font-medium text-ink">建档模式</span>
+												<span className="text-ui-15 text-ink-2">
+													{bootstrapMode === "zero_token" ? "仅本机" : "调用模型"}
+												</span>
 											</div>
-											<div className="flex flex-wrap items-center gap-1.5">
-												{DATE_FILTER_OPTIONS.map((opt) => {
-													const active = datePreset === opt.value;
+											<div
+												role="radiogroup"
+												aria-label="建档模式"
+												className="grid grid-cols-1 gap-2 sm:grid-cols-3"
+											>
+												{BOOTSTRAP_MODE_OPTIONS.map((opt) => {
+													const active = bootstrapMode === opt.value;
 													return (
 														<button
 															key={opt.value}
 															type="button"
-															aria-pressed={active}
-															onClick={() => setDatePreset(opt.value)}
-															className={`wy-btn ${
-																active ? "bg-hover font-medium text-accent" : "text-ink-dim"
+															role="radio"
+															title={opt.desc}
+															aria-checked={active}
+															onClick={() => {
+																setBootstrapMode(opt.value);
+																setModeTouched(true);
+																modeTouchedRef.current = true;
+															}}
+															className={`rounded-xl px-3 py-3 text-center transition-colors ${
+																active
+																	? "bg-accent/8 text-accent ring-1 ring-inset ring-accent/25"
+																	: "bg-canvas/70 text-ink-2 hover:bg-hover hover:text-ink"
 															}`}
 														>
-															{opt.label}
+															<span className="text-ui-15 font-medium">{opt.title}</span>
 														</button>
 													);
 												})}
-												{datePreset === "custom" && (
-													<input
-														type="date"
-														aria-label="自选开局日期"
-														value={customSinceDate}
-														onChange={(e) => setCustomSinceDate(e.target.value)}
-														className="wy-field tabular-nums"
-													/>
-												)}
 											</div>
 										</div>
-									)}
-									{ready && (
-										<div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-ui-11 text-ink-dim">
-											<span>每群首次同步最多 20,000 条，不代表完整历史</span>
-											<Select
-												ariaLabel="首轮每群拉取历史条数"
-												variant="ghost"
-												value={String(syncLimit)}
-												options={WENYOU_SYNC_LIMIT_OPTIONS.map(({ value, label }) => ({
-													value: String(value),
-													label: value === 20000 ? "20,000 条" : label,
-												}))}
-												onChange={(limit) => setSyncLimit(Number(limit))}
-											/>
+										{!split && (
+											<div className="space-y-1.5 pt-1">
+												<div className="flex flex-wrap items-center justify-between gap-2 text-ui-15">
+													<span className="font-medium text-ink-2">抽取起始日期</span>
+													{resolvedSince && (
+														<span className="tabular-nums text-ink-dim">
+															仅拉取 {resolvedSince} 及之后消息
+														</span>
+													)}
+												</div>
+												<div className="flex flex-wrap items-center gap-1.5">
+													{DATE_FILTER_OPTIONS.map((opt) => {
+														const active = datePreset === opt.value;
+														return (
+															<button
+																key={opt.value}
+																type="button"
+																aria-pressed={active}
+																onClick={() => setDatePreset(opt.value)}
+																className={`wy-btn ${
+																	active ? "bg-hover font-medium text-accent" : "text-ink-dim"
+																}`}
+															>
+																{opt.label}
+															</button>
+														);
+													})}
+													{datePreset === "custom" && (
+														<input
+															type="date"
+															aria-label="自选开局日期"
+															value={customSinceDate}
+															onChange={(e) => setCustomSinceDate(e.target.value)}
+															className="wy-field tabular-nums"
+														/>
+													)}
+												</div>
+											</div>
+										)}
+										{ready && (
+											<div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-ui-15 text-ink-dim">
+												<span>每群首次同步最多 20,000 条，不代表完整历史</span>
+												<Select
+													ariaLabel="首轮每群拉取历史条数"
+													variant="ghost"
+													className="text-ui-15"
+													value={String(syncLimit)}
+													options={WENYOU_SYNC_LIMIT_OPTIONS.map(({ value, label }) => ({
+														value: String(value),
+														label: value === 20000 ? "20,000 条" : label,
+													}))}
+													onChange={(limit) => setSyncLimit(Number(limit))}
+												/>
+											</div>
+										)}
+									</>
+								)}
+								<details open={split || Boolean(customParentDir) || undefined}>
+									<summary className="flex w-fit cursor-pointer items-center gap-2 py-1 font-medium text-ink-2 hover:text-accent">
+										<SlidersIcon size={17} /> 高级设置
+									</summary>
+									<div className="space-y-3 pt-1">
+										<div className="flex items-center justify-between gap-2 text-ui-15 text-ink-faint">
+											<span className="min-w-0 truncate" title={targetLocation}>
+												存放目录：{targetLocation || "默认本地世界目录"}
+											</span>
+											<div className="flex shrink-0 items-center gap-2">
+												{customParentDir && (
+													<button
+														type="button"
+														onClick={() => setCustomParentDir(null)}
+														className="text-ink-dim hover:text-ink"
+													>
+														恢复默认
+													</button>
+												)}
+												<button type="button" onClick={() => void handlePickParentDir()} className="wy-btn">
+													更改位置
+												</button>
+											</div>
 										</div>
-									)}
-								</>
-							) : (
-								<p className="text-ui-12 text-ink-dim">
-									{empty ? "不导入群聊，不调用模型。" : "整批导入本地档案，可直接核查原话，不调用模型。"}
-								</p>
-							)}
-							<details className="text-ui-12" open={split || Boolean(customParentDir) || undefined}>
-								<summary className="cursor-pointer py-1.5 font-medium text-ink-2">
-									高级设置 · 存放位置{!empty && "与同群多剧本"}
-								</summary>
-								<div className="space-y-3 pt-1">
-									<div className="flex items-center justify-between gap-2 text-ui-11 text-ink-faint">
-										<span className="min-w-0 truncate" title={targetLocation}>
-											存放目录：{targetLocation || "默认本地世界目录"}
-										</span>
-										<div className="flex shrink-0 items-center gap-2">
-											{customParentDir && (
+										{!empty && (
+											<div className="space-y-2 text-ui-15">
 												<button
 													type="button"
-													onClick={() => setCustomParentDir(null)}
-													className="text-ink-dim hover:text-ink"
+													aria-pressed={splitScenario}
+													disabled={submitting}
+													onClick={() => setSplitScenario(!splitScenario)}
+													className={"wy-btn " + (splitScenario ? "text-accent bg-hover" : "")}
 												>
-													恢复默认
+													同一个群开过多个剧本
 												</button>
-											)}
-											<button type="button" onClick={() => void handlePickParentDir()} className="wy-btn">
-												更改位置
-											</button>
-										</div>
+												{splitScenario && (
+													<div className="space-y-2">
+														<p className="text-ink-dim">
+															按开本、结本消息划定剧本范围。只整理带【剧本名】标签或你指定的发言，其他原文仍可搜索。
+														</p>
+														<label className="block">
+															剧本名
+															<input
+																className="wy-field ml-2"
+																value={scenarioLabel}
+																onChange={(event) => setScenarioLabel(event.target.value)}
+															/>
+														</label>
+														<label className="block">
+															开本消息出处编号
+															<input
+																className="wy-field ml-2"
+																value={scenarioOpen}
+																onChange={(event) => setScenarioOpen(event.target.value)}
+															/>
+														</label>
+														<label className="block">
+															结本消息出处编号（可不填）
+															<input
+																className="wy-field ml-2"
+																value={scenarioClose}
+																onChange={(event) => setScenarioClose(event.target.value)}
+															/>
+														</label>
+														<label className="block">
+															确认属于本剧本的其他出处（每行一个）
+															<textarea
+																className="wy-field mt-1 block w-full"
+																rows={2}
+																value={scenarioAssigned}
+																onChange={(event) => setScenarioAssigned(event.target.value)}
+															/>
+														</label>
+													</div>
+												)}
+											</div>
+										)}
 									</div>
-									{!empty && (
-										<div className="space-y-2 text-ui-12">
-											<button
-												type="button"
-												aria-pressed={splitScenario}
-												disabled={submitting}
-												onClick={() => setSplitScenario(!splitScenario)}
-												className={"wy-btn " + (splitScenario ? "text-accent bg-hover" : "")}
-											>
-												同一个群开过多个剧本
-											</button>
-											{splitScenario && (
-												<div className="space-y-2">
-													<p className="text-ink-dim">
-														按开本、结本消息划定剧本范围。只整理带【剧本名】标签或你指定的发言，其他原文仍可搜索。
-													</p>
-													<label className="block">
-														剧本名
-														<input
-															className="wy-field ml-2"
-															value={scenarioLabel}
-															onChange={(event) => setScenarioLabel(event.target.value)}
-														/>
-													</label>
-													<label className="block">
-														开本消息出处编号
-														<input
-															className="wy-field ml-2"
-															value={scenarioOpen}
-															onChange={(event) => setScenarioOpen(event.target.value)}
-														/>
-													</label>
-													<label className="block">
-														结本消息出处编号（可不填）
-														<input
-															className="wy-field ml-2"
-															value={scenarioClose}
-															onChange={(event) => setScenarioClose(event.target.value)}
-														/>
-													</label>
-													<label className="block">
-														确认属于本剧本的其他出处（每行一个）
-														<textarea
-															className="wy-field mt-1 block w-full"
-															rows={2}
-															value={scenarioAssigned}
-															onChange={(event) => setScenarioAssigned(event.target.value)}
-														/>
-													</label>
-												</div>
-											)}
-										</div>
-									)}
-								</div>
-							</details>
-						</>
-					)}
-				</fieldset>
-				{error && (
-					<p role="alert" className="shrink-0 px-6 pb-3 text-ui-12 text-err">
-						{error}
+								</details>
+							</>
+						)}
+					</fieldset>
+				</div>
+				{visibleError && (
+					<p role="alert" className="shrink-0 px-6 pb-3 text-ui-15 text-err">
+						{visibleError}
 					</p>
 				)}
-				<div className="flex shrink-0 items-center justify-between gap-2 bg-canvas/60 px-6 py-3">
+				<div className="flex shrink-0 items-center justify-between gap-2 border-t border-border px-7 py-4">
 					<div className="flex items-center gap-2">
 						<button type="button" disabled={busy} onClick={onClose} className="wy-btn">
 							取消
 						</button>
 						{step === 1 && fromLocal && effectiveGroupCount > 0 && (
-							<span className="text-ui-11 tabular-nums text-ink-faint">已选 {effectiveGroupCount} 个群</span>
+							<span className="text-ui-13 tabular-nums text-ink-dim">已选 {effectiveGroupCount} 个群</span>
 						)}
 					</div>
 					<div className="flex items-center gap-2">
@@ -916,7 +944,7 @@ function CreateWorldDialogBody({ onClose }: { onClose: () => void }) {
 							type="button"
 							disabled={busy || (fromFile && !chatExport)}
 							onClick={() => (step === 1 ? next() : void handleSubmit())}
-							className="wy-primary"
+							className="wy-primary min-h-10 min-w-28 text-ui-15"
 						>
 							{step === 1 ? "下一步" : submitLabel}
 						</button>

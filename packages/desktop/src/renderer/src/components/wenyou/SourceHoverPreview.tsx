@@ -2,6 +2,7 @@ import { type PointerEvent, type ReactNode, useCallback, useLayoutEffect, useRef
 import { createPortal } from "react-dom";
 import { useWenyouCanvasStore } from "../../stores/wenyou-canvas";
 import { useHoverPreviewStore } from "../../stores/wenyou-hover-preview";
+import { CheckIcon, CopyIcon, WarningIcon } from "../icons";
 import { loadSourcePreview, type PreviewMessage } from "./source-hover-cache";
 import { formatMessageTime, isRemoteCwd } from "./wenyou-helpers";
 
@@ -11,6 +12,7 @@ interface SourceHoverProps {
 	highlightQuote?: string;
 	label?: string;
 	ariaLabel?: string;
+	expanded?: boolean;
 	children: ReactNode;
 	className?: string;
 	onClick?: () => void;
@@ -44,7 +46,7 @@ function positionCard(card: HTMLElement, anchor: HTMLElement, pointer: { x: numb
 	card.style.top = `${Math.max(margin, Math.min(top, innerHeight - card.offsetHeight - margin))}px`;
 }
 
-function PreviewActions({ sourceId, onOpen }: { sourceId: string; onOpen: () => void }) {
+export function CopySourceButton({ sourceId }: { sourceId: string }) {
 	const [copyLabel, setCopyLabel] = useState("复制引用");
 	const copy = async () => {
 		try {
@@ -55,18 +57,34 @@ function PreviewActions({ sourceId, onOpen }: { sourceId: string; onOpen: () => 
 		}
 	};
 	return (
-		<div className="mt-1.5 flex flex-wrap items-center gap-2 text-ui-11">
-			<details className="mr-auto min-w-0 text-ink-dim">
-				<summary className="cursor-pointer">详情</summary>
-				<span className="break-all font-mono">[{sourceId}]</span>
-			</details>
-			<button type="button" className="text-ink-2 hover:underline" onClick={copy}>
-				{copyLabel}
-			</button>
-			<button type="button" className="font-medium text-accent hover:underline" onClick={onOpen}>
-				查看完整上下文
-			</button>
-		</div>
+		<button
+			type="button"
+			aria-label={copyLabel}
+			title={`${copyLabel} [${sourceId}]`}
+			className="wy-btn ml-auto shrink-0"
+			onClick={copy}
+		>
+			{copyLabel === "已复制" ? (
+				<CheckIcon size={17} className="text-ok" />
+			) : copyLabel === "复制失败" ? (
+				<WarningIcon size={17} className="text-err" />
+			) : (
+				<CopyIcon size={17} />
+			)}
+		</button>
+	);
+}
+
+export function QuotedMessage({ text, quote }: { text: string; quote?: string }) {
+	const phrase = quote?.trim();
+	const start = phrase ? text.indexOf(phrase) : -1;
+	if (!phrase || start < 0) return <strong className="font-semibold text-ink">{text}</strong>;
+	return (
+		<>
+			{text.slice(0, start)}
+			<mark className="bg-accent/15 font-semibold text-ink">{phrase}</mark>
+			{text.slice(start + phrase.length)}
+		</>
 	);
 }
 
@@ -74,47 +92,73 @@ function PreviewContent({
 	rows,
 	sourceId,
 	label,
+	highlightQuote,
 	onOpen,
 }: {
 	rows: PreviewMessage[] | null | undefined;
 	sourceId?: string;
 	label?: string;
+	highlightQuote?: string;
 	onOpen: (id: string) => void;
 }) {
+	const [selectedId, setSelectedId] = useState<string>();
+	const activeId = sourceId ?? selectedId ?? rows?.[0]?.sourceId;
 	return (
 		<>
-			<header className="flex items-center gap-2 text-ui-11 text-ink-dim">
-				{!sourceId && <span className="shrink-0 rounded bg-hover px-1.5 py-0.5">按关键词匹配</span>}
-				<span className="truncate font-medium">
+			<header className="flex min-h-8 items-center gap-2 text-ui-15">
+				{!sourceId && <span className="shrink-0 text-ink-dim">按关键词匹配</span>}
+				<span className="truncate font-semibold text-ink">
 					{(sourceId && rows?.[0]?.groupName) || label || "群聊原话"}
 				</span>
+				{activeId && <CopySourceButton key={activeId} sourceId={activeId} />}
 			</header>
 			{rows === undefined && <p>正在检索本地群聊…</p>}
 			{rows === null && <p>本地原话检索失败，请稍后重试。</p>}
 			{rows?.length === 0 && <p>本地群聊证据库中未检索到对应原话</p>}
 			{rows?.map((row) => {
-				const target = row.sourceId === sourceId;
-				const excerpt = sourceId && !target;
-				return (
-					<div key={row.sourceId} className={target ? "rounded-lg bg-accent/6 p-2" : "pt-1"}>
-						<p className="flex items-baseline justify-between gap-2 text-ui-11 text-ink-dim">
+				const target = row.sourceId === activeId;
+				const className = `block w-full rounded-lg border-l-[3px] px-3 py-2 text-left ${
+					target ? "border-accent bg-accent/7" : "border-transparent text-ink-dim"
+				}`;
+				const message = (
+					<>
+						<span className="flex items-baseline justify-between gap-2 text-ui-15 text-ink-dim">
 							<span className="truncate">
-								<strong className="font-medium text-ink">{row.sender}</strong>
+								<strong className={target ? "font-semibold text-accent" : "font-medium"}>{row.sender}</strong>
 								{!sourceId && row.groupName && ` · ${row.groupName}`}
 							</span>
-							<time className="shrink-0 tabular-nums" dateTime={row.timestamp}>
+							<time className="shrink-0 text-ui-13 tabular-nums" dateTime={row.timestamp}>
 								{row.timestamp && formatMessageTime(row.timestamp)}
 							</time>
-						</p>
-						<p
-							className={`mt-1 whitespace-pre-wrap break-words ${excerpt ? "line-clamp-2 text-ink-dim" : "text-ink"}`}
-						>
-							{row.text}
-						</p>
-						{!excerpt && <PreviewActions sourceId={row.sourceId} onOpen={() => onOpen(row.sourceId)} />}
+						</span>
+						<span className={`mt-1 whitespace-pre-wrap break-words ${target ? "block" : "line-clamp-2"}`}>
+							{target ? <QuotedMessage text={row.text} quote={highlightQuote} /> : row.text}
+						</span>
+					</>
+				);
+				return sourceId ? (
+					<div key={row.sourceId} className={className}>
+						{message}
 					</div>
+				) : (
+					<button
+						type="button"
+						key={row.sourceId}
+						aria-pressed={target}
+						onClick={() => setSelectedId(row.sourceId)}
+						className={className}
+					>
+						{message}
+					</button>
 				);
 			})}
+			{activeId && !!rows?.length && (
+				<div className="flex justify-end">
+					<button type="button" className="wy-primary" onClick={() => onOpen(activeId)}>
+						看上下文
+					</button>
+				</div>
+			)}
 		</>
 	);
 }
@@ -132,6 +176,7 @@ export function SourceHoverTrigger({
 	highlightQuote,
 	label,
 	ariaLabel,
+	expanded,
 	children,
 	className,
 	onClick,
@@ -262,12 +307,15 @@ export function SourceHoverTrigger({
 			{...props}
 			onClick={onClick}
 			aria-label={ariaLabel}
-			aria-description="点击回查原始群聊上下文"
+			aria-expanded={expanded}
+			aria-description={expanded === undefined ? "点击回查原始群聊上下文" : undefined}
 		>
 			{children}
 		</button>
 	) : (
-		<div {...props}>{children}</div>
+		<div {...props} tabIndex={-1}>
+			{children}
+		</div>
 	);
 	if (!anchor || phase === "waiting") return trigger;
 	const rect = anchor.getBoundingClientRect();
@@ -290,7 +338,7 @@ export function SourceHoverTrigger({
 				ref={card}
 				role="dialog"
 				aria-label="群聊原话预览"
-				className="fixed z-[15] max-h-[55vh] w-[360px] max-w-[calc(100vw-16px)] select-text space-y-2 overflow-y-auto overscroll-contain rounded-xl bg-surface p-3 text-ui-12 leading-relaxed text-ink-2 shadow-pop"
+				className="fixed z-[15] max-h-[min(78vh,36rem)] w-[28rem] max-w-[calc(100vw-16px)] select-text space-y-1 overflow-y-auto overscroll-contain rounded-2xl border border-border bg-surface p-4 text-ui-15 leading-relaxed text-ink-2 shadow-pop"
 				onPointerEnter={() => window.clearTimeout(bridge.current)}
 				onPointerLeave={leave}
 			>
@@ -298,7 +346,10 @@ export function SourceHoverTrigger({
 					sourceId={sourceId}
 					rows={rows}
 					label={label || query}
+					highlightQuote={highlightQuote}
 					onOpen={(id) => {
+						// 浮层关闭后按钮会卸载。把返回位置留在正文触发点。
+						anchor.focus({ preventScroll: true });
 						close();
 						void useWenyouCanvasStore.getState().openSourceContext(id, highlightQuote);
 					}}

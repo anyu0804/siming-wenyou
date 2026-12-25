@@ -54,6 +54,7 @@ export {
 	matchesDateBound,
 	normalizeDateBound,
 	normalizeEvidenceTimestamp,
+	parseChatExport,
 	pullQqGroupsIncremental,
 	refreshCursorStats,
 	saveCursors,

@@ -261,7 +261,7 @@ beforeEach(() => {
 			open: false,
 			loading: false,
 			sourceId: null,
-			windowSize: 30,
+			windowSize: 10,
 			data: null,
 			error: null,
 		},
@@ -306,7 +306,7 @@ describe("WenyouSearchPanel", () => {
 		expect(execMocks.wenyouLookupSource).toHaveBeenCalledWith({
 			cwd: "/mock/world",
 			sourceId: "100000001-aaaa1111",
-			window: 30,
+			window: 10,
 		});
 		expect(useWenyouCanvasStore.getState().sourceDrawer.open).toBe(true);
 

@@ -137,7 +137,7 @@ it.each([1500, 2500])("蓄力 %ims 后只显示目标和紧邻两句，桥接到
 	await advance(1);
 	expect(bar()).toBeNull();
 	const preview = card()!;
-	for (const text of ["议事群", "发言人2", "08:30", "[src-2]", "前一句", "粮饷已到", "后一句"]) {
+	for (const text of ["议事群", "发言人2", "08:30", "前一句", "粮饷已到", "后一句"]) {
 		expect(preview.textContent).toContain(text);
 	}
 	expect(preview.textContent).not.toMatch(/更早|更晚|关键词匹配/);
@@ -148,9 +148,11 @@ it.each([1500, 2500])("蓄力 %ims 后只显示目标和紧邻两句，桥接到
 	await advance(500);
 	expect(card()).toBe(preview);
 	const [copyButton, openButton] = preview.querySelectorAll("button");
+	expect(copyButton!.getAttribute("aria-label")).toBe("复制引用");
+	expect(preview.textContent).not.toContain("[src-2]");
 	await act(async () => copyButton!.click());
 	expect(copy).toHaveBeenCalledWith("[src-2]");
-	expect(openButton!.textContent).toBe("查看完整上下文");
+	expect(openButton!.textContent).toBe("看上下文");
 	act(() => openButton!.click());
 	expect(openContext).toHaveBeenCalledWith("src-2", "本月粮饷");
 	expect(card()).toBeNull();
@@ -178,14 +180,15 @@ it("无出处只匹配群聊证据，灰标提示且能打开第二条命中", a
 		limit: 3,
 	});
 	const preview = card()!;
-	for (const text of ["按关键词匹配", "乙", "10:20", "商路摘录1", "[hit-1]"]) {
+	for (const text of ["按关键词匹配", "乙", "10:20", "商路摘录1"]) {
 		expect(preview.textContent).toContain(text);
 	}
-	const links = Array.from(preview.querySelectorAll("button")).filter(
-		(b) => b.textContent === "查看完整上下文",
-	);
-	expect(links).toHaveLength(3);
-	act(() => links[1]!.click());
+	const hits = preview.querySelectorAll<HTMLButtonElement>("button[aria-pressed]");
+	expect(hits).toHaveLength(3);
+	act(() => hits[1]!.click());
+	const links = Array.from(preview.querySelectorAll("button")).filter((b) => b.textContent === "看上下文");
+	expect(links).toHaveLength(1);
+	act(() => links[0]!.click());
 	expect(openContext).toHaveBeenCalledWith("hit-1", undefined);
 	expect(card()).toBeNull();
 });

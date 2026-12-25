@@ -986,6 +986,64 @@ export async function ingestExternalMessages(
 	};
 }
 
+/** 文件预览与正式入库共用解析；去重、排序和写入仅在正式入库时执行。 */
+export function parseChatExport(
+	content: string,
+	ext: string,
+	meta: ReturnType<typeof inferGroupMeta>,
+): ParsedEvidenceCandidate[] {
+	let parsed: ParsedEvidenceCandidate[] = [];
+
+	if (ext === ".txt") {
+		parsed = parsePlainTextMessages(content, meta);
+	} else if (ext === ".json") {
+		try {
+			const doc = JSON.parse(content) as
+				| RawJsonMessage[]
+				| {
+						groupId?: unknown;
+						groupName?: unknown;
+						chatInfo?: { name?: unknown; uin?: unknown };
+						messages?: RawJsonMessage[];
+						records?: RawJsonMessage[];
+				  };
+			const effectiveMeta = { ...meta };
+			if (!Array.isArray(doc) && doc && typeof doc === "object") {
+				const topGroupId = toNonEmptyIdString(doc.groupId) || toNonEmptyIdString(doc.chatInfo?.uin);
+				if (topGroupId) effectiveMeta.groupId = topGroupId;
+				if (typeof doc.groupName === "string" && doc.groupName.trim()) {
+					effectiveMeta.groupName = doc.groupName.trim();
+				} else if (typeof doc.chatInfo?.name === "string" && doc.chatInfo.name.trim()) {
+					effectiveMeta.groupName = doc.chatInfo.name.trim();
+				}
+			}
+			const items = Array.isArray(doc)
+				? doc
+				: Array.isArray(doc?.messages)
+					? doc.messages
+					: Array.isArray(doc?.records)
+						? doc.records
+						: [];
+			parsed = normalizeRawJsonItems(items, effectiveMeta);
+		} catch {
+			parsed = [];
+		}
+	} else if (ext === ".jsonl") {
+		const items: RawJsonMessage[] = [];
+		for (const line of content.split(/\r?\n/)) {
+			const trimmed = line.trim();
+			if (!trimmed) continue;
+			try {
+				items.push(JSON.parse(trimmed) as RawJsonMessage);
+			} catch {
+				// skip bad line
+			}
+		}
+		parsed = normalizeRawJsonItems(items, meta);
+	}
+	return parsed;
+}
+
 /**
  * 扫描 `00-群聊收集/` 多群聊天文件并增量合入 `.wenyou/evidence.jsonl`：
  * - 支持 QQ 纯文本粘贴 `.txt`、QCE `.json`、`.jsonl`
@@ -1015,57 +1073,9 @@ export async function pullQqGroupsIncremental(cwd: string, groupIdFilter?: strin
 		// .json / .jsonl 可能在文件内部声明 groupId 或 chatInfo.uin，不能在读取内容前仅凭文件名跳过
 		if (groupIdFilter && ext === ".txt" && meta.groupId !== groupIdFilter) continue;
 		const content = decodeChatTextBuffer(await readFile(file.absPath));
-		let parsed: ParsedEvidenceCandidate[] = [];
-
-		if (ext === ".txt") {
-			parsed = parsePlainTextMessages(content, meta);
-			if (parsed.length > 0 && !isGenericGroupName(meta.groupName)) {
-				resolvedHeaderMetaByGroup.set(meta.groupId, { groupName: meta.groupName, role: meta.role });
-			}
-		} else if (ext === ".json") {
-			try {
-				const doc = JSON.parse(content) as
-					| RawJsonMessage[]
-					| {
-							groupId?: unknown;
-							groupName?: unknown;
-							chatInfo?: { name?: unknown; uin?: unknown };
-							messages?: RawJsonMessage[];
-							records?: RawJsonMessage[];
-					  };
-				const effectiveMeta = { ...meta };
-				if (!Array.isArray(doc) && doc && typeof doc === "object") {
-					const topGroupId = toNonEmptyIdString(doc.groupId) || toNonEmptyIdString(doc.chatInfo?.uin);
-					if (topGroupId) effectiveMeta.groupId = topGroupId;
-					if (typeof doc.groupName === "string" && doc.groupName.trim()) {
-						effectiveMeta.groupName = doc.groupName.trim();
-					} else if (typeof doc.chatInfo?.name === "string" && doc.chatInfo.name.trim()) {
-						effectiveMeta.groupName = doc.chatInfo.name.trim();
-					}
-				}
-				const items = Array.isArray(doc)
-					? doc
-					: Array.isArray(doc?.messages)
-						? doc.messages
-						: Array.isArray(doc?.records)
-							? doc.records
-							: [];
-				parsed = normalizeRawJsonItems(items, effectiveMeta);
-			} catch {
-				parsed = [];
-			}
-		} else if (ext === ".jsonl") {
-			const items: RawJsonMessage[] = [];
-			for (const line of content.split(/\r?\n/)) {
-				const trimmed = line.trim();
-				if (!trimmed) continue;
-				try {
-					items.push(JSON.parse(trimmed) as RawJsonMessage);
-				} catch {
-					// skip bad line
-				}
-			}
-			parsed = normalizeRawJsonItems(items, meta);
+		const parsed = parseChatExport(content, ext, meta);
+		if (ext === ".txt" && parsed.length > 0 && !isGenericGroupName(meta.groupName)) {
+			resolvedHeaderMetaByGroup.set(meta.groupId, { groupName: meta.groupName, role: meta.role });
 		}
 
 		for (const candidate of parsed) {

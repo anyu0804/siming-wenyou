@@ -1423,8 +1423,11 @@ export const WENYOU_DESKTOP_CHANNELS = {
 		{ worldTitle?: string; parentDir?: string; chatExportId?: string },
 		{ cwd: string; worldTitle: string }
 	>(),
-	wenyouPickChatExport: ch("wenyou:pickChatExport", "desktop", "read")<void, {
+	// 拖放时传入原生 File，只有 preload 能将它们转换成主进程使用的本地路径。
+	wenyouPickChatExport: ch("wenyou:pickChatExport", "desktop", "read")<void | { files: unknown[] }, {
 		id: string; name: string; preview: string;
+		totalCount?: number;
+		messages?: Array<{ sender: string; timestamp: string; text: string }>;
 	} | null>(),
 	wenyouStageChatExport: ch("wenyou:stageChatExport", "desktop", "mutation")<
 		{ cwd: string; id: string }, void

@@ -157,6 +157,17 @@ describe("single-source subscription contract and real bundled preload", () => {
 			args: undefined,
 		});
 	});
+	it("only forwards paths resolved from native dropped chat files by webUtils", async () => {
+		const { api, ipc, getPathForFile } = bootPreload();
+		getPathForFile.mockReturnValueOnce("/fixture/a.txt").mockReturnValueOnce("/fixture/b.json");
+		await api.wenyouPickChatExport({ files: [{ name: "a.txt" }, { name: "b.json" }] });
+		expect(ipc.invoke).toHaveBeenCalledWith(CHANNEL_TABLE.wenyouPickChatExport.channel, {
+			files: ["/fixture/a.txt", "/fixture/b.json"],
+		});
+		getPathForFile.mockReturnValueOnce("");
+		await expect(api.wenyouPickChatExport({ files: ["/arbitrary/path.txt"] })).rejects.toThrow("点击选择");
+		expect(ipc.invoke).toHaveBeenCalledTimes(1);
+	});
 	it("the sandboxed preload binds an immutable target and keeps remote events out of explicitly bound local listeners", async () => {
 		const { api, ipc, listeners } = bootPreload();
 		const remote = { kind: "ssh" as const, connectionId: "company", environmentId: "data" };

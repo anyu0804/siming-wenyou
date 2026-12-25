@@ -35,5 +35,16 @@ const api: PiApi = {
 	getPathForFile: (file) => webUtils.getPathForFile(file as Parameters<typeof webUtils.getPathForFile>[0]),
 	...invokeApi,
 	...subscriptionApi,
+	// Never allow the page to turn a caller-supplied path into a readable chat export.
+	wenyouPickChatExport: async (args) => {
+		if (args === undefined) return invokeApi.wenyouPickChatExport();
+		if (!Array.isArray(args.files) || !args.files.length) throw new Error("请拖入本机聊天记录文件");
+		const files = Array.from(args.files, (file) => {
+			const path = webUtils.getPathForFile(file as Parameters<typeof webUtils.getPathForFile>[0]);
+			if (!path) throw new Error("无法读取拖入的文件，请点击选择");
+			return path;
+		});
+		return invokeApi.wenyouPickChatExport({ files });
+	},
 };
 contextBridge.exposeInMainWorld("pi", api);

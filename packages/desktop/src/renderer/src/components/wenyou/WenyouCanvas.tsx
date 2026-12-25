@@ -34,6 +34,13 @@ const TABS: Array<{ id: WenyouCanvasTab; label: string; short: string }> = [
 	{ id: "archive-export", label: "设定与编年史", short: "档案" },
 ];
 
+const TAB_ICONS: Record<WenyouCanvasTab, string> = {
+	briefing: "M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z M8 8h8M8 12h8M8 16h4",
+	"policy-desk": "m14 6 4 4M4 20l5-1L21 7l-4-4L5 15zM14 20h7",
+	"atlas-compare": "m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3z M9 3v15M15 6v15",
+	"archive-export": "M3 4h5v16H3z M8 5h5v15H8z M14 5l4-1 4 15-4 1zM4 8h3M9 16h3",
+};
+
 /** 左缘 8px 隐形拖拽把手（镜像 SidebarResizeHandle，具备多路径松手兜底防粘滞） */
 function WenyouCanvasResizeHandle({
 	value,
@@ -186,14 +193,9 @@ function InitCampaignGuide({
 		<div className="flex h-full flex-col items-center justify-center overflow-y-auto px-6 py-10 text-center">
 			<div className="w-full max-w-md space-y-4 wy-card p-6 text-left">
 				<div>
-					<h2 className="wy-title text-ui-16 font-semibold text-ink">
+					<h2 className="wy-title text-ui-28 font-semibold text-ink">
 						{cwd ? "初始化空白文游世界" : "从空白世界开始"}
 					</h2>
-					<p className="mt-1 text-ui-12 leading-relaxed text-ink-dim">
-						{cwd
-							? "可绑定主群，让司命整理设定与局势，或先建一份空档。"
-							: "可从群聊建档，也可先建世界，稍后补录。"}
-					</p>
 				</div>
 
 				{!cwd ? (
@@ -204,39 +206,39 @@ function InitCampaignGuide({
 					<>
 						<div className="space-y-2.5">
 							<label className="block space-y-1">
-								<span className="text-ui-11 text-ink-dim">世界名称（可选）</span>
+								<span className="text-ui-15 text-ink-dim">世界名称（可选）</span>
 								<input
 									type="text"
 									value={worldTitle}
 									onChange={(e) => setWorldTitle(e.target.value)}
 									placeholder="例如：文明不朽 / 示例推演"
-									className="w-full rounded-lg border border-border bg-canvas px-3 py-1.5 text-ui-13 text-ink outline-none focus:border-accent"
+									className="w-full rounded-lg border border-border bg-canvas px-3 py-1.5 text-ui-15 text-ink outline-none focus:border-accent"
 								/>
 							</label>
 							{isLocal && (
 								<div className="space-y-1">
-									<span className="text-ui-11 text-ink-dim">主要 QQ 群号（可选，填入后自动拉取建档）</span>
+									<span className="text-ui-15 text-ink-2">同步 QQ 主群（可选）</span>
 									<div className="flex gap-2">
 										<input
 											type="text"
 											value={mainGroupId}
 											onChange={(e) => setMainGroupId(e.target.value)}
 											placeholder="主群号（如 100000001）"
-											className="w-40 rounded-lg border border-border bg-canvas px-2.5 py-1.5 font-mono text-ui-12 text-ink outline-none focus:border-accent"
+											className="w-40 rounded-lg border border-border bg-canvas px-2.5 py-1.5 font-mono text-ui-15 text-ink outline-none focus:border-accent"
 										/>
 										<input
 											type="text"
 											value={mainGroupName}
 											onChange={(e) => setMainGroupName(e.target.value)}
 											placeholder="群名（可选）"
-											className="min-w-0 flex-1 rounded-lg border border-border bg-canvas px-2.5 py-1.5 text-ui-12 text-ink outline-none focus:border-accent"
+											className="min-w-0 flex-1 rounded-lg border border-border bg-canvas px-2.5 py-1.5 text-ui-15 text-ink outline-none focus:border-accent"
 										/>
 									</div>
 								</div>
 							)}
 						</div>
 						{localError && (
-							<p className="rounded-lg border border-err/30 bg-err/8 px-3 py-1.5 text-ui-12 text-err">
+							<p className="rounded-lg border border-err/30 bg-err/8 px-3 py-1.5 text-ui-15 text-err">
 								{localError}
 							</p>
 						)}
@@ -255,7 +257,7 @@ function InitCampaignGuide({
 								type="button"
 								disabled={loading || submitting}
 								onClick={() => void onInit(worldTitle, "起始建档")}
-								className={`w-full rounded-xl px-4 py-2 text-ui-12 font-medium transition-colors disabled:opacity-50 ${
+								className={`w-full rounded-xl px-4 py-2 text-ui-15 font-medium transition-colors disabled:opacity-50 ${
 									isLocal
 										? "border border-border bg-canvas text-ink-2 hover:bg-hover hover:text-ink"
 										: "wy-primary"
@@ -361,27 +363,41 @@ export function WenyouCanvas({ headerHost = null }: { headerHost?: HTMLElement |
 
 			<CanvasHeader host={headerHost}>
 				<div className="wy-identity">
-					<span className="wy-title truncate text-ui-14 font-semibold text-ink" title={overview?.worldTitle}>
+					<span className="wy-title truncate text-ui-18 font-semibold text-ink" title={overview?.worldTitle}>
 						{overview?.initialized ? overview.worldTitle : "文游工作台"}
 					</span>
 					{overview?.currentEra && (
-						<span className="truncate text-ui-11 text-ink-dim">{overview.currentEra}</span>
+						<span className="truncate text-ui-13 text-ink-dim">{overview.currentEra}</span>
 					)}
 				</div>
 				{overview?.initialized && (
-					<nav className="wy-nav text-ui-13" aria-label="世界卷册">
+					<nav className="wy-nav text-ui-15" aria-label="世界卷册">
 						{TABS.map((tab) => (
 							<button
 								key={tab.id}
 								type="button"
 								aria-pressed={!searchModeOpen && activeTab === tab.id}
 								aria-label={tab.label}
+								title={tab.label}
 								onClick={() => setActiveTab(tab.id)}
 							>
+								<svg
+									width="19"
+									height="19"
+									viewBox="0 0 24 24"
+									stroke="currentColor"
+									fill="none"
+									strokeWidth="1.75"
+									strokeLinecap="round"
+									strokeLinejoin="round"
+									aria-hidden="true"
+								>
+									<path d={TAB_ICONS[tab.id]} />
+								</svg>
 								<span className="wy-nav-full">{tab.label}</span>
 								<span className="wy-nav-short">{tab.short}</span>
 								{tab.id === "briefing" && activeTab !== "briefing" && overview.unreportedCount > 0 && (
-									<span className="wy-nav-unread text-ui-10 text-ink-dim" title="尚未写入局势书的消息">
+									<span className="wy-nav-unread text-ui-13 text-ink-dim" title="尚未写入局势书的消息">
 										+{overview.unreportedCount}
 									</span>
 								)}
@@ -411,7 +427,7 @@ export function WenyouCanvas({ headerHost = null }: { headerHost?: HTMLElement |
 								>
 									<path d="M3 13 6 4h12l3 9v7H3zM3 13h5l2 3h4l2-3h5" />
 								</svg>
-								<span className="wy-pending-label text-ui-11">待裁定</span>
+								<span className="wy-pending-label text-ui-15">待裁定</span>
 								{pendingRulingCount > 0 && (
 									<span className="font-semibold tabular-nums text-warn">{pendingRulingCount}</span>
 								)}
@@ -472,7 +488,7 @@ export function WenyouCanvas({ headerHost = null }: { headerHost?: HTMLElement |
 								<rect x="2" y="4" width="20" height="16" rx="2" />
 								<path d={desk ? "M15 4v16" : "M9 4v16"} />
 							</svg>
-							<span className="wy-pending-label text-ui-11">{desk ? "对话为主" : "案头为主"}</span>
+							<span className="wy-pending-label text-ui-15">{desk ? "对话为主" : "案头为主"}</span>
 						</button>
 					)}
 				</div>
@@ -481,7 +497,7 @@ export function WenyouCanvas({ headerHost = null }: { headerHost?: HTMLElement |
 			{/* 内容视口（含原文核查浮层抽屉） */}
 			<div key={cwd} className="relative min-h-0 flex-1 overflow-hidden">
 				{error && (
-					<div className="m-4 rounded-xl border border-err/30 bg-err/8 px-3.5 py-2.5 text-ui-12 text-err">
+					<div className="m-4 rounded-xl border border-err/30 bg-err/8 px-3.5 py-2.5 text-ui-15 text-err">
 						读取文游工作区失败：{error}
 					</div>
 				)}
@@ -493,7 +509,7 @@ export function WenyouCanvas({ headerHost = null }: { headerHost?: HTMLElement |
 						onOpenCreateWorld={() => setCreateWorldDialogOpen(true)}
 					/>
 				) : loading && !overview ? (
-					<div className="flex h-full items-center justify-center text-ui-13 text-ink-dim">
+					<div className="flex h-full items-center justify-center text-ui-15 text-ink-dim">
 						正在读取文游工作区…
 					</div>
 				) : searchModeOpen ? (

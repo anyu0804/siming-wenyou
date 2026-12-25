@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import type {
 	CampaignNtqqGroupBinding,
+	PiApi,
 	ModelPrefs,
 	NtqqGroupSummary,
 	NtqqStatusSnapshot,
@@ -37,7 +38,7 @@ const piMocks = vi.hoisted(() => ({
 				since?: string;
 			}) => Promise<NtqqSyncCampaignResult>
 		>(),
-	wenyouPickChatExport: vi.fn<() => Promise<{ id: string; name: string; preview: string } | null>>(),
+	wenyouPickChatExport: vi.fn<PiApi["wenyouPickChatExport"]>(),
 	wenyouStageChatExport: vi.fn<(args: { cwd: string; id: string }) => Promise<void>>(),
 	pickDirectory: vi.fn<() => Promise<string | null>>(),
 }));
@@ -158,7 +159,12 @@ import { useUiPreferencesStore } from "../../stores/ui-preferences";
 import { useWenyouCanvasStore } from "../../stores/wenyou-canvas";
 import { CreateWorldDialog } from "./CreateWorldDialog";
 import { NtqqGroupBindDialog } from "./NtqqGroupBindDialog";
-import { bootstrapCampaignWorld, buildWorldBootstrapPrompt, openDemoCampaign, resolveDateFilterSince } from "./world-bootstrap";
+import {
+	bootstrapCampaignWorld,
+	buildWorldBootstrapPrompt,
+	openDemoCampaign,
+	resolveDateFilterSince,
+} from "./world-bootstrap";
 
 function makeSnapshot(ready: boolean, overrides?: Partial<NtqqStatusSnapshot["status"]>): NtqqStatusSnapshot {
 	return {
@@ -345,6 +351,12 @@ async function goToSettings() {
 	expect(document.querySelector('[role="dialog"]')?.textContent).toContain("上一步");
 }
 
+function sourceButton(name: string) {
+	return [...document.querySelectorAll<HTMLButtonElement>('[aria-label="开局方式"] button')].find(
+		(button) => button.textContent?.trim() === name,
+	)!;
+}
+
 async function selectOption(label: string, option: string) {
 	const trigger = document.querySelector<HTMLButtonElement>(`[role="combobox"][aria-label*="${label}"]`);
 	expect(trigger).not.toBeNull();
@@ -397,13 +409,45 @@ describe("CreateWorldDialog", () => {
 		expect(piMocks.wenyouCreateWorldDir).not.toHaveBeenCalled();
 		await act(async () => button("上一步").click());
 		expect(input().value).toBe("北廷");
-		await act(async () => button("空白开局").click());
+		await act(async () => button("空白").click());
 		await goToSettings();
 		await act(async () => button("创建空白世界").click());
 		expect(piMocks.wenyouCreateWorldDir).toHaveBeenCalledWith({ worldTitle: "北廷" });
 		expect(piMocks.wenyouNtqqSaveCampaignBindings).not.toHaveBeenCalled();
 		expect(execMocks.wenyouPullQq).not.toHaveBeenCalled();
 		expect(execMocks.prompt).not.toHaveBeenCalled();
+	});
+
+	it("QQ 状态读取失败时可直接导入文件，展开和收起手机迁移指引不改变开局方式", async () => {
+		piMocks.wenyouNtqqGetStatus.mockRejectedValueOnce(new Error("QQ 不可用"));
+		await act(async () => root.render(<CreateWorldDialog />));
+		const guide = [...document.querySelectorAll("button")].find((b) => b.textContent === "记录只在手机上？")!;
+		expect(guide.getAttribute("aria-expanded")).toBe("false");
+		expect(guide.querySelector("svg")).not.toBeNull();
+		await act(async () => guide.click());
+		expect(guide.getAttribute("aria-expanded")).toBe("true");
+		expect(document.body.textContent).toContain("搜一条手机上的旧消息");
+		expect(sourceButton("导入文件").getAttribute("aria-pressed")).toBe("true");
+		expect(document.querySelector('[aria-label="选择聊天记录文件"]')).not.toBeNull();
+		await act(async () => guide.click());
+		expect(guide.getAttribute("aria-expanded")).toBe("false");
+		expect(document.body.textContent).not.toContain("搜一条手机上的旧消息");
+	});
+
+	it("QQ 就绪迟到时保留手选，关掉重开后重新按就绪情况默认选项", async () => {
+		let finish!: (snapshot: NtqqStatusSnapshot) => void;
+		piMocks.wenyouNtqqGetStatus.mockReturnValueOnce(
+			new Promise((resolve) => {
+				finish = resolve;
+			}),
+		);
+		await act(async () => root.render(<CreateWorldDialog />));
+		await act(async () => sourceButton("空白").click());
+		await act(async () => finish(makeSnapshot(true)));
+		expect(sourceButton("空白").getAttribute("aria-pressed")).toBe("true");
+		await act(async () => useWenyouCanvasStore.getState().setCreateWorldDialogOpen(false));
+		await act(async () => useWenyouCanvasStore.getState().setCreateWorldDialogOpen(true));
+		expect(sourceButton("QQ 同步").getAttribute("aria-pressed")).toBe("true");
 	});
 
 	it("导入入口可展开手机备份指引，明确先在电脑 QQ 验证旧消息", async () => {
@@ -429,6 +473,8 @@ describe("CreateWorldDialog", () => {
 			id: "fixture-ticket",
 			name: "示例主群.txt",
 			preview: "示例主持：第一回合开始。",
+			totalCount: 1,
+			messages: [{ sender: "示例主持", timestamp: "20:01:00", text: "第一回合开始。" }],
 		});
 		piMocks.wenyouStageChatExport.mockResolvedValueOnce(undefined);
 		execMocks.wenyouPullQq.mockImplementationOnce(async ({ cwd }) => ({
@@ -442,10 +488,13 @@ describe("CreateWorldDialog", () => {
 		await act(async () => root.render(<CreateWorldDialog />));
 		const dialog = document.querySelector('[role="dialog"]')!;
 		const button = (s: string) => [...dialog.querySelectorAll("button")].find((b) => b.textContent === s)!;
-		await act(async () => button("选择已导出的文件").click());
+		await act(async () => button("导入文件").click());
 		expect(button("下一步").disabled).toBe(true);
-		await act(async () => button("选择聊天记录文件").click());
-		expect(dialog.textContent).toContain("示例主持：第一回合开始。");
+		await act(async () =>
+			dialog.querySelector<HTMLButtonElement>('[aria-label="选择聊天记录文件"]')!.click(),
+		);
+		expect(dialog.textContent).toContain("共 1 条");
+		expect(dialog.textContent).toContain("第一回合开始。");
 		expect(piMocks.wenyouStageChatExport).not.toHaveBeenCalled();
 		await goToSettings();
 		await act(async () => button("创建并导入文件").click());
@@ -460,6 +509,50 @@ describe("CreateWorldDialog", () => {
 		expect(piMocks.wenyouNtqqSyncCampaign).not.toHaveBeenCalled();
 		expect(execMocks.prompt).not.toHaveBeenCalled();
 		expect(toastMock).toHaveBeenCalledWith("info", expect.stringContaining("已从文件导入 1 条"), "司命");
+	});
+
+	it("拖入多个文件只展示解析到的消息，拦截窗口级附件处理，确认前不入库", async () => {
+		const files = [new File(["a"], "主群.txt"), new File(["b"], "内阁.jsonl")];
+		const messages = [
+			{ sender: "甲", timestamp: "2026-06-16 20:00:00", text: "第一条消息" },
+			{ sender: "乙", timestamp: "2026-06-16 20:01:00", text: "第二条消息" },
+		];
+		piMocks.wenyouPickChatExport.mockResolvedValueOnce({
+			id: "dropped-files",
+			name: "2 个聊天记录文件",
+			preview: "raw preview",
+			messages,
+		});
+		await act(async () => root.render(<CreateWorldDialog />));
+		const dialog = document.querySelector('[role="dialog"]')!;
+		const button = (label: string) =>
+			[...dialog.querySelectorAll("button")].find((b) => b.textContent === label)!;
+		await act(async () => button("导入文件").click());
+		expect(dialog.textContent).not.toContain("64 MB");
+		const composerDrop = vi.fn();
+		window.addEventListener("drop", composerDrop);
+		try {
+			const drop = new Event("drop", { bubbles: true, cancelable: true });
+			Object.defineProperty(drop, "dataTransfer", { value: { files, types: ["Files"] } });
+			await act(async () => {
+				dialog.querySelector('[aria-label="选择聊天记录文件"]')!.dispatchEvent(drop);
+			});
+			expect(drop.defaultPrevented).toBe(true);
+			expect(composerDrop).not.toHaveBeenCalled();
+		} finally {
+			window.removeEventListener("drop", composerDrop);
+		}
+		expect(piMocks.wenyouPickChatExport).toHaveBeenCalledWith({ files });
+		expect(dialog.textContent).toContain("预览 2 条");
+		expect(dialog.textContent).toContain("第一条消息");
+		expect(dialog.textContent).toContain("第二条消息");
+		expect(dialog.textContent).not.toContain("raw preview");
+		await goToSettings();
+		expect(dialog.textContent).toContain("2 个聊天记录文件");
+		expect(dialog.textContent).not.toContain("第一条消息");
+		expect(piMocks.wenyouStageChatExport).not.toHaveBeenCalled();
+		expect(piMocks.wenyouCreateWorldDir).not.toHaveBeenCalled();
+		expect(execMocks.prompt).not.toHaveBeenCalled();
 	});
 
 	it("等待文件导入时切走，仍报告结果且不抢回当前页面", async () => {
@@ -482,8 +575,10 @@ describe("CreateWorldDialog", () => {
 		await act(async () => root.render(<CreateWorldDialog />));
 		const dialog = document.querySelector('[role="dialog"]')!;
 		const button = (s: string) => [...dialog.querySelectorAll("button")].find((b) => b.textContent === s)!;
-		await act(async () => button("选择已导出的文件").click());
-		await act(async () => button("选择聊天记录文件").click());
+		await act(async () => button("导入文件").click());
+		await act(async () =>
+			dialog.querySelector<HTMLButtonElement>('[aria-label="选择聊天记录文件"]')!.click(),
+		);
 		await goToSettings();
 		await act(async () => button("创建并导入文件").click());
 		expect(toastMock).toHaveBeenCalledWith("info", expect.stringContaining("已从文件导入 1 条"), "司命");
@@ -804,6 +899,9 @@ describe("CreateWorldDialog", () => {
 		});
 
 		const dialog = document.body.querySelector('[role="dialog"]');
+		expect(sourceButton("导入文件").getAttribute("aria-pressed")).toBe("true");
+		expect(dialog?.textContent).toContain("拖进聊天记录");
+		await act(async () => sourceButton("QQ 同步").click());
 		expect(dialog?.textContent).toContain("本机 QQ 只读抓取未就绪");
 
 		// 先验证非法群号拦截
@@ -911,6 +1009,9 @@ describe("CreateWorldDialog", () => {
 
 		const dialog = document.body.querySelector('[role="dialog"]');
 		expect(dialog).not.toBeNull();
+		expect(sourceButton("导入文件").getAttribute("aria-pressed")).toBe("true");
+		expect(dialog?.textContent).toContain("拖进聊天记录");
+		await act(async () => sourceButton("QQ 同步").click());
 		expect(dialog?.textContent).toContain("当前系统暂不支持一键直采本机 QQ");
 		expect(dialog?.textContent).toContain(".txt");
 		expect(dialog?.textContent).toContain(".json");
@@ -930,7 +1031,7 @@ describe("CreateWorldDialog", () => {
 			setInputValue(titleInput!, "岭南商路");
 		});
 		const button = (s: string) => [...document.querySelectorAll("button")].find((b) => b.textContent === s)!;
-		await act(async () => button("空白开局").click());
+		await act(async () => button("空白").click());
 		await goToSettings();
 		await act(async () => button("创建空白世界").click());
 
@@ -966,6 +1067,7 @@ describe("CreateWorldDialog", () => {
 		});
 
 		const dialog = document.body.querySelector('[role="dialog"]');
+		await act(async () => sourceButton("QQ 同步").click());
 		const manualKeyBtn = [...(dialog?.querySelectorAll("button") ?? [])].find(
 			(b) => b.textContent === "手动导入密钥",
 		);

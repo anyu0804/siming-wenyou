@@ -11,7 +11,7 @@
   <a href="https://github.com/anyu0804/siming-wenyou/releases"><img src="https://img.shields.io/github/v/release/anyu0804/siming-wenyou?style=flat-square" alt="Release"></a>
   <a href="https://github.com/anyu0804/siming-wenyou/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/siming-wenyou/ci.yml?label=CI&style=flat-square" alt="CI"></a>
   <a href="https://github.com/anyu0804/siming-wenyou/actions/workflows/wenyou-release.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/siming-wenyou/wenyou-release.yml?label=Release%20Build&style=flat-square" alt="Release Build"></a>
-  <img src="https://img.shields.io/badge/version-v0.5.4-C83E37?style=flat-square" alt="Version v0.5.4">
+  <img src="https://img.shields.io/badge/version-v0.5.5-C83E37?style=flat-square" alt="Version v0.5.5">
   <img src="https://img.shields.io/badge/node-%3E%3D22.19-339933?logo=nodedotjs&style=flat-square" alt="Node >=22.19">
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue?style=flat-square" alt="Windows | macOS | Linux">
 </p>
@@ -30,6 +30,12 @@
 司命把每局推演的记录存成本地文件。设定实册、沙盘态势和国策文书共用同一个世界目录。看到关键史实，点出处就能回到群聊原文。
 
 官网：<https://anyu0804.cv/>
+
+## 0.5.5 · 拖入群聊记录，开局前先看消息
+
+- 新建世界时可一次拖入多个 TXT、JSON 或 JSONL 文件，确认导入前先预览解析出的消息。QQ 直读不可用时也能从文件开局。
+- 简报分别显示未报消息和本次新增消息。查看出处时可复制来源编号，阅读引用消息及上下文。
+- 国策文书菜单支持切换文书、定位当前文件和导出 Word。
 
 ## 0.5.4 · 司命换新图标，国策改用思源宋体
 

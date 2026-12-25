@@ -1,7 +1,7 @@
 import {
 	appendComposerDocument,
-	composerDocumentFromText,
 	BUILTIN_PIXI_SANDBOX_URL,
+	composerDocumentFromText,
 	type PendingRulingItem,
 	type PendingRulingStatus,
 	type SourceContextWindow,
@@ -57,6 +57,7 @@ export interface LastPullSummary {
 	newlyIngested: number;
 	skippedDuplicates: number;
 	unreportedCount: number;
+	ntqqWarning?: string;
 	at: number;
 }
 
@@ -131,7 +132,7 @@ function readStoredPixiUrl(): string {
 	}
 }
 
-const DEFAULT_SOURCE_DRAWER_WINDOW = 30;
+const DEFAULT_SOURCE_DRAWER_WINDOW = 10;
 
 const EMPTY_SOURCE_DRAWER: SourceContextDrawerState = {
 	open: false,
@@ -197,6 +198,7 @@ interface WenyouCanvasState {
 	briefingSubView: "briefing" | "ledger";
 	pullingQq: boolean;
 	lastPullSummary: LastPullSummary | null;
+	lastPullError: string | null;
 	sourceDrawer: SourceContextDrawerState;
 
 	// Tab 2: 国策书案
@@ -298,6 +300,7 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 	briefingSubView: "briefing",
 	pullingQq: false,
 	lastPullSummary: null,
+	lastPullError: null,
 	sourceDrawer: EMPTY_SOURCE_DRAWER,
 
 	selectedPolicyId: null,
@@ -480,6 +483,7 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 			rightMapPath: null,
 			sourceDrawer: EMPTY_SOURCE_DRAWER,
 			lastPullSummary: null,
+			lastPullError: null,
 			pullingQq: false,
 			pendingCanonDoc: null,
 			worldLintReport: null,
@@ -600,7 +604,7 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 		const targetCwd = get().cwd;
 		if (!targetCwd || get().pullingQq) return;
 		const seq = ++pullQqRequestSeq;
-		set({ pullingQq: true });
+		set({ pullingQq: true, lastPullError: null, lastPullSummary: null });
 		try {
 			const res = await getExecutionApi(targetCwd).wenyouPullQq({
 				cwd: targetCwd,
@@ -608,15 +612,25 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 			});
 			if (seq !== pullQqRequestSeq || !sameDirectoryPath(get().cwd, targetCwd)) return;
 			const unreportedCount = res.cursors.reduce((sum, c) => sum + c.unreportedCount, 0);
-			set({
+			set((state) => ({
 				pullingQq: false,
+				// 扫描已返回所有群的游标，概览刷新完成前也不要混用上一次的未报数。
+				overview: state.overview
+					? {
+							...state.overview,
+							cursors: res.cursors,
+							unreportedCount,
+							totalEvidenceCount: res.totalEvidenceCount,
+						}
+					: null,
 				lastPullSummary: {
 					newlyIngested: res.newlyIngested,
 					skippedDuplicates: res.skippedDuplicates,
 					unreportedCount,
+					ntqqWarning: res.ntqqWarning,
 					at: Date.now(),
 				},
-			});
+			}));
 			pushExtensionToast(
 				res.ntqqWarning ? "warning" : "info",
 				`群聊增量扫描完成：新入库 ${res.newlyIngested} 条${res.ntqqSyncedCount ? `（NTQQ 直读 ${res.ntqqSyncedCount} 条）` : ""}，去重 ${res.skippedDuplicates} 条，待汇报 ${unreportedCount} 条${res.ntqqWarning ? `；提示：${res.ntqqWarning}` : ""}`,
@@ -625,12 +639,9 @@ export const useWenyouCanvasStore = create<WenyouCanvasState>((set, get) => ({
 			await get().refreshOverview(targetCwd, { silent: true });
 		} catch (error) {
 			if (seq !== pullQqRequestSeq || !sameDirectoryPath(get().cwd, targetCwd)) return;
-			set({ pullingQq: false });
-			pushExtensionToast(
-				"error",
-				`扫描群聊增量失败：${error instanceof Error ? error.message : String(error)}`,
-				"司命",
-			);
+			const message = (error instanceof Error ? error.message : String(error)).trim() || "未能读取群聊";
+			set({ pullingQq: false, lastPullSummary: null, lastPullError: message });
+			pushExtensionToast("error", `扫描群聊增量失败：${message}`, "司命");
 		}
 	},
 

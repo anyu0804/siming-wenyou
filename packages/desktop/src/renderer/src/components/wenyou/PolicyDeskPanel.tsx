@@ -1,8 +1,17 @@
-import { Fragment, type ReactNode, useMemo, useState } from "react";
+import {
+	Fragment,
+	type KeyboardEvent,
+	type ReactNode,
+	useEffect,
+	useId,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { getPi } from "../../api";
 import { pushExtensionToast } from "../../stores/toasts";
 import { fillWenyouPrompt, useWenyouCanvasStore } from "../../stores/wenyou-canvas";
-import { Select } from "../ui/Select";
+import { MoreIcon } from "../icons";
 import { formatShortTime, isRemoteCwd, unwrapCwdPath } from "./wenyou-helpers";
 
 export type PolicyPreviewBlock =
@@ -150,7 +159,7 @@ export function renderPolicyInlineRichText(text: string): ReactNode[] {
 			);
 		} else if (token.startsWith("`") && token.endsWith("`") && token.length > 2) {
 			nodes.push(
-				<code key={key++} className="rounded bg-hover px-1 py-0.5 font-mono text-ui-12">
+				<code key={key++} className="rounded bg-hover px-1 py-0.5 font-mono text-ui-15">
 					{token.slice(1, -1)}
 				</code>,
 			);
@@ -172,6 +181,9 @@ export const DRAFT_POLICY_PROMPT = [
 	"定稿后通过 wenyou_write_policy_docx 生成思源宋体排版 Word (.docx) 文档。",
 ].join("");
 
+const menuItemClass =
+	"flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-ui-15 text-ink hover:bg-hover focus-visible:bg-hover";
+
 /** Tab 2 — 国策书案 (.docx) 只读纸面预览面板 */
 export function PolicyDeskPanel() {
 	const cwd = useWenyouCanvasStore((s) => s.cwd);
@@ -180,9 +192,53 @@ export function PolicyDeskPanel() {
 	const setSelectedPolicyId = useWenyouCanvasStore((s) => s.setSelectedPolicyId);
 
 	const [exporting, setExporting] = useState(false);
+	const [menuOpen, setMenuOpen] = useState(false);
+	const menuId = useId();
+	const moreRef = useRef<HTMLButtonElement>(null);
+	const menuRef = useRef<HTMLDivElement>(null);
 
 	const policies = overview?.policies ?? [];
 	const currentPolicy = policies.find((p) => p.id === selectedPolicyId) ?? policies[0] ?? null;
+
+	useEffect(() => {
+		if (!menuOpen) return;
+		menuRef.current?.querySelector("button")?.focus({ preventScroll: true });
+		const dismiss = (event: PointerEvent) => {
+			const target = event.target as Node;
+			if (!menuRef.current?.contains(target) && !moreRef.current?.contains(target)) setMenuOpen(false);
+		};
+		document.addEventListener("pointerdown", dismiss, true);
+		return () => document.removeEventListener("pointerdown", dismiss, true);
+	}, [menuOpen]);
+
+	const closeMenu = () => {
+		setMenuOpen(false);
+		moreRef.current?.focus({ preventScroll: true });
+	};
+
+	const navigateMenu = (event: KeyboardEvent<HTMLDivElement>) => {
+		if (event.key === "Tab") {
+			closeMenu();
+			return;
+		}
+		if (event.key === "Escape") {
+			event.stopPropagation();
+			event.preventDefault();
+			closeMenu();
+			return;
+		}
+		if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+		event.preventDefault();
+		const items = Array.from(event.currentTarget.querySelectorAll("button"));
+		const index = items.indexOf(document.activeElement as HTMLButtonElement);
+		const next =
+			event.key === "Home"
+				? 0
+				: event.key === "End"
+					? items.length - 1
+					: (index + (event.key === "ArrowUp" ? -1 : 1) + items.length) % items.length;
+		items[next]?.focus();
+	};
 
 	const rawCwd = unwrapCwdPath(cwd);
 	const remote = isRemoteCwd(cwd);
@@ -247,35 +303,18 @@ export function PolicyDeskPanel() {
 	};
 
 	const handleDraftPrompt = () => {
+		closeMenu();
 		fillWenyouPrompt(DRAFT_POLICY_PROMPT);
 	};
 
 	return (
-		<div className="flex h-full min-h-0 flex-col">
-			<div className="wy-toolbar">
-				{currentPolicy ? (
-					<Select
-						ariaLabel="选择国策文书"
-						value={currentPolicy.id}
-						variant="ghost"
-						className="min-w-0 max-w-[42%]"
-						onChange={setSelectedPolicyId}
-						options={policies.map((p) => ({
-							value: p.id,
-							label: [p.serialNo, p.title, p.turnLabel].filter(Boolean).join(" · "),
-						}))}
-					/>
-				) : (
-					<span className="wy-title px-2 text-ui-14 text-ink">国策书案</span>
-				)}
-				{currentPolicy && (
-					<>
-						<button type="button" onClick={handleDraftPrompt} className="wy-btn ml-auto">
-							起草国策
-						</button>
-						<button type="button" onClick={() => void handleRevealFile()} className="wy-btn">
-							所在目录
-						</button>
+		<div className="wy-policy-desk flex h-full min-h-0 flex-col">
+			{currentPolicy && (
+				<div className="relative shrink-0">
+					<div className="wy-toolbar">
+						<span className="mr-auto text-ui-13 text-ink-dim tabular-nums">
+							{stats.chars} 字 · {stats.paras} 段
+						</span>
 						<button
 							type="button"
 							disabled={exporting || !currentPolicy.docxPath}
@@ -285,75 +324,152 @@ export function PolicyDeskPanel() {
 						>
 							{exporting ? "导出中…" : "另存为 Word"}
 						</button>
-					</>
-				)}
-			</div>
+						<button
+							ref={moreRef}
+							type="button"
+							className="wy-btn"
+							aria-label="更多国策操作"
+							aria-haspopup="menu"
+							aria-expanded={menuOpen}
+							aria-controls={menuOpen ? menuId : undefined}
+							onClick={() => setMenuOpen(!menuOpen)}
+							onKeyDown={(event) => {
+								if (event.key !== "ArrowDown") return;
+								event.preventDefault();
+								setMenuOpen(true);
+							}}
+						>
+							<MoreIcon size={18} />
+						</button>
+					</div>
+					{menuOpen && (
+						<div
+							ref={menuRef}
+							id={menuId}
+							role="menu"
+							aria-label="国策操作"
+							className="absolute top-full right-4 z-30 mt-1 max-h-[55vh] min-w-36 max-w-[calc(100%-2rem)] overflow-y-auto rounded-xl border border-border bg-surface p-1 shadow-pop"
+							onKeyDown={navigateMenu}
+							onBlur={(event) => {
+								if (
+									event.relatedTarget !== moreRef.current &&
+									!event.currentTarget.contains(event.relatedTarget)
+								) {
+									setMenuOpen(false);
+								}
+							}}
+						>
+							<button
+								type="button"
+								role="menuitem"
+								tabIndex={-1}
+								className={menuItemClass}
+								onClick={handleDraftPrompt}
+							>
+								起草国策
+							</button>
+							<button
+								type="button"
+								role="menuitem"
+								tabIndex={-1}
+								className={menuItemClass}
+								onClick={() => {
+									closeMenu();
+									void handleRevealFile();
+								}}
+							>
+								所在目录
+							</button>
+							{policies.length > 1 && (
+								<fieldset
+									aria-label="选择国策文书"
+									className="mt-1 w-72 min-w-0 max-w-full border-t border-border pt-1"
+								>
+									{policies.map((policy) => {
+										const label = [policy.serialNo, policy.title, policy.turnLabel]
+											.filter(Boolean)
+											.join(" · ");
+										return (
+											<button
+												key={policy.id}
+												type="button"
+												role="menuitemradio"
+												aria-checked={currentPolicy.id === policy.id}
+												tabIndex={-1}
+												className={menuItemClass}
+												title={label}
+												onClick={() => {
+													closeMenu();
+													setSelectedPolicyId(policy.id);
+												}}
+											>
+												<span className="truncate">{label}</span>
+												{currentPolicy.id === policy.id && (
+													<span aria-hidden="true" className="ml-auto">
+														✓
+													</span>
+												)}
+											</button>
+										);
+									})}
+								</fieldset>
+							)}
+						</div>
+					)}
+				</div>
+			)}
 
 			<div key={currentPolicy?.id} className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
 				{currentPolicy && parsed ? (
-					<div className="space-y-4">
-						<div className="flex flex-wrap items-center gap-3 text-ui-12 text-ink-dim tabular-nums">
-							<span>正文 {stats.chars} 字</span>
-							<span>{stats.paras} 段</span>
-							{currentPolicy.docxPath && (
-								<span className="wy-status" data-tone="ok">
-									Word 已就绪
-								</span>
-							)}
-						</div>
-
-						{/* 模拟公文纸面排版预览（单层容器，浅深双主题舒适阅读） */}
-						<article
-							className="select-text rounded-xl border border-border bg-surface px-7 py-7 shadow-soft"
-							style={{ fontFamily: '"Source Han Serif SC", "思源宋体", "Noto Serif CJK SC", "Noto Serif SC", serif' }}
-						>
-							<header className="border-b border-border pb-4 text-center">
-								<h2 className="text-ui-18 font-semibold tracking-wide text-ink">
-									{renderPolicyInlineRichText(parsed.heading || currentPolicy.title)}
-								</h2>
-								<p className="mt-2 text-ui-11 text-ink-dim">
-									{[
-										`编号 ${currentPolicy.serialNo}`,
-										currentPolicy.actor,
-										currentPolicy.turnLabel,
-										formatShortTime(currentPolicy.createdAt),
-									]
-										.filter(Boolean)
-										.join(" · ")}
-								</p>
-							</header>
-							<div className="mt-5 space-y-3.5 text-ui-14 leading-[1.9] text-ink">
-								{parsed.blocks.map((block) => {
-									if (block.kind === "subheading") {
-										return (
-											<h3 key={block.key} className="pt-1 text-ui-15 font-semibold text-ink break-words">
-												{renderPolicyInlineRichText(block.text)}
-											</h3>
-										);
-									}
-									if (block.kind === "list-item" && block.bullet) {
-										return (
-											<p key={block.key} className="pl-[1.5em] -indent-[0.9em] break-words">
-												<span className="mr-1.5 text-ink-dim">•</span>
-												{renderPolicyInlineRichText(block.text)}
-											</p>
-										);
-									}
+					<article
+						className="select-text rounded-xl border border-border bg-surface px-7 py-7 shadow-soft"
+						style={{
+							fontFamily: '"Source Han Serif SC", "思源宋体", "Noto Serif CJK SC", "Noto Serif SC", serif',
+						}}
+					>
+						<header className="border-b border-border pb-4 text-center">
+							<h2 className="text-ui-28 font-semibold tracking-wide break-words text-ink">
+								{renderPolicyInlineRichText(parsed.heading || currentPolicy.title)}
+							</h2>
+							<p className="mt-2 text-ui-13 text-ink-dim">
+								{[
+									`编号 ${currentPolicy.serialNo}`,
+									currentPolicy.actor,
+									currentPolicy.turnLabel,
+									formatShortTime(currentPolicy.createdAt),
+								]
+									.filter(Boolean)
+									.join(" · ")}
+							</p>
+						</header>
+						<div className="mt-5 space-y-3.5 text-ui-15 leading-[1.9] text-ink">
+							{parsed.blocks.map((block) => {
+								if (block.kind === "subheading") {
 									return (
-										<p key={block.key} className="indent-[2em] break-words">
+										<h3 key={block.key} className="pt-1 text-ui-18 font-semibold text-ink break-words">
+											{renderPolicyInlineRichText(block.text)}
+										</h3>
+									);
+								}
+								if (block.kind === "list-item" && block.bullet) {
+									return (
+										<p key={block.key} className="pl-[1.5em] -indent-[0.9em] break-words">
+											<span className="mr-1.5 text-ink-dim">•</span>
 											{renderPolicyInlineRichText(block.text)}
 										</p>
 									);
-								})}
-							</div>
-						</article>
-					</div>
+								}
+								return (
+									<p key={block.key} className="indent-[2em] break-words">
+										{renderPolicyInlineRichText(block.text)}
+									</p>
+								);
+							})}
+						</div>
+					</article>
 				) : (
 					<div className="flex flex-col items-center justify-center gap-3 py-14 text-center">
-						<p className="text-ui-14 font-medium text-ink">尚无国策文书</p>
-						<p className="max-w-sm text-ui-12 leading-relaxed text-ink-dim">
-							让司命对照局势书和国力实册起草本轮国策，定稿后生成思源宋体排版的 Word 文书。
-						</p>
+						<p className="wy-title text-ui-18 font-medium text-ink">尚无国策文书</p>
 						<div className="mt-1 flex items-center gap-2">
 							<button type="button" onClick={handleDraftPrompt} className="wy-primary">
 								让司命起草本轮国策

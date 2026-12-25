@@ -2,13 +2,15 @@ import { randomUUID } from "node:crypto";
 import { existsSync, type Stats } from "node:fs";
 import { copyFile, mkdir, open, realpath, stat, unlink } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
-import { basename, extname, join, relative, resolve } from "node:path";
+import { basename, extname, isAbsolute, join, relative, resolve } from "node:path";
 import {
 	assertPathInsideWorkspace,
 	createExecutionHandlers,
 	decodeChatTextBuffer,
+	inferGroupMeta,
 	isPrivateVaultPath,
 	normalizeVaultPath,
+	parseChatExport,
 	type PiBackend,
 	resolveRealPathInsideWorkspace,
 } from "@percho/backend";
@@ -38,6 +40,40 @@ const ALLOWED_IMPORT_MAP_EXTS = new Set([
 
 const AUTO_SAVED_SANDBOX_REL_PATH = "05-沙盘与图集/active-sandbox.json";
 const CHAT_EXPORT_LIMIT_BYTES = 64 * 1024 * 1024;
+const CHAT_PREVIEW_COUNT = 4;
+const CHAT_COUNT_LIMIT_BYTES = 512 * 1024;
+
+// A large JSON export may end mid-record in the bounded preview buffer. Only
+// show complete objects from the messages array, never count partial lines.
+function chatPreviewText(bytes: Buffer, ext: string, truncated: boolean): string {
+	if (!truncated) return decodeChatTextBuffer(bytes);
+	let text: string;
+	try {
+		text = new TextDecoder("utf-8", { fatal: true }).decode(bytes, { stream: true });
+	} catch {
+		text = decodeChatTextBuffer(bytes);
+	}
+	if (ext === ".json") {
+		const start = /(?:^\s*|"(?:messages|records)"\s*:\s*)\[/.exec(text);
+		if (start) {
+			const body = text.slice(start.index + start[0].length);
+			const last = [...body.matchAll(/}\s*,\s*(?=\{|$)/g)].at(-1);
+			if (last) return "[" + body.slice(0, last.index + 1) + "]";
+		}
+	}
+	return text;
+}
+
+async function chooseChatExports(): Promise<string[]> {
+	const window = BrowserWindow.getAllWindows()[0];
+	const options: Electron.OpenDialogOptions = {
+		title: "选择已导出的 QQ 群聊记录",
+		filters: [{ name: "聊天导出文件", extensions: ["txt", "json", "jsonl"] }],
+		properties: ["openFile", "multiSelections"],
+	};
+	const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
+	return result.canceled ? [] : result.filePaths;
+}
 
 function stripControlChars(input: string): string {
 	let out = "";
@@ -230,19 +266,17 @@ export function registerWenyouIpc(backend: PiBackend): void {
 			return created;
 		},
 
-		wenyouPickChatExport: async () => {
-			const window = BrowserWindow.getAllWindows()[0];
-			const options: Electron.OpenDialogOptions = {
-				title: "选择已导出的 QQ 群聊记录",
-				filters: [{ name: "聊天导出文件", extensions: ["txt", "json", "jsonl"] }],
-				properties: ["openFile", "multiSelections"],
-			};
-			const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
-			if (result.canceled || result.filePaths.length === 0) return null;
+		wenyouPickChatExport: async (args) => {
+			const paths = args === undefined ? await chooseChatExports() : args.files;
+			if (!Array.isArray(paths)) throw new Error("请拖入本机聊天记录文件");
+			if (!paths.length) return null;
 			const files: Array<{ path: string; file: Stats }> = [];
 			const previews: string[] = [];
+			const messages: Array<{ sender: string; timestamp: string; text: string }> = [];
+			let totalCount: number | undefined = 0;
 			const names = new Set<string>();
-			for (const path of new Set(result.filePaths)) {
+			for (const path of new Set(paths)) {
+				if (typeof path !== "string" || !isAbsolute(path)) throw new Error("请拖入本机聊天记录文件");
 				const name = basename(path);
 				if (!/\.(txt|jsonl?)$/i.test(name) || /^key[_-]?map\.json$/i.test(name)) throw new Error("请选择 QQ 聊天记录文件（.txt / .json / .jsonl）");
 				if (names.has(name.toLowerCase())) throw new Error("所选文件有重名，请改名后再选");
@@ -252,19 +286,46 @@ export function registerWenyouIpc(backend: PiBackend): void {
 					const meta = await input.stat();
 					if (!meta.isFile() || !meta.size) throw new Error("所选文件没有聊天内容");
 					if (meta.size > CHAT_EXPORT_LIMIT_BYTES) throw new Error("有文件大于 64 MB，请分段导出后再选");
-					const bytes = Buffer.alloc(8192);
+					const bytes = Buffer.alloc(meta.size <= CHAT_COUNT_LIMIT_BYTES ? meta.size : 8192);
 					const { bytesRead } = await input.read(bytes, 0, bytes.length, 0);
-					const preview = decodeChatTextBuffer(bytes.subarray(0, bytesRead)).trim().slice(0, 1200);
+					const ext = extname(name).toLowerCase();
+					const truncated = bytesRead !== meta.size;
+					const content = chatPreviewText(bytes.subarray(0, bytesRead), ext, truncated);
+					const preview = content.trim().slice(0, 1200);
 					if (!preview || preview.includes("\0")) throw new Error("所选文件不是可读的群聊文本");
+					const remaining = Math.min(CHAT_PREVIEW_COUNT - messages.length, Math.ceil(CHAT_PREVIEW_COUNT / paths.length));
+					if (truncated) totalCount = undefined;
+					if (remaining > 0 || totalCount !== undefined) {
+						const parsed = parseChatExport(content, ext, inferGroupMeta(name));
+						// Count parsed records, before the importer's cross-file duplicate filtering.
+						if (!parsed.length) totalCount = undefined;
+						else if (totalCount !== undefined) totalCount += parsed.length;
+						for (const { record } of parsed.slice(0, remaining)) {
+							const { sender, timestamp, text } = record;
+							messages.push({
+								sender: sender.slice(0, 80),
+								timestamp: timestamp.slice(0, 40),
+								text: text.length > 300 ? text.slice(0, 300) + "…" : text,
+							});
+						}
+					}
 					files.push({ path, file: meta });
-					previews.push(result.filePaths.length === 1 ? preview : name + "\n" + preview.slice(0, 300));
+					if (previews.length < CHAT_PREVIEW_COUNT) {
+						previews.push(paths.length === 1 ? preview : name + "\n" + preview.slice(0, 300));
+					}
 				} finally {
 					await input.close();
 				}
 			}
 			const id = randomUUID();
 			selectedChatExport = { id, files };
-			return { id, name: files.length === 1 ? basename(files[0]!.path) : files.length + " 个聊天记录文件", preview: previews.join("\n\n") };
+			return {
+				id,
+				name: files.length === 1 ? basename(files[0]!.path) : files.length + " 个聊天记录文件",
+				preview: previews.join("\n\n"),
+				messages,
+				...(totalCount !== undefined ? { totalCount } : {}),
+			};
 		},
 
 		wenyouStageChatExport: async ({ cwd, id }) => {

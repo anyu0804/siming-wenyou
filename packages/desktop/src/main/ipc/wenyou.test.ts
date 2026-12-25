@@ -95,6 +95,7 @@ describe("main/ipc/wenyou chat export", () => {
 		const selection = await handlers.wenyouPickChatExport();
 		expect(selection?.name).toBe("示例主群.json");
 		expect(selection?.preview).toContain(record.text);
+		expect(selection?.messages).toEqual([expect.objectContaining({ sender: record.sender, text: record.text })]);
 		expect(selection).not.toHaveProperty("path");
 		const id = selection!.id;
 		await expect(handlers.wenyouStageChatExport({ cwd: parentDir, id })).rejects.toThrow("重新选择");
@@ -143,6 +144,38 @@ describe("main/ipc/wenyou chat export", () => {
 		const result = await pullQqGroupsIncremental(second.cwd);
 		expect(result.newlyIngested).toBe(2);
 		expect(result.unreportedMessages.map((msg) => msg.groupId)).toEqual(["100000101", "100000102"]);
+	});
+
+	it("拖放和选取共用校验，预览只取已成功解析的聊天片段", async () => {
+		const parentDir = await mkdtemp(join(tmpdir(), "siming-export-drop-"));
+		tempDirs.push(parentDir);
+		const files = [join(parentDir, "主群.txt"), join(parentDir, "内阁.jsonl")];
+		await writeFile(files[0]!, "主持 2026-06-16 10:30:00\n第一行\n第二行");
+		await writeFile(files[1]!, 'bad line\n{"sender":"甲","text":"发言"}');
+		registerWenyouIpc({} as PiBackend);
+		const { wenyouPickChatExport: pick } = electronMocks.registerInvokeHandlers.mock.lastCall![1] as Pick<
+			PiApi, "wenyouPickChatExport"
+		>;
+		const sample = await pick({ files });
+		expect(electronMocks.showOpenDialog).not.toHaveBeenCalled();
+		expect(sample?.name).toBe("2 个聊天记录文件");
+		expect(sample?.totalCount).toBe(2);
+		expect(sample?.messages).toEqual([
+			expect.objectContaining({ sender: "主持", text: "第一行\n第二行" }),
+			expect.objectContaining({ sender: "甲", text: "发言" }),
+		]);
+		await expect(pick({ files: [join(parentDir, "key_map.json")] })).rejects.toThrow("聊天记录文件");
+		await expect(pick({ files: ["relative.txt"] })).rejects.toThrow("本机聊天记录");
+		const large = join(parentDir, "主群.json");
+		const messages = Array.from({ length: 312 }, (_, i) => ({ sender: "主持", text: `第 ${i} 条记录` }));
+		await writeFile(large, JSON.stringify({ messages }));
+		const complete = await pick({ files: [large] });
+		expect(complete?.messages).toHaveLength(4);
+		expect(complete?.totalCount).toBe(312);
+		await writeFile(large, JSON.stringify({ messages, padding: " ".repeat(512 * 1024) }));
+		const partial = await pick({ files: [...files, large] });
+		expect(partial?.totalCount).toBeUndefined();
+		expect(partial?.messages).toHaveLength(4);
 	});
 
 	it("拒绝预览后变化的文件和超出上限的导出，不把它们放入世界", async () => {

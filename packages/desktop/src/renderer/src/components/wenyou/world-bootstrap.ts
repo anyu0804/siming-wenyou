@@ -363,8 +363,9 @@ export async function bootstrapCampaignWorld(
 	const execApi = getExecutionApi(LOCAL_ENVIRONMENT);
 	const extendedExec = execApi as unknown as WenyouExtendedExecApi;
 
-	const bootstrapMode: WenyouBootstrapMode =
-		input.bootstrapMode ?? (input.autoStartAgent === false ? "zero_token" : "light");
+	const bootstrapMode: WenyouBootstrapMode = input.chatExportId
+		? "zero_token"
+		: input.bootstrapMode ?? (input.autoStartAgent === false ? "zero_token" : "light");
 	const since = input.scenarioScope ? undefined : input.since?.trim() || undefined;
 
 	const mainGroup = input.bindings.find((b) => b.role === "main") ?? input.bindings[0];

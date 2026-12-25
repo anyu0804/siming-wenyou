@@ -6,10 +6,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const piMocks = vi.hoisted(() => ({
 	wenyouNtqqGetCampaignBindings: vi.fn(async () => []),
+	wenyouPullQq: vi.fn(),
+	wenyouGetOverview: vi.fn(),
 }));
 
 vi.mock("../../api", () => ({
 	getPi: () => piMocks,
+}));
+
+vi.mock("../../environment-api", () => ({
+	getExecutionApi: () => piMocks,
 }));
 
 import { useWenyouCanvasStore } from "../../stores/wenyou-canvas";
@@ -27,6 +33,9 @@ function resetStore(): void {
 		briefingSubView: "briefing",
 		pendingRulingsOpen: false,
 		pendingRulingsComposeOpen: false,
+		pullingQq: false,
+		lastPullSummary: null,
+		lastPullError: null,
 	});
 }
 
@@ -38,6 +47,83 @@ afterEach(() => {
 	container?.remove();
 	container = null;
 	resetStore();
+});
+
+describe("群聊同步反馈", () => {
+	const overview: WenyouWorkspaceOverview = {
+		cwd: "/mock-campaign",
+		initialized: true,
+		worldTitle: "示例",
+		worldId: "demo",
+		cursors: [],
+		totalEvidenceCount: 8,
+		unreportedCount: 5,
+		briefings: [],
+		rollingLedger: [],
+		policies: [],
+		maps: [],
+		canonDocs: [],
+	};
+	const result = {
+		newlyIngested: 3,
+		skippedDuplicates: 0,
+		totalEvidenceCount: 8,
+		cursors: [{ unreportedCount: 5 }],
+	};
+	it("未报与新增各自计数，零条、QQ 直读提醒和失败分别显示", async () => {
+		piMocks.wenyouGetOverview.mockResolvedValue(overview);
+		piMocks.wenyouPullQq
+			.mockResolvedValueOnce(result)
+			.mockResolvedValueOnce({ ...result, newlyIngested: 0 })
+			.mockResolvedValueOnce({ ...result, ntqqWarning: "QQ 未就绪" })
+			.mockRejectedValueOnce(new Error("读取文件失败"));
+		useWenyouCanvasStore.setState({ cwd: overview.cwd, overview });
+		container = document.createElement("div");
+		document.body.appendChild(container);
+		root = createRoot(container);
+		await act(async () => root!.render(createElement(BriefingPanel)));
+		const details = container.querySelector<HTMLButtonElement>('button[aria-label="群聊同步详情"]')!;
+		const pull = () => act(async () => useWenyouCanvasStore.getState().pullQqIncremental());
+		expect(details.textContent).not.toContain("同步成功");
+		await pull();
+		expect(details.textContent).toContain("未报 5");
+		expect(details.textContent).toContain("上次新增 3");
+		expect(details.textContent).toContain("同步成功");
+		await pull();
+		expect(details.textContent).toContain("上次新增 0");
+		expect(details.textContent).toContain("同步成功");
+		await pull();
+		expect(details.textContent).toContain("QQ 同步异常");
+		expect(details.textContent).not.toContain("同步成功");
+		await pull();
+		expect(details.textContent).toContain("同步失败");
+		expect(details.textContent).not.toContain("上次新增 3");
+		act(() => details.click());
+		expect(container.textContent).toContain("读取文件失败");
+	});
+
+	it("切换世界后迟到的失败不会替换新世界的成功结果", async () => {
+		let fail!: (reason: Error) => void;
+		piMocks.wenyouPullQq
+			.mockImplementationOnce(
+				() =>
+					new Promise((_, reject) => {
+						fail = reject;
+					}),
+			)
+			.mockResolvedValueOnce(result);
+		const next = { ...overview, cwd: "/next-world" };
+		piMocks.wenyouGetOverview.mockResolvedValue(next);
+		useWenyouCanvasStore.setState({ cwd: overview.cwd, overview });
+		const actions = useWenyouCanvasStore.getState();
+		const old = actions.pullQqIncremental();
+		await actions.syncActiveCwd(next.cwd);
+		await actions.pullQqIncremental();
+		fail(new Error("旧世界读取失败"));
+		await old;
+		expect(useWenyouCanvasStore.getState().lastPullError).toBeNull();
+		expect(useWenyouCanvasStore.getState().lastPullSummary?.newlyIngested).toBe(3);
+	});
 });
 
 describe("BriefingPanel [sourceId] 出处脚注识别与台账数值明细", () => {
@@ -215,17 +301,22 @@ it("全文脚注按首现编号，行内与结构化出处去重，点击仍传�
 		document.body.appendChild(container);
 		root = createRoot(container);
 		act(() => root!.render(createElement(BriefingPanel)));
-		const notes = [...container.querySelectorAll<HTMLButtonElement>("sup button")];
-		expect(notes.map((button) => button.textContent)).toEqual(["1", "1", "2", "2", "1"]);
+		const progress = container.querySelector('[aria-label="本轮进度"]')!;
+		const notes = [...progress.querySelectorAll<HTMLButtonElement>("button[aria-label^='脚注']")];
+		expect(notes.map((button) => button.textContent)).toEqual(["原话 1", "原话 2"]);
+		expect(progress.querySelector('[role="img"]')?.getAttribute("aria-label")).toContain("待掷骰");
+		expect(progress.textContent).not.toContain("已移师南岸");
+		act(() => notes[1]!.click());
+		expect(open).toHaveBeenCalledWith(second);
+		const expandable = progress.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
+		act(() => expandable.click());
+		expect(progress.textContent).toContain("已移师南岸");
 		const groups = [...container.querySelectorAll("sup")];
-		expect(groups.map((group) => group.textContent)).toEqual(["1", "12", "21"]);
-		expect(groups[1]?.parentElement?.textContent).toMatch(/岸。12$/);
+		expect(groups.map((group) => group.textContent)).toEqual(["1", "1", "21"]);
+		expect(groups[1]?.parentElement?.textContent).toMatch(/岸。1$/);
 		expect(groups[2]?.parentElement?.textContent).toMatch(/息！」21$/);
 		expect(container.textContent).not.toContain(first);
-		expect(container.textContent).toContain("待掷骰");
 		expect(container.querySelector("details:not([open])")?.textContent).toContain("briefing-001");
-		act(() => notes[2]!.click());
-		expect(open).toHaveBeenCalledWith(second);
 	} finally {
 		open.mockRestore();
 	}
