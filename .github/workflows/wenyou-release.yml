@@ -41,7 +41,7 @@ jobs:
   build-macos:
     name: Build & verify macOS (${{ github.event_name == 'workflow_dispatch' && inputs.mac_arch || 'all' }})
     needs: verify-project
-    runs-on: macos-latest
+    runs-on: luxor-macos-26-half
     timeout-minutes: 45
     concurrency:
       group: wenyou-release-build-macos-${{ github.ref }}
