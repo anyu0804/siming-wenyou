@@ -18,6 +18,8 @@ import {
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { zipSync } from "fflate";
+import { makeDocumentReader } from "../src/documents/tool";
 import { describe, expect, it } from "vitest";
 
 const call = (name: string, args: Record<string, unknown>): ToolCall => ({
@@ -27,90 +29,106 @@ const call = (name: string, args: Record<string, unknown>): ToolCall => ({
 	arguments: args,
 });
 describe("SDK 工具参数兼容", () => {
-	it("真实会话执行 read 时转换字符串数值，并分页读取隔离大文件", async () => {
-		const base = resolve("../../.local/tmp/sdk-tool-compat");
-		mkdirSync(base, { recursive: true });
-		const cwd = mkdtempSync(join(base, "run-"));
-		writeFileSync(join(cwd, "large.txt"), Array.from({ length: 5000 }, (_, i) => `line-${i + 1}`).join("\n"));
-		const model: Model<"anthropic-messages"> = {
-			id: "test",
-			name: "test",
-			provider: "anthropic",
-			api: "anthropic-messages",
-			baseUrl: "https://example.invalid",
-			reasoning: false,
-			input: ["text"],
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-			contextWindow: 10000,
-			maxTokens: 100,
-		};
-		const settingsManager = SettingsManager.inMemory({
-			cacheWarming: "off",
-			retry: { enabled: false },
-			compaction: { enabled: false },
-		});
-		const resourceLoader = new DefaultResourceLoader({
-			cwd,
-			agentDir: cwd,
-			settingsManager,
-			noExtensions: true,
-			noSkills: true,
-			noPromptTemplates: true,
-			noThemes: true,
-		});
-		await resourceLoader.reload();
-		const { session } = await createAgentSession({
-			cwd,
-			agentDir: cwd,
-			model,
-			settingsManager,
-			resourceLoader,
-			tools: ["read"],
-			sessionManager: SessionManager.inMemory(cwd),
-			modelRuntime: {
-				getModel: () => model,
-				hasConfiguredAuth: () => true,
-				checkAuth: async () => ({ type: "api_key", key: "test" }),
-			} as unknown as ModelRuntime,
-		});
-		let calls = 0;
-		session.agent.streamFunction = async () => {
-			const result = createAssistantMessageEventStream();
-			const toolUse = calls++ === 0;
-			const message = {
-				role: "assistant" as const,
-				api: model.api,
-				provider: model.provider,
-				model: model.id,
-				timestamp: Date.now(),
-				stopReason: toolUse ? ("toolUse" as const) : ("stop" as const),
-				content: toolUse
-					? [call("read", { path: "large.txt", offset: "3000", limit: "2" })]
-					: [{ type: "text" as const, text: "done" }],
-				usage: {
-					input: 1,
-					output: 1,
-					cacheRead: 0,
-					cacheWrite: 0,
-					totalTokens: 2,
-					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-				},
+	it.each(["large.txt", "长篇 编年 (1).DOCX"])(
+		"真实会话执行 read 时转换字符串数值，并分页读取 %s",
+		async (path) => {
+			const base = resolve("../../.local/tmp/sdk-tool-compat");
+			mkdirSync(base, { recursive: true });
+			const cwd = mkdtempSync(join(base, "run-"));
+			const lines = Array.from({ length: 5000 }, (_, i) => `line-${i + 1}`);
+			writeFileSync(
+				join(cwd, path),
+				path.endsWith(".txt")
+					? lines.join("\n")
+					: zipSync({
+							"word/document.xml": Buffer.from(
+								'<w:document xmlns:w="urn:word"><w:body>' +
+									lines.map((s) => "<w:p><w:r><w:t>" + s + "</w:t></w:r></w:p>").join("") +
+									"</w:body></w:document>",
+							),
+						}),
+			);
+			const model: Model<"anthropic-messages"> = {
+				id: "test",
+				name: "test",
+				provider: "anthropic",
+				api: "anthropic-messages",
+				baseUrl: "https://example.invalid",
+				reasoning: false,
+				input: ["text"],
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+				contextWindow: 10000,
+				maxTokens: 100,
 			};
-			result.push({ type: "done", reason: message.stopReason, message });
-			return result;
-		};
-		try {
-			await session.prompt("read the page");
-			const result = session.messages.find((message) => message.role === "toolResult");
-			expect(result).toMatchObject({ role: "toolResult", isError: false });
-			expect(JSON.stringify(result)).toContain("line-3000");
-			expect(JSON.stringify(result)).toContain("line-3001");
-			expect(JSON.stringify(result)).not.toContain("line-3002");
-		} finally {
-			session.dispose();
-			rmSync(cwd, { recursive: true, force: true });
-		}
-	});
+			const settingsManager = SettingsManager.inMemory({
+				cacheWarming: "off",
+				retry: { enabled: false },
+				compaction: { enabled: false },
+			});
+			const resourceLoader = new DefaultResourceLoader({
+				cwd,
+				agentDir: cwd,
+				settingsManager,
+				noExtensions: true,
+				noSkills: true,
+				noPromptTemplates: true,
+				noThemes: true,
+			});
+			await resourceLoader.reload();
+			const { session } = await createAgentSession({
+				cwd,
+				agentDir: cwd,
+				model,
+				settingsManager,
+				resourceLoader,
+				tools: ["read"],
+				customTools: [makeDocumentReader(cwd, settingsManager, resourceLoader)!],
+				sessionManager: SessionManager.inMemory(cwd),
+				modelRuntime: {
+					getModel: () => model,
+					hasConfiguredAuth: () => true,
+					checkAuth: async () => ({ type: "api_key", key: "test" }),
+				} as unknown as ModelRuntime,
+			});
+			let calls = 0;
+			session.agent.streamFunction = async () => {
+				const result = createAssistantMessageEventStream();
+				const toolUse = calls++ === 0;
+				const message = {
+					role: "assistant" as const,
+					api: model.api,
+					provider: model.provider,
+					model: model.id,
+					timestamp: Date.now(),
+					stopReason: toolUse ? ("toolUse" as const) : ("stop" as const),
+					content: toolUse
+						? [call("read", { path, offset: "3000", limit: "2" })]
+						: [{ type: "text" as const, text: "done" }],
+					usage: {
+						input: 1,
+						output: 1,
+						cacheRead: 0,
+						cacheWrite: 0,
+						totalTokens: 2,
+						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+					},
+				};
+				result.push({ type: "done", reason: message.stopReason, message });
+				return result;
+			};
+			try {
+				await session.prompt("read the page");
+				const result = session.messages.find((message) => message.role === "toolResult");
+				expect(result).toMatchObject({ role: "toolResult", isError: false });
+				expect(JSON.stringify(result)).toContain("line-3000");
+				expect(JSON.stringify(result)).toContain("line-3001");
+				expect(JSON.stringify(result)).not.toContain("line-3002");
+			} finally {
+				session.dispose();
+				rmSync(cwd, { recursive: true, force: true });
+			}
+		},
+	);
 	it("grep 工厂执行相对 glob 并返回上下文", async () => {
 		const base = resolve("../../.local/tmp/sdk-tool-compat");
 		mkdirSync(base, { recursive: true });

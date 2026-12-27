@@ -19,7 +19,11 @@ vi.mock("../../i18n", () => ({
 	},
 }));
 vi.mock("../../api", () => ({
-	getPi: () => ({ showComposerEditMenu: async () => {}, cancelComposerEditMenu: async () => {} }),
+	getPi: () => ({
+		showComposerEditMenu: async () => {},
+		cancelComposerEditMenu: async () => {},
+		getPathForFile: (file: File) => "/fixtures/" + file.name,
+	}),
 }));
 vi.mock("../../environment-api", () => ({ getExecutionApi: () => ({ prompt: fixture.prompt }) }));
 vi.mock("../../hooks/use-session-state", () => ({
@@ -81,6 +85,28 @@ async function status(patch: Partial<ReturnType<typeof useTranscriptStore.getSta
 	);
 }
 const stop = () => container.querySelector('[aria-label="composer.stop"]');
+it("本机文档多选保留文件路径和草稿，不自动发送", async () => {
+	const draft = composerDocumentFromText("核对以下材料");
+	useDraftStore.getState().updateDraft("fixture", () => ({ ...EMPTY_DRAFT, document: draft }));
+	await act(() => root.render(<Composer />));
+	const input = container.querySelector<HTMLInputElement>('input[accept*=".docx"]')!;
+	expect(input.multiple).toBe(true);
+	const files = ["纪事 (1).DOCX", "档案.pdf", "表格.xlsx", "路线图.pptx"].map((name) => new File([], name));
+	expect(input.accept.split(",").sort()).toEqual([".docx", ".pdf", ".pptx", ".xlsx"]);
+	const click = vi.spyOn(input, "click").mockImplementation(() => {});
+	await act(() => container.querySelector<HTMLButtonElement>('[aria-label="composer.addDocument"]')!.click());
+	expect(click).toHaveBeenCalledOnce();
+	Object.defineProperty(input, "files", { configurable: true, value: files });
+	await act(() => {
+		input.dispatchEvent(new Event("change", { bubbles: true }));
+	});
+	const parts = useDraftStore.getState().bySession.fixture!.document.parts;
+	expect(parts[0]).toMatchObject({ type: "text", text: expect.stringContaining("核对以下材料") });
+	expect(parts.filter((p) => p.type === "file").map((p) => p.path)).toEqual(
+		files.map((f) => "/fixtures/" + f.name),
+	);
+	expect(fixture.prompt).not.toHaveBeenCalled();
+});
 it("实际输入框跨工具轮、压缩和重试保持运行按钮，最终结束才恢复；正文编辑宿主不重建", async () => {
 	await act(() => root.render(<Composer />));
 	const editor = getComposerEditor("fixture", EMPTY_DRAFT.document).editor;

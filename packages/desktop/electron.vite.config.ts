@@ -7,11 +7,12 @@ const emptyStub = resolve(__dirname, "src/renderer/src/empty-stub.ts");
 
 export default defineConfig({
 	main: {
-		plugins: [externalizeDepsPlugin({ exclude: ["@percho/backend", "@percho/shared"] })],
+		plugins: [externalizeDepsPlugin({ exclude: ["@percho/backend", "@percho/shared", "@xmldom/xmldom", "fflate", "unpdf"] })],
 		build: {
 			rollupOptions: {
 				input: {
 					index: resolve(__dirname, "src/main/index.ts"),
+					"document-reader-worker": resolve(__dirname, "../backend/src/documents/reader-worker.ts"),
 					"session-media-worker": resolve(__dirname, "../backend/src/session/media-maintenance-worker.ts"),
 					"session-catalog-worker": resolve(__dirname, "../backend/src/session/catalog-worker.ts"),
 					"channels-worker": resolve(__dirname, "../backend/src/tools/channels/worker.ts"),

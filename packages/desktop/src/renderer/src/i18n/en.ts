@@ -388,6 +388,8 @@ export const en: Messages = {
 		modelSwitch: "Switch model",
 		thinkingDepth: "Thinking depth",
 		addImage: "Add image",
+		addDocument: "Add document",
+		documentFormats: "Choose a DOCX, XLSX, PDF, or PPTX document",
 		imageUnsupported:
 			"The current model doesn't support image input — remove the image or switch to a multimodal model",
 		filePathUnavailable: "Can't read this file's path — copy or drag it again from your file manager",

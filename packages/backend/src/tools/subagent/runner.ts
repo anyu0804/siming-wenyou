@@ -17,6 +17,7 @@ import {
 	type ThinkingLevel,
 } from "@percho/shared";
 import { makePermissionGateExtension } from "../../permissions/extension";
+import { makeDocumentReader } from "../../documents/tool";
 import type { PermissionGate, PermissionRequestMeta } from "../../permissions/gate";
 import type { SessionTraces } from "../../session/traces";
 import { makeUiContext } from "../../session/ui-context";
@@ -246,7 +247,8 @@ export async function runSubagent(deps: RunSubagentDeps, input: RunSubagentInput
 		input.agent.tools.filter((name) => name !== "subagent" && !name.startsWith("subagent_")),
 		{ shellPath: childSettings.getShellPath?.() },
 	);
-	const customTools = safeTools.includes("webfetch") ? [makeWebFetchTool()] : [];
+	const customTools: import("@earendil-works/pi-coding-agent").ToolDefinition[] =
+		safeTools.includes("webfetch") ? [makeWebFetchTool()] : [];
 	const policy = { agentDir, deny: input.agent.deny ?? [], permissionMode: input.agent.permissionMode };
 	const resourceLoader = new DefaultResourceLoader({
 		cwd: input.cwd,
@@ -275,6 +277,10 @@ export async function runSubagent(deps: RunSubagentDeps, input: RunSubagentInput
 		],
 	});
 	await resourceLoader.reload();
+	if (safeTools.includes("read")) {
+		const reader = makeDocumentReader(input.cwd, childSettings, resourceLoader);
+		if (reader) customTools.push(reader);
+	}
 
 	const sessionManager = SessionManager.create(input.cwd, sessionDir);
 	const { session } = await createAgentSession({

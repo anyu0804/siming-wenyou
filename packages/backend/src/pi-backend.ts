@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { syncSubscriptions } from "./subscriptions/provider";
+import { makeDocumentReader } from "./documents/tool";
 import { existsSync } from "node:fs";
 import { lstat, mkdtemp, open, readFile, realpath, rm, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -985,9 +986,10 @@ export class PiBackend {
 		preferBuiltin: boolean,
 		getPermissionMode: () => PermissionMode,
 		modeRef: PermissionModeRef,
-		options?: { wenyouLite?: boolean },
+		options?: { wenyouLite?: boolean; documentReader?: ToolDefinition },
 	): ToolDefinition[] {
 		const tools = [...(this.options.customTools ?? [])];
+		if (options?.documentReader && !tools.some((tool) => tool.name === "read")) tools.push(options.documentReader);
 		if (options?.wenyouLite) return tools;
 		const webFetch = this.options.webFetch;
 		if (webFetch !== false) {
@@ -1559,7 +1561,7 @@ export class PiBackend {
 						deps.preferBuiltin,
 						deps.getPermissionMode,
 						deps.modeRef,
-						{ wenyouLite: isWenyouLite },
+						{ wenyouLite: isWenyouLite, documentReader: makeDocumentReader(cwd, settingsManager, resourceLoader) },
 					),
 					sessionManager: SessionManager.create(cwd),
 					settingsManager,
@@ -1700,7 +1702,7 @@ export class PiBackend {
 						deps.preferBuiltin,
 						deps.getPermissionMode,
 						deps.modeRef,
-						{ wenyouLite: isWenyouLite },
+						{ wenyouLite: isWenyouLite, documentReader: makeDocumentReader(cwd, settingsManager, resourceLoader) },
 					),
 				});
 			},

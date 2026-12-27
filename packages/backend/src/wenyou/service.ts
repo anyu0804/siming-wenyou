@@ -1,3 +1,4 @@
+import { isDocument, readDocument } from "../documents/read";
 import { randomUUID } from "node:crypto";
 import { type Dirent, existsSync } from "node:fs";
 import { mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -2090,6 +2091,7 @@ export class WenyouService {
 		if (!targetStat.isFile()) {
 			throw new Error(`目标不是常规文件：${normalized}`);
 		}
+		if (isDocument(realTarget)) return { relPath: normalized, content: await readDocument(realTarget) };
 		const raw = await readFile(realTarget, "utf8");
 		const { body } = parseMarkdownWithFrontmatter(raw);
 		return {

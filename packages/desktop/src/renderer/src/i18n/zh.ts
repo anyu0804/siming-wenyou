@@ -371,6 +371,8 @@ export const zh = {
 		modelSwitch: "切换模型",
 		thinkingDepth: "思考深度",
 		addImage: "添加图片",
+		addDocument: "添加文档",
+		documentFormats: "请选择 DOCX、XLSX、PDF 或 PPTX 文档",
 		imageUnsupported: "当前模型不支持图片输入，请移除图片或切换多模态模型",
 		filePathUnavailable: "无法读取这个文件的路径，请重新从文件管理器复制或拖入",
 		removeImage: "移除图片",

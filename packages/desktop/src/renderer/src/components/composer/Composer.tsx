@@ -28,7 +28,7 @@ import { useSessionsStore } from "../../stores/sessions";
 import { pushToast } from "../../stores/toasts";
 import { selectTranscript, useTranscriptStore } from "../../stores/transcript";
 import { ImagePreviewOverlay } from "../chat/ImagePreview";
-import { ArrowUpIcon, PencilIcon, PlusIcon, StopIcon } from "../icons";
+import { ArrowUpIcon, FileTextIcon, PencilIcon, PlusIcon, StopIcon } from "../icons";
 import { AtMenu } from "./AtMenu";
 import { ComposerEditor, type ComposerEditorHandle } from "./ComposerEditor";
 import { ContextRing } from "./ContextRing";
@@ -149,6 +149,7 @@ export function Composer({ centered = false }: { centered?: boolean }) {
 	const editorRef = useRef<ComposerEditorHandle>(null);
 	const boxRef = useRef<HTMLDivElement>(null);
 	const fileInputRef = useRef<HTMLInputElement>(null);
+	const documentInputRef = useRef<HTMLInputElement>(null);
 
 	const followUpQueue = useTranscriptStore((s) => selectTranscript(s, activeSessionId).followUpQueue);
 	/** 压缩进行中：禁发（SDK 拒绝压缩中的 prompt；提前拦截保住草稿，warn 提示代替报错丢文本） */
@@ -538,6 +539,43 @@ export function Composer({ centered = false }: { centered?: boolean }) {
 						>
 							<PlusIcon size={18} />
 						</button>
+						{environment.kind === "local" && (
+							<>
+								<input
+									key={draftKey}
+									ref={documentInputRef}
+									type="file"
+									accept=".docx,.xlsx,.pdf,.pptx"
+									multiple
+									disabled={readOnly}
+									className="hidden"
+									onChange={(event) => {
+										const files = Array.from(event.currentTarget.files ?? []);
+										event.currentTarget.value = "";
+										if (readOnly || !files.length) return;
+										const docs = files.filter((file) => /\.(docx|xlsx|pdf|pptx)$/i.test(file.name));
+										if (docs.length !== files.length) pushToast("warning", "composer.documentFormats");
+										// 选择时仅插入本机文件引用，正文读取沿用会话工具的权限检查。
+										const { refs, unreadable } = resolveTransferPaths(
+											docs.map((file) => ({ file, directory: false })),
+											getPi().getPathForFile,
+										);
+										if (unreadable) pushToast("warning", "composer.filePathUnavailable");
+										appendAttachments(refs);
+									}}
+								/>
+								<button
+									type="button"
+									className="-ml-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-ink-dim transition-colors hover:bg-hover hover:text-ink disabled:opacity-30 disabled:hover:bg-transparent"
+									aria-label={t("composer.addDocument")}
+									title={t("composer.addDocument")}
+									disabled={readOnly}
+									onClick={() => documentInputRef.current?.click()}
+								>
+									<FileTextIcon size={16} />
+								</button>
+							</>
+						)}
 						<div className={readOnly ? "pointer-events-none opacity-40" : undefined}>
 							<EnvironmentContext.Provider value={environment}>
 								<PermissionPicker />

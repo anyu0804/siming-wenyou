@@ -11,7 +11,7 @@
   <a href="https://github.com/anyu0804/siming-wenyou/releases"><img src="https://img.shields.io/github/v/release/anyu0804/siming-wenyou?style=flat-square" alt="Release"></a>
   <a href="https://github.com/anyu0804/siming-wenyou/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/siming-wenyou/ci.yml?label=CI&style=flat-square" alt="CI"></a>
   <a href="https://github.com/anyu0804/siming-wenyou/actions/workflows/wenyou-release.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/siming-wenyou/wenyou-release.yml?label=Release%20Build&style=flat-square" alt="Release Build"></a>
-  <img src="https://img.shields.io/badge/version-v0.5.7-C83E37?style=flat-square" alt="Version v0.5.7">
+  <img src="https://img.shields.io/badge/version-v0.5.8-C83E37?style=flat-square" alt="Version v0.5.8">
   <img src="https://img.shields.io/badge/node-%3E%3D22.19-339933?logo=nodedotjs&style=flat-square" alt="Node >=22.19">
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue?style=flat-square" alt="Windows | macOS | Linux">
 </p>
@@ -30,6 +30,14 @@ Forty turns in, nobody remembers which policy took effect or which battle report
 Siming keeps each campaign as local files. The setting dossier, the map state and the policy documents all live in one world folder. When you see a key fact, click its source and you're back at the original chat message.
 
 Website (Chinese): <https://anyu0804.cv/>
+
+## 0.5.8 · Read Word, Excel, PDF and PowerPoint files
+
+In a local session, use **Add document** beside the message box to select one or more files. You can also drop files or paste their paths. Selecting files adds references to the draft. After you send the message, Siming uses the existing file permissions to extract text locally and passes the requested content to the selected model.
+
+- Word (DOCX) preserves paragraphs, line breaks, tables and footnotes. Image placeholders include descriptions when available.
+- Excel (XLSX) identifies sheets, rows and cells. PDF and PowerPoint (PPTX) include page or slide numbers.
+- The reader can continue through long documents in sections. Campaign archive lookups also support all four formats. Scans require OCR first. Save older DOC, XLS and PPT files in their modern formats before reading.
 
 ## 0.5.7 · Adjustable subscription context
 

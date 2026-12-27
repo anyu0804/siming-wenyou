@@ -103,7 +103,7 @@ const readMemoryParams = Type.Object({
 	),
 	docPaths: Type.Optional(
 		Type.Array(Type.String(), {
-			description: "可选：按相对路径精准展开指定 01-设定与国力实册/ 或 04-编年史与条约/ 文档正文",
+			description: "可选，按相对路径精读设定或编年史文档，支持 Markdown、DOCX、XLSX、PPTX 和 PDF。长文用 read 按 offset 续读。",
 		}),
 	),
 	includeSettings: Type.Optional(
