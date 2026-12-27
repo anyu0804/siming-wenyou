@@ -11,7 +11,7 @@
   <a href="https://github.com/anyu0804/siming-wenyou/releases"><img src="https://img.shields.io/github/v/release/anyu0804/siming-wenyou?style=flat-square" alt="Release"></a>
   <a href="https://github.com/anyu0804/siming-wenyou/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/siming-wenyou/ci.yml?label=CI&style=flat-square" alt="CI"></a>
   <a href="https://github.com/anyu0804/siming-wenyou/actions/workflows/wenyou-release.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/siming-wenyou/wenyou-release.yml?label=Release%20Build&style=flat-square" alt="Release Build"></a>
-  <img src="https://img.shields.io/badge/version-v0.5.6-C83E37?style=flat-square" alt="Version v0.5.6">
+  <img src="https://img.shields.io/badge/version-v0.5.7-C83E37?style=flat-square" alt="Version v0.5.7">
   <img src="https://img.shields.io/badge/node-%3E%3D22.19-339933?logo=nodedotjs&style=flat-square" alt="Node >=22.19">
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue?style=flat-square" alt="Windows | macOS | Linux">
 </p>
@@ -31,7 +31,7 @@ Siming keeps each campaign as local files. The setting dossier, the map state an
 
 Website (Chinese): <https://anyu0804.cv/>
 
-## 0.5.6 · Adjustable subscription context
+## 0.5.7 · Adjustable subscription context
 
 Under Settings → Models → Local subscriptions, enable a signed-in Codex CLI or Antigravity CLI. Each defaults to 256K (256,000 tokens). Enter a new size in K and save, or restore the default. Actual capacity depends on your account and model.
 
