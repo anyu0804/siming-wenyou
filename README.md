@@ -4,14 +4,14 @@
 <h1 align="center">Siming Wenyou (司命·文游)</h1>
 <p align="center">
   A desktop workbench for grand-strategy text roleplay and alternate-history campaigns.<br>
-  Import group chats, run the map, draft policy documents, and still know what actually happened forty turns later.
+  Trace campaign records back to their sources, import group chats, run the map and draft policy documents.
 </p>
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/anyu0804/siming-wenyou?style=flat-square" alt="License"></a>
   <a href="https://github.com/anyu0804/siming-wenyou/releases"><img src="https://img.shields.io/github/v/release/anyu0804/siming-wenyou?style=flat-square" alt="Release"></a>
   <a href="https://github.com/anyu0804/siming-wenyou/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/siming-wenyou/ci.yml?label=CI&style=flat-square" alt="CI"></a>
   <a href="https://github.com/anyu0804/siming-wenyou/actions/workflows/wenyou-release.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/siming-wenyou/wenyou-release.yml?label=Release%20Build&style=flat-square" alt="Release Build"></a>
-  <img src="https://img.shields.io/badge/version-v0.5.5-C83E37?style=flat-square" alt="Version v0.5.5">
+  <img src="https://img.shields.io/badge/version-v0.5.6-C83E37?style=flat-square" alt="Version v0.5.6">
   <img src="https://img.shields.io/badge/node-%3E%3D22.19-339933?logo=nodedotjs&style=flat-square" alt="Node >=22.19">
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue?style=flat-square" alt="Windows | macOS | Linux">
 </p>
@@ -30,6 +30,12 @@ Forty turns in, nobody remembers which policy took effect or which battle report
 Siming keeps each campaign as local files. The setting dossier, the map state and the policy documents all live in one world folder. When you see a key fact, click its source and you're back at the original chat message.
 
 Website (Chinese): <https://anyu0804.cv/>
+
+## 0.5.6 · Adjustable subscription context
+
+Under Settings → Models → Local subscriptions, enable a signed-in Codex CLI or Antigravity CLI. Each defaults to 256K (256,000 tokens). Enter a new size in K and save, or restore the default. Actual capacity depends on your account and model.
+
+The selected CLI handles sign-in and receives the conversation text and tool results needed for each request. Gemini integration has only been tested with offline fixtures.
 
 ## 0.5.5 · Preview chat messages before starting a world
 

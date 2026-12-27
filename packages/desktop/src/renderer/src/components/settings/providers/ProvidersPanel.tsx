@@ -1,9 +1,11 @@
 import type { ProviderInfo } from "@percho/shared";
 import { useEffect, useState } from "react";
+import { useEnvironment } from "../../../environment-context";
 import { useT } from "../../../i18n";
 import { useSettingsStore } from "../../../stores/settings";
 import { RefreshIcon } from "../../icons";
 import { CustomProviderForm } from "./CustomProviderForm";
+import { LocalSubscriptions } from "./LocalSubscriptions";
 import { LoginDialog } from "./LoginDialog";
 import { IconAction, ProviderRow } from "./ProviderRow";
 import { SubagentPanel } from "./SubagentPanel";
@@ -13,6 +15,7 @@ type ModelSettingsTab = "providers" | "subagents";
 /** 模型配置：Provider 目录/可见性与子代理模型覆盖。 */
 export function ProvidersPanel() {
 	const t = useT();
+	const environment = useEnvironment();
 	const [tab, setTab] = useState<ModelSettingsTab>("providers");
 	const providers = useSettingsStore((s) => s.providers);
 	const loading = useSettingsStore((s) => s.loading);
@@ -48,6 +51,7 @@ export function ProvidersPanel() {
 				<SubagentPanel />
 			) : (
 				<>
+					{environment.kind === "local" && <LocalSubscriptions providers={providers} loading={loading} />}
 					<div className="mb-2 flex items-center justify-between gap-2">
 						<p className="text-ui-11 text-ink-faint">{t("settings.providers.catalogHint")}</p>
 						<IconAction

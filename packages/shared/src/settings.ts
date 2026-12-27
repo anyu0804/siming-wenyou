@@ -164,9 +164,11 @@ export interface CustomProviderInput {
 	id: string;
 	name?: string;
 	baseUrl: string;
-	/** KnownApiId 之一 */
+	/** KnownApiId 之一，本地订阅使用与其 ID 相同的协议名 */
 	api: string;
 	models: CustomProviderModelInput[];
+	/** 仅本地 CLI 订阅使用，单位为 token。模型目录由后端提供，传入的 models 需为空数组。 */
+	subscriptionContextWindow?: number;
 	/** 可选；保存进 auth.json（0600），不写进 models.json */
 	apiKey?: string;
 }

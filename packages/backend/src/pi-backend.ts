@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { syncSubscriptions } from "./subscriptions/provider";
 import { existsSync } from "node:fs";
 import { lstat, mkdtemp, open, readFile, realpath, rm, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -1217,7 +1218,10 @@ export class PiBackend {
 	private async getModelRuntime(): Promise<ModelRuntime> {
 		if (this.modelRuntime) return this.modelRuntime;
 		if (!this.modelPromise) {
-			this.modelPromise = ModelRuntime.create();
+			this.modelPromise = ModelRuntime.create().then(async (runtime) => {
+				await syncSubscriptions(runtime);
+				return runtime;
+			});
 		}
 		this.modelRuntime = await this.modelPromise;
 		return this.modelRuntime;
@@ -2477,6 +2481,13 @@ export class PiBackend {
 					if (part.type === "file") await validateProjectReference(part.path, entry.cwd);
 			if (this.requireWritable(sessionId) !== entry)
 				throw new Error("Session changed while validating the project");
+		}
+		const selected = entry.session.model;
+		if (selected && !entry.session.isStreaming &&
+			(selected.provider === "siming-codex-cli" || selected.provider === "siming-gemini-cli")) {
+			const model = (await this.getModelRuntime()).getModel(selected.provider, selected.id);
+			if (!model) throw new Error("当前订阅已停用或模型不可用，请重新选择模型。");
+			if (model.contextWindow !== selected.contextWindow) await entry.session.setModel(model);
 		}
 		log.info("prompt", sessionId, { text: text.slice(0, 120), images: images?.length ?? 0 });
 		// session.prompt() 非流式路径会 await 整个 run（直到 agent_settled）；渲染端只需要

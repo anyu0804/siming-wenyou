@@ -4,14 +4,14 @@
 <h1 align="center">司命·文游（Siming Wenyou）</h1>
 <p align="center">
   给国策推演和架空文游做的桌面工作台。<br>
-  导入群聊、推演沙盘、起草国策，打到几十回合照样有账可查。
+  全量溯源文游记录，支持群聊导入、沙盘推演和国策起草。
 </p>
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/anyu0804/siming-wenyou?style=flat-square" alt="License"></a>
   <a href="https://github.com/anyu0804/siming-wenyou/releases"><img src="https://img.shields.io/github/v/release/anyu0804/siming-wenyou?style=flat-square" alt="Release"></a>
   <a href="https://github.com/anyu0804/siming-wenyou/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/siming-wenyou/ci.yml?label=CI&style=flat-square" alt="CI"></a>
   <a href="https://github.com/anyu0804/siming-wenyou/actions/workflows/wenyou-release.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/siming-wenyou/wenyou-release.yml?label=Release%20Build&style=flat-square" alt="Release Build"></a>
-  <img src="https://img.shields.io/badge/version-v0.5.5-C83E37?style=flat-square" alt="Version v0.5.5">
+  <img src="https://img.shields.io/badge/version-v0.5.6-C83E37?style=flat-square" alt="Version v0.5.6">
   <img src="https://img.shields.io/badge/node-%3E%3D22.19-339933?logo=nodedotjs&style=flat-square" alt="Node >=22.19">
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue?style=flat-square" alt="Windows | macOS | Linux">
 </p>
@@ -30,6 +30,12 @@
 司命把每局推演的记录存成本地文件。设定实册、沙盘态势和国策文书共用同一个世界目录。看到关键史实，点出处就能回到群聊原文。
 
 官网：<https://anyu0804.cv/>
+
+## 0.5.6 · 全量溯源文游记录
+
+在「设置 → 模型 → 本机订阅」中，可分别启用已登录的 Codex CLI 和 Antigravity CLI。两者各自默认使用 256K 上下文（256,000 tokens）。输入新的 K 值后保存，也可以恢复默认。实际容量受模型和账号限制。
+
+订阅模式支持文字和司命工具。使用时，司命会将本轮所需的对话和工具结果交给对应的官方 CLI。登录由 CLI 管理。Gemini 接口仅做过离线验证。
 
 ## 0.5.5 · 拖入群聊记录，开局前先看消息
 

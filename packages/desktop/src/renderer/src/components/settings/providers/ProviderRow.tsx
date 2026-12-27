@@ -9,6 +9,7 @@ import { Switch } from "../../ui/Switch";
 import { Tooltip } from "../../ui/Tooltip";
 import { BuiltinProviderEditForm } from "./BuiltinProviderEditForm";
 import { CustomProviderEditForm } from "./CustomProviderForm";
+import { isLocalSubscription } from "./LocalSubscriptions";
 
 const EMPTY_MODEL_PREFS: ModelPrefs = { hiddenModels: {}, subagentModels: {} };
 
@@ -79,6 +80,7 @@ export function ProviderRow({ provider }: { provider: ProviderInfo }) {
 		provider.custom && (!provider.overridesBuiltin || (provider.customModels?.length ?? 0) > 0);
 	const [editing, setEditing] = useState(false);
 	const [modelsOpen, setModelsOpen] = useState(false);
+	const subscription = isLocalSubscription(provider);
 
 	return (
 		<li className={`rounded-xl border-[0.5px] border-border bg-surface p-3 ${editing ? "col-span-2" : ""}`}>
@@ -153,59 +155,61 @@ export function ProviderRow({ provider }: { provider: ProviderInfo }) {
 					→ {provider.baseUrl}
 				</p>
 			)}
-			<div className="mt-2 flex items-center gap-0.5">
-				{provider.configured && (
-					<IconAction
-						label={t("settings.providers.test")}
-						disabled={testResult === "testing"}
-						onClick={() => void test(provider.id)}
-					>
-						{testResult === "testing" ? (
-							<span className="h-3 w-3 animate-spin rounded-full border-[1.5px] border-current border-t-transparent" />
-						) : (
-							<TestIcon />
-						)}
-					</IconAction>
-				)}
-				{/* 仅真 OAuth 订阅服务商或云平台多步交互鉴权展示登录按钮；DeepSeek 等纯 API Key 服务商直接走右侧编辑填 Key */}
-				{!provider.custom &&
-					(provider.oauth || (provider.apiKeyLogin && INTERACTIVE_CLOUD_LOGIN_IDS.has(provider.id))) && (
+			{!subscription && (
+				<div className="mt-2 flex items-center gap-0.5">
+					{provider.configured && (
 						<IconAction
-							label={
-								provider.oauth
-									? (provider.oauth.loginLabel ?? t("settings.providers.login"))
-									: t("settings.providers.loginApiKey")
-							}
-							disabled={loginActive || environment.kind === "ssh"}
-							onClick={() => void startLogin(provider)}
+							label={t("settings.providers.test")}
+							disabled={testResult === "testing"}
+							onClick={() => void test(provider.id)}
 						>
-							<LoginIcon />
+							{testResult === "testing" ? (
+								<span className="h-3 w-3 animate-spin rounded-full border-[1.5px] border-current border-t-transparent" />
+							) : (
+								<TestIcon />
+							)}
 						</IconAction>
 					)}
-				<IconAction
-					label={fullEdit ? t("settings.providers.editCustom") : t("settings.providers.builtinEdit")}
-					onClick={() => setEditing((v) => !v)}
-				>
-					<EditIcon />
-				</IconAction>
-				{provider.custom ? (
-					<IconAction label={t("common.delete")} danger onClick={() => void removeCustom(provider.id)}>
-						<TrashIcon />
+					{/* 仅真 OAuth 订阅服务商或云平台多步交互鉴权展示登录按钮；DeepSeek 等纯 API Key 服务商直接走右侧编辑填 Key */}
+					{!provider.custom &&
+						(provider.oauth || (provider.apiKeyLogin && INTERACTIVE_CLOUD_LOGIN_IDS.has(provider.id))) && (
+							<IconAction
+								label={
+									provider.oauth
+										? (provider.oauth.loginLabel ?? t("settings.providers.login"))
+										: t("settings.providers.loginApiKey")
+								}
+								disabled={loginActive || environment.kind === "ssh"}
+								onClick={() => void startLogin(provider)}
+							>
+								<LoginIcon />
+							</IconAction>
+						)}
+					<IconAction
+						label={fullEdit ? t("settings.providers.editCustom") : t("settings.providers.builtinEdit")}
+						onClick={() => setEditing((v) => !v)}
+					>
+						<EditIcon />
 					</IconAction>
-				) : (
-					provider.configured &&
-					provider.authSource === "stored" && (
-						<IconAction
-							label={t("settings.providers.removeCredential")}
-							danger
-							onClick={() => void removeCredential(provider.id)}
-						>
+					{provider.custom ? (
+						<IconAction label={t("common.delete")} danger onClick={() => void removeCustom(provider.id)}>
 							<TrashIcon />
 						</IconAction>
-					)
-				)}
-			</div>
-			{testResult && testResult !== "testing" && (
+					) : (
+						provider.configured &&
+						provider.authSource === "stored" && (
+							<IconAction
+								label={t("settings.providers.removeCredential")}
+								danger
+								onClick={() => void removeCredential(provider.id)}
+							>
+								<TrashIcon />
+							</IconAction>
+						)
+					)}
+				</div>
+			)}
+			{!subscription && testResult && testResult !== "testing" && (
 				<p
 					className={`mt-1.5 rounded-lg px-2.5 py-1.5 text-ui-11 ${
 						testResult.ok ? "bg-emerald-50 text-emerald-600" : "bg-red-50 text-red-600"
@@ -242,7 +246,7 @@ export function ProviderRow({ provider }: { provider: ProviderInfo }) {
 					</ul>
 				</div>
 			)}
-			{editing && (
+			{!subscription && editing && (
 				<div className="mt-2">
 					{fullEdit ? (
 						<CustomProviderEditForm provider={provider} onDone={() => setEditing(false)} />

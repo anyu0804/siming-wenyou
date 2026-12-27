@@ -19,7 +19,7 @@ export const zh = {
 	},
 	emptyState: {
 		brand: "司命",
-		slogan: "打到几十回合，照样有账可查。",
+		slogan: "全量溯源文游记录",
 		seal: "推演",
 		adviser: "参谋",
 		awaiting: "待裁定",

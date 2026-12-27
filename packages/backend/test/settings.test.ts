@@ -32,7 +32,99 @@ vi.mock("@earendil-works/pi-coding-agent", () => ({
 	getAgentDir: () => "/agent",
 }));
 
+vi.mock("../src/subscriptions/provider", () => ({
+	subscriptionEntry: (id: string, contextWindow: number) => ({
+		name: "本地订阅",
+		api: id,
+		baseUrl: id === "siming-codex-cli" ? "local://codex-cli" : "local://antigravity-cli",
+		apiKey: "local-cli-no-api-key",
+		models: [{ id: "example", name: "测试模型", contextWindow }],
+	}),
+	syncSubscriptions: vi.fn(async () => {}),
+}));
+
 import { SettingsService } from "../src/settings/settings";
+import { syncSubscriptions } from "../src/subscriptions/provider";
+
+describe("SettingsService 本地订阅", () => {
+	const codex = {
+		id: "siming-codex-cli",
+		api: "siming-codex-cli",
+		baseUrl: "local://codex-cli",
+		subscriptionContextWindow: 256000,
+		models: [],
+	};
+	const gemini = {
+		...codex,
+		id: "siming-gemini-cli",
+		api: "siming-gemini-cli",
+		baseUrl: "local://antigravity-cli",
+	};
+
+	beforeEach(() => {
+		files.clear();
+		vi.mocked(syncSubscriptions).mockClear();
+	});
+
+	it.each([
+		[codex, 872000],
+		[gemini, 1000000],
+	] as const)("本地添加、调窗和删除均保留其他模型数据，不读取或写入登录信息（%s）", async (input, max) => {
+		const runtime = { refresh: vi.fn().mockResolvedValue({ aborted: false }) } as unknown as ModelRuntime;
+		const service = new SettingsService(async () => runtime);
+		await service.addCustomProvider(input);
+		expect(syncSubscriptions).toHaveBeenCalledWith(runtime, input.id, 256000);
+		const original = JSON.parse(files.get(MODELS_FILE) ?? "{}");
+		const entry = original.providers[input.id];
+		entry.name = "自定名称";
+		entry.models.push({ id: "extra", name: "旧模型", maxTokens: 8192, contextWindow: 128000 });
+		entry.modelOverrides = { example: { contextWindow: 64000, reasoning: true }, extra: { maxTokens: 8192 } };
+		original.providers.other = { name: "其他配置" };
+		files.set(MODELS_FILE, JSON.stringify(original));
+		await service.updateCustomProvider({ ...input, subscriptionContextWindow: max });
+		expect(syncSubscriptions).toHaveBeenLastCalledWith(runtime, input.id, max);
+		const saved = JSON.parse(files.get(MODELS_FILE) ?? "{}").providers[input.id];
+		expect(saved).toMatchObject({
+			name: "自定名称",
+			models: [
+				{ id: "example", name: "测试模型", contextWindow: max },
+				{ id: "extra", name: "旧模型", maxTokens: 8192, contextWindow: max },
+			],
+			modelOverrides: { example: { contextWindow: max, reasoning: true }, extra: { maxTokens: 8192 } },
+		});
+		await service.removeCustomProvider(input.id);
+		expect(syncSubscriptions).toHaveBeenLastCalledWith(runtime, input.id, null);
+		expect(JSON.parse(files.get(MODELS_FILE) ?? "{}").providers).toEqual({ other: { name: "其他配置" } });
+		expect(files.has(AUTH_FILE)).toBe(false);
+		expect(runtime.refresh).toHaveBeenCalledTimes(3);
+		expect(runtime.refresh).toHaveBeenCalledWith({ allowNetwork: false });
+	});
+
+	it("拒绝不合法的订阅参数，不代发测试请求，遇到同名服务商保留原配置", async () => {
+		const getRuntime = vi.fn<() => Promise<ModelRuntime>>();
+		const service = new SettingsService(getRuntime);
+		for (const input of [
+			{ ...codex, apiKey: "invalid" },
+			{ ...codex, models: [{ id: "injected" }] },
+			{ ...codex, api: "openai-responses" },
+			{ ...gemini, baseUrl: "https://example.invalid" },
+			{ ...codex, subscriptionContextWindow: 32000.5 },
+			{ ...codex, subscriptionContextWindow: 872001 },
+			{ ...gemini, subscriptionContextWindow: 31999 },
+			{ ...gemini, subscriptionContextWindow: 1000001 },
+		])
+			await expect(service.addCustomProvider(input)).rejects.toThrow();
+		expect(files.size).toBe(0);
+		const original = JSON.stringify({ providers: { [codex.id]: { api: "other" } } });
+		files.set(MODELS_FILE, original);
+		await expect(service.addCustomProvider(codex)).rejects.toThrow(/同名/);
+		await expect(service.updateCustomProvider(codex)).rejects.toThrow(/同名/);
+		expect(files.get(MODELS_FILE)).toBe(original);
+		for (const { id } of [codex, gemini]) expect((await service.testProvider(id)).ok).toBe(false);
+		expect(getRuntime).not.toHaveBeenCalled();
+		expect(syncSubscriptions).not.toHaveBeenCalled();
+	});
+});
 
 describe("SettingsService provider mutations", () => {
 	beforeEach(() => files.clear());

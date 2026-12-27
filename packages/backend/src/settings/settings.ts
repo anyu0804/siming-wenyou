@@ -14,6 +14,7 @@ import type {
 	UpstreamModelsResult,
 } from "@percho/shared";
 import { JsonStore } from "../json-store";
+import { subscriptionEntry, syncSubscriptions } from "../subscriptions/provider";
 import {
 	BASE_URL_PROBE_TIMEOUT_MS,
 	buildMetaIndex,
@@ -108,6 +109,29 @@ const MANAGED_PROVIDER_FIELDS = ["name", "baseUrl", "api", "models"] as const;
 
 type JsonObject = Record<string, unknown>;
 
+function isSubscriptionId(id: string | undefined) {
+	return id === "siming-codex-cli" || id === "siming-gemini-cli";
+}
+
+function isSubscriptionInput(id: string, input: CustomProviderInput): boolean {
+	return (
+		isSubscriptionId(id) ||
+		isSubscriptionId(input.api.trim()) ||
+		input.subscriptionContextWindow !== undefined
+	);
+}
+
+function assertSubscriptionEntry(entry: unknown, expected: JsonObject): asserts entry is JsonObject {
+	if (
+		!isRecord(entry) ||
+		entry.api !== expected.api ||
+		entry.baseUrl !== expected.baseUrl ||
+		entry.apiKey !== expected.apiKey
+	) {
+		throw new Error("已有同名服务商与本地订阅配置不符，已保留原配置。");
+	}
+}
+
 /** 联网刷新模型目录的整体超时（SDK fetchWithRetry 默认无超时，网络不可达时会一直挂） */
 const NETWORK_REFRESH_TIMEOUT_MS = 15_000;
 
@@ -166,10 +190,11 @@ export class SettingsService {
 		return id in customs || (!!legacyId && legacyId in customs);
 	}
 
-	private async refreshLocalModels(): Promise<void> {
+	private async refreshLocalModels(subscription?: { id: string; window: number | null }): Promise<void> {
 		const runtime = await this.getRuntime();
 		// Mutations are already durable; network catalog freshness must never block their IPC response.
 		await runtime.refresh({ allowNetwork: false });
+		if (subscription) await syncSubscriptions(runtime, subscription.id, subscription.window);
 	}
 
 	/** 从 models.json 原文提取 per-model 元数据（保留「未设置」状态，编辑表单预填用） */
@@ -283,6 +308,7 @@ export class SettingsService {
 
 	/** 保存 API key 到 auth.json（chmod 0600），立即生效 */
 	async saveApiKey(providerId: string, key: string): Promise<void> {
+		if (isSubscriptionId(providerId)) throw new Error("本地订阅不接受 API Key。");
 		const trimmed = key.trim();
 		if (!trimmed) throw new Error("API key 不能为空");
 		await jsonStoreFor(this.authPath, 0o600).update((auth) => {
@@ -304,6 +330,8 @@ export class SettingsService {
 	 * 表单留空即跟随 SDK 默认（128k / 16k / 仅文本）。
 	 */
 	async listUpstreamModels(input: UpstreamModelsInput): Promise<UpstreamModelsResult> {
+		if (isSubscriptionId(input.providerId) || isSubscriptionId(input.api.trim()))
+			throw new Error("本地订阅使用专用模型目录。");
 		const customs = await this.readCustomProviders();
 		const entry = input.providerId ? (customs[input.providerId] as JsonObject | undefined) : undefined;
 		const stored = (field: "baseUrl" | "api"): string =>
@@ -412,12 +440,62 @@ export class SettingsService {
 		}
 	}
 
+	/** CLI 订阅只保存本地模型目录和窗口，登录由各自的 CLI 管理。 */
+	private async saveSubscription(
+		id: string,
+		input: CustomProviderInput,
+		mode: "add" | "update",
+	): Promise<void> {
+		if (!isSubscriptionId(id) || input.api !== id) throw new Error("本地订阅的 ID 与协议不匹配。");
+		const window = input.subscriptionContextWindow;
+		const max = id === "siming-codex-cli" ? 872000 : 1000000;
+		if (typeof window !== "number" || !Number.isSafeInteger(window) || window < 32000 || window > max)
+			throw new Error(`上下文窗口须为 32000 至 ${max} 之间的整数。`);
+		if (input.apiKey !== undefined || !Array.isArray(input.models) || input.models.length !== 0)
+			throw new Error("本地订阅不接受 API Key 或自定义模型列表。");
+		const entry = subscriptionEntry(id, window);
+		if (input.baseUrl !== entry.baseUrl) throw new Error("本地订阅地址与协议不匹配。");
+
+		await jsonStoreFor(this.modelsJsonPath).update((draft) => {
+			const providers = (draft.providers ??= {});
+			if (!isRecord(providers)) throw new Error("模型配置的 providers 格式错误。");
+			if (mode === "add") {
+				if (Object.hasOwn(providers, id)) throw new Error("已有同名服务商，请编辑现有配置。");
+				providers[id] = entry;
+				return;
+			}
+			const current = providers[id];
+			if (!current) throw new Error("本地订阅不存在，请先添加。");
+			assertSubscriptionEntry(current, entry);
+			if (!Array.isArray(current.models) || !current.models.length)
+				throw new Error("本地订阅模型目录为空，已保留原配置。");
+			for (const model of current.models) {
+				if (
+					!isRecord(model) ||
+					typeof model.id !== "string" ||
+					(model.api !== undefined && model.api !== id) ||
+					(model.baseUrl !== undefined && model.baseUrl !== entry.baseUrl)
+				)
+					throw new Error("本地订阅模型配置不匹配，已保留原配置。");
+				model.contextWindow = window;
+			}
+			// SDK 在目录刷新后会再应用 modelOverrides，已有的窗口覆盖值也须同步。
+			if (isRecord(current.modelOverrides)) {
+				for (const override of Object.values(current.modelOverrides)) {
+					if (isRecord(override) && Object.hasOwn(override, "contextWindow")) override.contextWindow = window;
+				}
+			}
+		});
+		await this.refreshLocalModels({ id, window });
+	}
+
 	/** 写 models.json 自定义 provider；可选把 key 存进 auth.json */
 	async addCustomProvider(input: CustomProviderInput): Promise<void> {
 		const id = input.id.trim();
 		if (!id) throw new Error("Provider ID 不能为空");
 		if (!/^[a-z0-9][a-z0-9-_]*$/i.test(id)) throw new Error("Provider ID 只能包含字母、数字、-、_");
 		assertNotLegacyProviderId(id);
+		if (isSubscriptionInput(id, input)) return this.saveSubscription(id, input, "add");
 
 		this.assertModelsMeaningful(
 			id,
@@ -452,6 +530,7 @@ export class SettingsService {
 		const id = input.id.trim();
 		if (!id) throw new Error("Provider ID 不能为空");
 		assertNotLegacyProviderId(id);
+		if (isSubscriptionInput(id, input)) return this.saveSubscription(id, input, "update");
 
 		this.assertModelsMeaningful(
 			id,
@@ -532,10 +611,13 @@ export class SettingsService {
 		const legacyId = LEGACY_PROVIDER_IDS[providerId];
 		await jsonStoreFor(this.modelsJsonPath).update((draft) => {
 			const p = (draft.providers as JsonObject | undefined) ?? {};
+			if (isSubscriptionId(providerId) && Object.hasOwn(p, providerId))
+				assertSubscriptionEntry(p[providerId], subscriptionEntry(providerId, 256000));
 			delete p[providerId];
 			if (legacyId) delete p[legacyId]; // 旧 id 条目一并清掉，不留孤儿
 			draft.providers = p;
 		});
+		if (isSubscriptionId(providerId)) return this.refreshLocalModels({ id: providerId, window: null });
 		const auth = await readJsonFile(this.authPath);
 		if (providerId in auth) {
 			await jsonStoreFor(this.authPath, 0o600).update((draft) => {
@@ -547,6 +629,7 @@ export class SettingsService {
 
 	/** 真实发一个最小请求验证凭证可用 */
 	async testProvider(providerId: string, modelId?: string): Promise<ProviderTestResult> {
+		if (isSubscriptionId(providerId)) return { ok: false, error: "本地订阅不发送测试请求，请在对话中使用。" };
 		const runtime = await this.getRuntime();
 		const status = runtime.getProviderAuthStatus(providerId);
 		if (!status.configured) {
