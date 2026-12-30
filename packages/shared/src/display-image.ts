@@ -1,4 +1,8 @@
-import type { ImageInput } from "./session";
+/** 随消息附带的图片（pi ImageContent；data 为纯 base64，不含 data URL 前缀） */
+export interface ImageInput {
+	data: string;
+	mimeType: string;
+}
 
 /** 仅用于展示；绝不能作为模型输入或排队载荷。环境由消费者的可信上下文绑定。 */
 export interface ReferenceImage {

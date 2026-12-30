@@ -5,6 +5,7 @@ import { ExpandArrowIcon } from "../icons";
 import { DeferredDetails } from "../ui/DeferredDetails";
 import { SelectableText } from "../ui/SelectableText";
 import { displayName } from "./tool-label";
+import { WenyouToolCard } from "./WenyouToolCard";
 
 export { displayName } from "./tool-label";
 
@@ -104,8 +105,15 @@ export function summarizeArgs(args: string): string {
 	return trimmed.length < args.length ? `${trimmed}…` : trimmed;
 }
 
-/** 工具调用行：无边框、默认折叠；折叠态 = 工具名 + 执行对象（单行渐变截断），展开显示完整参数与结果 */
+/** 工具调用行：文游工具走宣纸去工程化卡片；其余工具沿用无边框折叠行 */
 export const ToolCallCard = memo(function ToolCallCard({ tool }: { tool: UIToolCall }) {
+	if (tool.name.startsWith("wenyou_")) {
+		return <WenyouToolCard tool={tool} />;
+	}
+	return <GenericToolCallCard tool={tool} />;
+});
+
+const GenericToolCallCard = memo(function GenericToolCallCard({ tool }: { tool: UIToolCall }) {
 	const t = useT();
 	const name = displayName(tool.name, t);
 	const summary = useMemo(() => summarizeArgs(tool.args), [tool.args]);

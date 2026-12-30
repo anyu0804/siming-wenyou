@@ -17,15 +17,20 @@ import {
 	WENYOU_CANVAS_MIN_WIDTH,
 } from "../../stores/wenyou-canvas";
 import { SearchIcon } from "../icons";
-import { AtlasComparePanel } from "./AtlasComparePanel";
 import { BriefingPanel } from "./BriefingPanel";
+import { LazyPanel, LazyPanelErrorBoundary } from "./LazyPanelErrorBoundary";
 import { PendingRulingsDrawer } from "./PendingRulingsDrawer";
 import { PolicyDeskPanel } from "./PolicyDeskPanel";
-import { ProposalsExportPanel } from "./ProposalsExportPanel";
 import { SourceContextDrawer } from "./SourceContextDrawer";
-import { WenyouSearchPanel } from "./WenyouSearchPanel";
 import { isRemoteCwd, unwrapCwdPath } from "./wenyou-helpers";
 import { bootstrapCampaignWorld } from "./world-bootstrap";
+
+const loadAtlas = () =>
+	import("./AtlasComparePanel").then((module) => ({ default: module.AtlasComparePanel }));
+const loadArchive = () =>
+	import("./ProposalsExportPanel").then((module) => ({ default: module.ProposalsExportPanel }));
+const loadSearch = () =>
+	import("./WenyouSearchPanel").then((module) => ({ default: module.WenyouSearchPanel }));
 
 const TABS: Array<{ id: WenyouCanvasTab; label: string; short: string }> = [
 	{ id: "briefing", label: "局势书", short: "局势" },
@@ -512,15 +517,20 @@ export function WenyouCanvas({ headerHost = null }: { headerHost?: HTMLElement |
 					<div className="flex h-full items-center justify-center text-ui-15 text-ink-dim">
 						正在读取文游工作区…
 					</div>
-				) : searchModeOpen ? (
-					<WenyouSearchPanel />
+				) : !searchModeOpen && activeTab === "briefing" ? (
+					<BriefingPanel />
+				) : !searchModeOpen && activeTab === "policy-desk" ? (
+					<PolicyDeskPanel />
 				) : (
-					<>
-						{activeTab === "briefing" && <BriefingPanel />}
-						{activeTab === "policy-desk" && <PolicyDeskPanel />}
-						{activeTab === "atlas-compare" && <AtlasComparePanel />}
-						{activeTab === "archive-export" && <ProposalsExportPanel />}
-					</>
+					<LazyPanelErrorBoundary
+						key={searchModeOpen ? "search" : activeTab}
+						onDismiss={searchModeOpen ? closeSearch : () => setActiveTab("briefing")}
+					>
+						<LazyPanel
+							load={searchModeOpen ? loadSearch : activeTab === "atlas-compare" ? loadAtlas : loadArchive}
+							panelProps={{}}
+						/>
+					</LazyPanelErrorBoundary>
 				)}
 				{/* 待裁定信箱（z-10）压在主体之上，原文核查抽屉（z-20）稳叠其上 */}
 				<PendingRulingsDrawer />

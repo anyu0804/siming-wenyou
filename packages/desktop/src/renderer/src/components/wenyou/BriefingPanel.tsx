@@ -73,21 +73,21 @@ function ProgressRow({ item, note }: ReturnType<typeof annotateBriefing>["progre
 	const statusLabel = item.status === "pending_roll" ? "待裁定 · 待掷骰" : status.label;
 	const stateColor =
 		item.status === "settled"
-			? "bg-accent text-on-accent border-accent"
+			? "bg-accent text-on-accent border-accent shadow-[0_1px_2px_color-mix(in_srgb,var(--color-accent)_28%,transparent)]"
 			: item.status === "pending_roll"
-				? "border-border-strong"
-				: "border-accent text-accent";
+				? "border-warn/65 bg-warn/10"
+				: "border-accent/80 bg-surface text-accent";
 	return (
-		<li className="relative pb-3 pl-9 last:pb-0 not-last:before:absolute not-last:before:top-7 not-last:before:bottom-[-0.75rem] not-last:before:left-2.5 not-last:before:w-px not-last:before:bg-border">
+		<li className="relative pb-3.5 pl-8 last:pb-0 not-last:before:absolute not-last:before:top-6 not-last:before:bottom-[-0.75rem] not-last:before:left-[8.5px] not-last:before:w-px not-last:before:bg-border">
 			<span
 				role="img"
 				aria-label={statusLabel}
 				title={statusLabel}
-				className={`absolute top-2 left-0 flex size-5 items-center justify-center overflow-hidden rounded-full border-2 ${stateColor}`}
+				className={`absolute top-[9px] left-0 flex size-[18px] items-center justify-center overflow-hidden rounded-full border-[1.75px] transition-colors ${stateColor}`}
 			>
-				{item.status === "settled" && <CheckIcon size={13} />}
+				{item.status === "settled" && <CheckIcon size={11} />}
 				{item.status === "in_progress" && <span className="absolute inset-y-0 left-0 w-1/2 bg-accent" />}
-				{item.status === "blocked" && <span className="h-0.5 w-2.5 bg-accent" />}
+				{item.status === "blocked" && <span className="h-0.5 w-2 bg-accent" />}
 			</span>
 			<div className="flex min-h-9 flex-wrap items-center justify-between gap-x-4">
 				<SourceHoverTrigger
@@ -96,10 +96,13 @@ function ProgressRow({ item, note }: ReturnType<typeof annotateBriefing>["progre
 					highlightQuote={item.detail}
 					expanded={expanded}
 					onClick={() => setExpanded(!expanded)}
-					className="flex min-h-9 min-w-0 items-center gap-2 text-left text-ui-15 font-semibold text-ink hover:text-accent"
+					className="flex min-h-9 min-w-0 items-center gap-2 text-left text-ui-15 font-semibold text-ink transition-colors hover:text-accent"
 				>
 					<span className="break-words">{note.heading}</span>
-					<ChevronRightIcon size={17} className={`shrink-0 text-ink-dim ${expanded ? "rotate-90" : ""}`} />
+					<ChevronRightIcon
+						size={16}
+						className={`shrink-0 text-ink-faint transition-transform duration-150 ${expanded ? "rotate-90 text-accent" : ""}`}
+					/>
 				</SourceHoverTrigger>
 				<div className="ml-auto flex max-w-full flex-wrap items-center gap-1">
 					{note.ids.length ? (
@@ -108,7 +111,7 @@ function ProgressRow({ item, note }: ReturnType<typeof annotateBriefing>["progre
 						<SourceHoverTrigger
 							fallbackQuery={keyword}
 							onClick={() => openSearch(keyword)}
-							className="rounded-md px-1.5 py-1 text-ui-15 text-accent hover:bg-accent/10"
+							className="rounded-md px-2 py-1 text-ui-15 text-accent transition-colors hover:bg-accent/10"
 						>
 							查原话
 						</SourceHoverTrigger>
@@ -117,7 +120,9 @@ function ProgressRow({ item, note }: ReturnType<typeof annotateBriefing>["progre
 			</div>
 			{expanded && (
 				<SourceHoverTrigger sourceIds={note.ids} fallbackQuery={keyword} highlightQuote={item.detail}>
-					<p className="py-2 whitespace-pre-wrap">{note.body}</p>
+					<p className="mt-1 rounded-xl bg-canvas/75 px-3.5 py-2.5 whitespace-pre-wrap text-ink-2">
+						{note.body}
+					</p>
 				</SourceHoverTrigger>
 			)}
 		</li>
@@ -203,47 +208,52 @@ export function BriefingPanel() {
 	return (
 		<div className="flex h-full min-h-0 flex-col">
 			<div className="wy-toolbar flex-wrap">
+				<div className="wy-segmented">
+					<button
+						className="wy-btn"
+						type="button"
+						aria-pressed={subView === "briefing"}
+						onClick={() => setSubView("briefing")}
+					>
+						局势书
+					</button>
+					<button
+						className="wy-btn"
+						type="button"
+						aria-pressed={subView === "ledger"}
+						onClick={() => setSubView("ledger")}
+					>
+						滚动台账
+					</button>
+				</div>
 				<button
-					className="wy-btn"
 					type="button"
-					aria-pressed={subView === "briefing"}
-					onClick={() => setSubView("briefing")}
-				>
-					局势书
-				</button>
-				<button
-					className="wy-btn"
-					type="button"
-					aria-pressed={subView === "ledger"}
-					onClick={() => setSubView("ledger")}
-				>
-					滚动台账
-				</button>
-				<button
-					type="button"
-					className="ml-auto flex max-w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-lg px-2 py-1.5 text-ui-15 text-ink-2 hover:bg-hover aria-expanded:bg-hover @max-[48rem]/canvas:order-last @max-[48rem]/canvas:w-full"
+					className="wy-meta-pill ml-auto max-w-full flex-wrap text-ui-13 @max-[48rem]/canvas:order-last @max-[48rem]/canvas:w-full @max-[48rem]/canvas:justify-between @max-[48rem]/canvas:rounded-xl"
 					aria-expanded={showGroups}
 					aria-label="群聊同步详情"
 					title={pullIssue}
 					onClick={() => setShowGroups(!showGroups)}
 				>
-					<span className="inline-flex items-center gap-1">
+					<span className="inline-flex items-center gap-1 font-medium text-ink">
 						{cursors.length || boundGroupCount ? `${cursors.length || boundGroupCount} 群` : "群聊"}
-						<ChevronRightIcon size={15} className={showGroups ? "-rotate-90" : "rotate-90"} />
+						<ChevronRightIcon
+							size={14}
+							className={`text-ink-faint transition-transform ${showGroups ? "-rotate-90" : "rotate-90"}`}
+						/>
 					</span>
 					<span className={unreported ? "font-medium text-warn" : "text-ink-dim"} title="尚未写入局势书">
 						未报 <span className="tabular-nums">{unreported ?? "—"}</span>
 					</span>
-					<span className="tabular-nums">上次新增 {lastPullSummary?.newlyIngested ?? "—"}</span>
+					<span className="text-ink-dim tabular-nums">上次新增 {lastPullSummary?.newlyIngested ?? "—"}</span>
 					<span aria-live="polite" aria-atomic="true">
 						{pullIssue ? (
 							<span className={`flex items-center gap-1 ${lastPullError ? "text-err" : "text-warn"}`}>
-								<WarningIcon size={16} />
+								<WarningIcon size={15} />
 								{lastPullError ? "同步失败" : "QQ 同步异常"}
 							</span>
 						) : lastPullSummary ? (
 							<span className="flex items-center gap-1 text-ok">
-								<CheckIcon size={16} />
+								<CheckIcon size={15} />
 								同步成功
 							</span>
 						) : null}
@@ -294,11 +304,11 @@ export function BriefingPanel() {
 
 			<div
 				key={subView === "briefing" ? currentBriefing?.id : "ledger"}
-				className="min-h-0 flex-1 overflow-y-auto px-4 py-4"
+				className="min-h-0 flex-1 overflow-y-auto px-5 py-5"
 			>
 				{subView === "briefing" ? (
 					currentBriefing && notes ? (
-						<article className="wy-card mx-auto max-w-[62rem] space-y-5 break-words px-[clamp(1rem,4%,3rem)] py-7 text-pretty text-ui-15 leading-[1.75] text-ink-2 select-text">
+						<article className="wy-card mx-auto max-w-[58rem] space-y-6 break-words px-[clamp(1.25rem,4.5%,3.25rem)] py-8 text-pretty text-ui-15 leading-[1.8] text-ink-2 select-text">
 							<header>
 								<div className="flex items-center justify-between gap-2 text-ui-15 text-ink-dim">
 									{briefings.length > 1 ? (

@@ -16,7 +16,7 @@ import { TrustDialog } from "./components/session/TrustDialog";
 import { SettingsDialog } from "./components/settings/SettingsDialog";
 import { Sidebar } from "./components/sidebar/Sidebar";
 import { Toaster } from "./components/Toaster";
-import { CreateWorldDialog } from "./components/wenyou/CreateWorldDialog";
+import { LazyPanel, LazyPanelErrorBoundary } from "./components/wenyou/LazyPanelErrorBoundary";
 import { WenyouCanvas } from "./components/wenyou/WenyouCanvas";
 import { getExecutionApi } from "./environment-api";
 import { useSessionEventBridge } from "./hooks/use-session-event-bridge";
@@ -45,6 +45,22 @@ import { useTranscriptStore } from "./stores/transcript";
 import { useUiPreferencesStore } from "./stores/ui-preferences";
 import { initUpdateStore } from "./stores/update";
 import { useWenyouCanvasStore } from "./stores/wenyou-canvas";
+
+const loadCreateWorldDialog = () =>
+	import("./components/wenyou/CreateWorldDialog").then((module) => ({ default: module.CreateWorldDialog }));
+
+function CreateWorldDialogSlot() {
+	const open = useWenyouCanvasStore((s) => s.createWorldDialogOpen);
+	if (!open) return null;
+	return (
+		<LazyPanelErrorBoundary
+			dialog
+			onDismiss={() => useWenyouCanvasStore.getState().setCreateWorldDialogOpen(false)}
+		>
+			<LazyPanel load={loadCreateWorldDialog} panelProps={{}} label="新建世界" />
+		</LazyPanelErrorBoundary>
+	);
+}
 
 /**
  * 压缩后 UI 历史保留：SDK compaction 只裁剪 LLM 上下文（agent.state.messages），
@@ -178,7 +194,7 @@ export default function App() {
 			</div>
 			<SettingsDialog />
 			<WelcomeOnboardingDialog />
-			<CreateWorldDialog />
+			<CreateWorldDialogSlot />
 			<SessionMediaMaintenanceDialog />
 			<TrustDialog requests={visibleTrustRequests} onRespond={respondTrust} />
 			<Toaster />

@@ -1,8 +1,10 @@
 // @vitest-environment node
+/// <reference lib="es2024.string" />
 import { mkdir, mkdtemp, readFile, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pullQqGroupsIncremental, type PiBackend } from "@percho/backend";
+import { buildPolicyDocx, pullQqGroupsIncremental, type PiBackend } from "@percho/backend";
+import { inflateRawSync } from "node:zlib";
 import type { PiApi } from "@percho/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -80,6 +82,56 @@ describe("本机私聊预览", () => {
 });
 
 describe("main/ipc/wenyou chat export", () => {
+	it.each(["LE", "BE"])("600 KiB UTF-16%s 无 BOM 群聊只读 8192 字节也能预览", async (order) => {
+		const dir = await mkdtemp(join(tmpdir(), "wenyou-utf16-"));
+		tempDirs.push(dir);
+		const source = join(dir, "demo.txt");
+		// 「中」的两个字节均为 ASCII，直接按 UTF-8 解码不会抛错。
+		const header = "A 2026-01-01 12:00:00\r\n";
+		const chat = header.padEnd(4095, "中") + "𠮷\nB 2026-01-02 12:00:00\n下一条";
+		const bytes = Buffer.from(chat.padEnd(300 * 1024, "中"), "utf16le");
+		if (order === "BE") bytes.swap16();
+		await writeFile(source, bytes);
+		registerWenyouIpc({} as PiBackend);
+		const handlers = electronMocks.registerInvokeHandlers.mock.lastCall![1] as PiApi;
+		const sample = (await handlers.wenyouPickChatExport({ files: [source] }))!;
+		expect(sample.totalCount).toBeUndefined();
+		expect(sample.preview).toBe(header.padEnd(1200, "中"));
+		expect(sample.preview).not.toMatch(/[\0\uFFFD]/);
+		expect(sample.messages).toEqual([expect.objectContaining({ sender: "A", text: "中".repeat(300) + "…" })]);
+	});
+
+	it("带零星 NUL 的二进制文件仍被预览拒绝", async () => {
+		const dir = await mkdtemp(join(tmpdir(), "wenyou-binary-"));
+		tempDirs.push(dir);
+		const source = join(dir, "demo.txt");
+		await writeFile(source, "a\0b\0c\0d\0binary");
+		registerWenyouIpc({} as PiBackend);
+		const handlers = electronMocks.registerInvokeHandlers.mock.lastCall![1] as PiApi;
+		await expect(handlers.wenyouPickChatExport({ files: [source] })).rejects.toThrow("不是可读的群聊文本");
+	});
+
+	it("群聊预览在各字段上限保留完整扩展汉字，只有超限正文带省略号", async () => {
+		const dir = await mkdtemp(join(tmpdir(), "wenyou-preview-"));
+		tempDirs.push(dir);
+		const source = join(dir, "demo.json");
+		const boundary = (limit: number) => "甲".repeat(limit - 1) + "𠮷";
+		const record = { sender: boundary(80), timestamp: boundary(40), text: boundary(300) };
+		const content = JSON.stringify({
+			padding: boundary(1200 - '{"padding":"'.length),
+			messages: [record, { ...record, text: record.text + "乙" }],
+		});
+		await writeFile(source, content);
+		registerWenyouIpc({} as PiBackend);
+		const handlers = electronMocks.registerInvokeHandlers.mock.lastCall![1] as PiApi;
+		const { preview, messages } = (await handlers.wenyouPickChatExport({ files: [source] }))!;
+		expect(preview.endsWith("𠮷")).toBe(true);
+		expect(messages).toEqual([record, { ...record, text: record.text + "…" }]);
+		for (const value of [preview, ...messages!.flatMap((message) => Object.values(message))]) {
+			expect(value.isWellFormed()).toBe(true);
+		}
+	});
+
 	it("只暂存本次挑选的虚构导出到新世界，并由现有入库器生成可追溯记录", async () => {
 		const parentDir = await mkdtemp(join(tmpdir(), "siming-export-test-"));
 		tempDirs.push(parentDir);
@@ -266,5 +318,65 @@ describe("main/ipc/wenyou trashMapAssetDialogInWorkspace", () => {
 		expect(silentRes).toEqual({ trashed: true, relPath: "05-沙盘与图集/active-sandbox.json" });
 		expect(electronMocks.showMessageBox).not.toHaveBeenCalled();
 		expect(electronMocks.trashItem).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("main/ipc/wenyou wenyouExportDocxDialog 字体兼容导出", () => {
+	function unzipXml(buf: Buffer): Map<string, string> {
+		const out = new Map<string, string>();
+		let offset = 0;
+		while (offset + 30 <= buf.length && buf.readUInt32LE(offset) === 0x04034b50) {
+			const method = buf.readUInt16LE(offset + 8);
+			const compSize = buf.readUInt32LE(offset + 18);
+			const nameLen = buf.readUInt16LE(offset + 26);
+			const extraLen = buf.readUInt16LE(offset + 28);
+			const name = buf.subarray(offset + 30, offset + 30 + nameLen).toString("utf8");
+			const dataStart = offset + 30 + nameLen + extraLen;
+			const compData = buf.subarray(dataStart, dataStart + compSize);
+			const raw = method === 8 ? inflateRawSync(compData) : compData;
+			out.set(name, raw.toString("utf8"));
+			offset = dataStart + compSize;
+		}
+		return out;
+	}
+
+	it("默认导出原样复制思源宋体 .docx，传 font=simsun 时输出系统宋体兼容版且不修改工作区原件", async () => {
+		const cwd = await mkdtemp(join(tmpdir(), "siming-export-docx-"));
+		tempDirs.push(cwd);
+		const relPath = "03-国策与文书/001-春修水利.docx";
+		await mkdir(join(cwd, "03-国策与文书"), { recursive: true });
+		const sourceBuf = buildPolicyDocx({
+			title: "春修水利",
+			bodyMarkdown: "先通旧渠，后议新堰。",
+			createdAt: "2026-12-25T00:00:00.000Z",
+		});
+		const sourcePath = join(cwd, relPath);
+		await writeFile(sourcePath, sourceBuf);
+
+		registerWenyouIpc({} as unknown as PiBackend);
+		const { wenyouExportDocxDialog: exportDocx } = electronMocks.registerInvokeHandlers.mock.lastCall![1];
+
+		const defaultTarget = join(cwd, "out-default.docx");
+		electronMocks.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: defaultTarget });
+		await expect(
+			exportDocx({ cwd, relPath, defaultName: "001-春修水利.docx" }),
+		).resolves.toBe(defaultTarget);
+		expect(await readFile(defaultTarget)).toEqual(sourceBuf);
+
+		const simsunTarget = join(cwd, "out-simsun.docx");
+		electronMocks.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: simsunTarget });
+		await expect(
+			exportDocx({ cwd, relPath, defaultName: "001-春修水利-宋体兼容.docx", font: "simsun" }),
+		).resolves.toBe(simsunTarget);
+
+		const exportedEntries = unzipXml(await readFile(simsunTarget));
+		expect(exportedEntries.get("word/styles.xml")).toContain('w:eastAsia="SimSun"');
+		expect(exportedEntries.get("word/document.xml")).toContain('w:eastAsia="SimSun"');
+		expect(exportedEntries.get("word/document.xml")).toContain("先通旧渠，后议新堰。");
+		expect(exportedEntries.get("word/styles.xml")! + exportedEntries.get("word/document.xml")!).not.toContain(
+			"Source Han Serif SC",
+		);
+		// 工作区原件逐字节未动
+		expect(await readFile(sourcePath)).toEqual(sourceBuf);
 	});
 });

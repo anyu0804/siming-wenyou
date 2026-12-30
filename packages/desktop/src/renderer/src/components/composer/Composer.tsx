@@ -463,7 +463,7 @@ export function Composer({ centered = false }: { centered?: boolean }) {
 				/>
 				{/* biome-ignore lint/a11y/noStaticElementInteractions: 点留白 = 聚焦正文（与直接点正文等价，纯便利）；
 				    不给盒子加 role/ tabIndex，那会让读屏多出一个空的可聚焦区域 */}
-				<div onMouseDown={handleComposerMouseDown} className="rounded-[20px] bg-surface shadow-soft">
+				<div onMouseDown={handleComposerMouseDown} className="wy-composer-shell">
 					{shortcut && (
 						<div className="px-3 pt-2">
 							<button
@@ -531,7 +531,7 @@ export function Composer({ centered = false }: { centered?: boolean }) {
 						/>
 						<button
 							type="button"
-							className="-ml-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-ink-dim transition-colors hover:bg-hover hover:text-ink disabled:opacity-30 disabled:hover:bg-transparent"
+							className="-ml-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-ink-dim transition-colors hover:bg-hover hover:text-ink disabled:opacity-30 disabled:hover:bg-transparent"
 							aria-label={t("composer.addImage")}
 							title={!imagesSupported ? t("composer.imageUnsupported") : undefined}
 							disabled={readOnly || !imagesSupported}
@@ -566,7 +566,7 @@ export function Composer({ centered = false }: { centered?: boolean }) {
 								/>
 								<button
 									type="button"
-									className="-ml-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-ink-dim transition-colors hover:bg-hover hover:text-ink disabled:opacity-30 disabled:hover:bg-transparent"
+									className="-ml-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-ink-dim transition-colors hover:bg-hover hover:text-ink disabled:opacity-30 disabled:hover:bg-transparent"
 									aria-label={t("composer.addDocument")}
 									title={t("composer.addDocument")}
 									disabled={readOnly}
@@ -599,7 +599,7 @@ export function Composer({ centered = false }: { centered?: boolean }) {
 							) : (
 								<button
 									type="button"
-									className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent transition-opacity hover:opacity-85 disabled:opacity-30"
+									className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent shadow-[0_1px_3px_color-mix(in_srgb,var(--color-accent)_32%,transparent)] transition-[opacity,transform] hover:opacity-90 active:scale-95 disabled:opacity-30 disabled:shadow-none"
 									disabled={readOnly || !hasContent || sending}
 									onClick={() => void sendWhenReady()}
 									aria-label={t("composer.send")}

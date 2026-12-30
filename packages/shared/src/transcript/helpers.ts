@@ -102,6 +102,23 @@ export function extractExecutionDelta(partialResult: unknown): string | null {
 	return null;
 }
 
+/** 工具完成结果（tool_execution_end.result）里的输出文本：兼容增量形态与 pi AgentToolResult 的 content 文本块 */
+export function extractExecutionOutput(result: unknown): string | null {
+	const direct = extractExecutionDelta(result);
+	if (direct) return direct;
+	if (!result || typeof result !== "object") return null;
+	const content = (result as { content?: unknown }).content;
+	if (!Array.isArray(content)) return null;
+	const parts: string[] = [];
+	for (const block of content) {
+		if (block && typeof block === "object" && (block as { type?: unknown }).type === "text") {
+			const text = (block as { text?: unknown }).text;
+			if (typeof text === "string" && text.length > 0) parts.push(text);
+		}
+	}
+	return parts.length > 0 ? parts.join("\n") : null;
+}
+
 /** show_image 工具结果 → 待发图片（兼容旧单图 details.image；结构不符返回 null） */
 export function extractShowImage(result: unknown): { images: DisplayImage[]; paths: string[] } | null {
 	return displayImagesFromDetails((result as { details?: unknown } | null | undefined)?.details);

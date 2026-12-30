@@ -67,9 +67,9 @@
 	--color-info: #797367;
 	/* 正常运转状态色（UI 插件状态点等）：与 severity 同类的 graphics 专用 token */
 	--color-ok: #446f5d;
-	/* 子代理终态圆点：Apple 系统色。只给子代理用，不改通用 ok/severity 和 UI 插件状态点 */
-	--color-subagent-ok: #34c759;
-	--color-subagent-err: #ff3b30;
+	/* 子代理终态圆点：统一到司命青黛/朱砂语义色，与宣纸/墨纸体系和谐一致 */
+	--color-subagent-ok: var(--color-ok);
+	--color-subagent-err: var(--color-err);
 	/* 开关（Switch）关闭态轨道：独立中性浅灰，不随 border-strong 走 slate 蓝调 */
 	--color-switch-off: #cfc8ba;
 	/* 自定义背景图遮罩（rgb 分量；不透明度由 .app-bg-scrim 的 inline opacity 控制） */
@@ -129,8 +129,8 @@
 	--color-warn: #dfb36f;
 	--color-info: #aaa292;
 	--color-ok: #86b69c;
-	--color-subagent-ok: #30d158;
-	--color-subagent-err: #ff453a;
+	--color-subagent-ok: var(--color-ok);
+	--color-subagent-err: var(--color-err);
 	--color-switch-off: #635d51;
 	--color-scrim: 32 31 28;
 	--markdown-code-bg: #35322d;

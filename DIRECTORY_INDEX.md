@@ -36,7 +36,8 @@
 | 本地路径 | 隔离用途与边界说明 |
 | --- | --- |
 | `dist/`、`dist-electron/`、`out/` | Electron 编译输出与跨平台打包产物（安装包、便携压缩包、DMG、AppImage、`SHA256SUMS.txt`） |
-| `.local/` | 本机私有运行态资料：设计稿（`design/`）、临时工单/草稿（`agent-work/`）、备份与本地快捷方式副本 |
+| `.local/` | 本机资料索引见 `.local/README.md`。历史发布和测试材料收在 `.local/archive/`，原有备份在 `.local/backups/`，制作工程和工单保留脚本所需的相对路径。 |
+| `output/`、根目录的 `*-第[0-9]*回合行政区划/` | 本机演示、设计稿和地图交付件。独立保留工作稿与交付件，以免重新生成时改写已交付版本。 |
 | `worlds/` | 用户本机真实文游世界存档库（默认用户目录为 `~/.wenyou-pro/worlds/`；仓库内如有 `worlds/` 测试库亦完全忽略） |
 | `_legacy_stage0_backup/`、`.percho-clone-staging/` | 历史 Stage 0 原工程归档与上游底座离线参考备份 |
 | `packages/desktop/resources/pixi-sandbox/` | 内置 Pixi 沙盘编译静态产物（由 `npm --prefix packages/pixi-sandbox run build:desktop` 生成，CI 与打包前实时构建） |

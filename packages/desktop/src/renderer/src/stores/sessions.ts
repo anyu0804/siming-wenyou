@@ -1,13 +1,10 @@
 import {
-	type AvailableModel,
 	composerDocumentFromText,
 	type EnvironmentRef,
 	emptyTranscript,
 	environmentEntityRef,
 	environmentKey,
-	LOCAL_ENVIRONMENT,
 	type PermissionMode,
-	type SessionCloseIntent,
 	type SessionMeta,
 	sameEnvironment,
 } from "@percho/shared";
@@ -16,20 +13,14 @@ import { getPi } from "../api";
 import { invalidateImageEnvironment } from "../components/chat/history-image/image-lifetime";
 import { releaseComposerEditor } from "../components/composer/editor-host";
 import { getExecutionApi } from "../environment-api";
-import { isEnvironmentRegistered } from "../environment-registry";
 import { selectActiveCwd } from "../lib/active-cwd";
 import { errText } from "../lib/error-text";
-import { clampThinkingLevel } from "../lib/thinking";
 import { useChannelSubscriptionsStore } from "./channel-subscriptions";
-import {
-	appendDraftInput,
-	COMPOSER_FOCUS_EVENT,
-	EMPTY_DRAFT,
-	newSessionDraftKey,
-	useDraftStore,
-} from "./drafts";
+import { appendDraftInput, COMPOSER_FOCUS_EVENT, useDraftStore } from "./drafts";
 import { invalidateInteractions, synchronizeInteractions } from "./interactions";
 import { useLocalSessionsStore } from "./local-sessions";
+import { beginProjectAddition, canRestoreProject, restoreProject } from "./project-visibility";
+import { createSessionDraftActions, makeDraft } from "./session-draft-actions";
 import {
 	beginSessionBaseline,
 	finishSessionBaseline,
@@ -41,12 +32,24 @@ import {
 } from "./session-event-boundary";
 import { hasPendingSessionHistory, isHistoryReady, retrySessionHistory } from "./session-history";
 import { createSessionLoader } from "./session-loading";
+import { createSessionModelActions } from "./session-model-actions";
 import {
 	claimActivation,
 	isLatestActivation,
 	isLatestNavigation,
 	noteUserIntent,
 } from "./session-navigation";
+import {
+	currentEnvironment,
+	type SessionActionContext,
+	type SessionsStore,
+	withPermissionMode,
+} from "./session-store-state";
+import { useSessionWorkspaceStore } from "./session-workspace";
+import { useSubagentReturnStore } from "./subagent-return";
+import { pushToast } from "./toasts";
+import { useTranscriptStore } from "./transcript";
+import { useUiPreferencesStore } from "./ui-preferences";
 
 export {
 	currentNavigationToken,
@@ -54,75 +57,7 @@ export {
 	isLatestNavigation,
 	isLatestUserIntent,
 } from "./session-navigation";
-
-import { beginProjectAddition, canRestoreProject, restoreProject } from "./project-visibility";
-import { useSessionWorkspaceStore } from "./session-workspace";
-import { useSubagentReturnStore } from "./subagent-return";
-import { pushToast } from "./toasts";
-import { useTranscriptStore } from "./transcript";
-import { useUiPreferencesStore } from "./ui-preferences";
-
-/**
- * 新会话 draft（renderer 全局唯一编辑态，spec §5.1）：**不进 `sessions`、不落盘、不触后端**。
- * 整个 renderer 最多一份，`activeSessionId === null` 时它就是当前页面；首条消息 promotion 时
- * 用这份快照建真实会话（快照优先于全局「最近使用」值）。
- */
-export interface NewSessionDraftConfig {
-	/** Captured execution owner; optional only for legacy local fixtures during migration. */
-	environment?: EnvironmentRef;
-	/** 目标项目目录；null = 还没选（可进入新会话页，但发不出去） */
-	cwd: string | null;
-	/** 起步模型；null = 还没定（等模型列表加载或用户选择补上） */
-	model: { provider: string; modelId: string } | null;
-	thinkingLevel: string;
-	permissionMode: PermissionMode;
-	/** 模型是否已定（会话快照或用户选择）：false 时 loadModels 才用默认值补 */
-	modelResolved: boolean;
-	/** 思考档位是否已定。**与 modelResolved 分开**：只改过档位不得阻止模型补齐（反之亦然） */
-	thinkingResolved: boolean;
-	/**
-	 * 内部代次（不给 UI 用）：同一份 draft 的每次字段编辑共享它，新建一份就是新代次。
-	 * promotion 的 single-flight 按它隔离 —— D1 已消费、还在等权限 IPC 时用户又建了 D2，
-	 * D2 必须另发一次 createSession，不能复用 D1 的 Promise（否则 D2 的消息会发进 D1 的会话）。
-	 */
-	generation: number;
-}
-
-let draftGenerationSeq = 0;
-const modelLoads = new Map<string, number>();
-
-/**
- * 造一份 draft 配置。**有真实会话来源的字段才算「已定」**，没来源的一律留给 `loadModels`
- * 用持久化偏好回填（冷启动时 lastUsedThinkingLevel 还只是占位 `medium`，不能当成用户选择）。
- */
-function makeDraft(
-	state: Pick<SessionsStore, "cwd" | "lastUsedModel" | "lastUsedThinkingLevel"> &
-		Partial<Pick<SessionsStore, "activeSessionId" | "newSessionDraft">>,
-	source: {
-		environment?: EnvironmentRef;
-		cwd?: string | null;
-		model?: { provider: string; modelId: string } | null;
-		thinkingLevel?: string | null;
-	} = {},
-): NewSessionDraftConfig {
-	const model = source.model ?? null;
-	draftGenerationSeq += 1;
-	return {
-		environment:
-			source.environment ??
-			(state.activeSessionId
-				? environmentEntityRef(state.activeSessionId).environment
-				: (state.newSessionDraft?.environment ?? LOCAL_ENVIRONMENT)),
-		cwd: source.cwd ?? state.cwd,
-		model,
-		// 未定时先用「最近使用」占位（UI 立刻有值），但标成未定，等 loadModels 用持久化偏好回填
-		thinkingLevel: source.thinkingLevel ?? state.lastUsedThinkingLevel,
-		permissionMode: "default",
-		modelResolved: model != null,
-		thinkingResolved: source.thinkingLevel != null,
-		generation: draftGenerationSeq,
-	};
-}
+export type { NewSessionDraftConfig, OpenFromHistoryResult } from "./session-store-state";
 
 /**
  * 置顶分区：置顶会话在前（内部保持原顺序），其余按原顺序跟在后面。
@@ -140,119 +75,11 @@ export function partitionSessionsByPin(
 	return [...pinnedList, ...sessions.filter((s) => !pinned.has(s.sessionId))];
 }
 
-/**
- * `openFromHistory` 的结果：`ok:false` = 请求失败（已 toast）或被关闭forget作废（静默）；`latest:false` = 会话确实开了，
- * 但用户在等待期间又导航了 —— 调用方只能落数据，不得抢焦点/`activeFile`。
- *
- * `token` = 本次导航领的激活序号：调用方在**提交副作用前**可以再核对一次「还是不是最新意图」
- * （spec D4：关系提交不能只看 activeSessionId —— 同一个子会话被再点一次也是更新的意图）。
- */
-export type OpenFromHistoryResult =
-	| { ok: false }
-	| { ok: true; latest: boolean; meta: SessionMeta; token: number };
-
 /** 后端真值写入本 map（default = 删 key，保持「缺 key = default」语义） */
 function applyBackendPermissionMode(sessionId: string, mode: PermissionMode): void {
 	commitSessionState((state) => ({
 		permissionModes: withPermissionMode(state.permissionModes, sessionId, mode),
 	}));
-}
-
-/**
- * 权限模式 map 变异 helper（D4）：default = 删 key 的「缺 key = default」语义单点化，
- * 应用/乐观写入/回滚/会话销毁四处共用。
- */
-function withPermissionMode(
-	map: Record<string, PermissionMode>,
-	sessionId: string,
-	mode: PermissionMode,
-): Record<string, PermissionMode> {
-	const next = { ...map };
-	if (mode === "default") delete next[sessionId];
-	else next[sessionId] = mode;
-	return next;
-}
-
-/**
- * 乐观会话设置骨架（D4，setCurrentModel/setThinkingLevel 共用）：
- * 快照 → 乐观写（跟随字段 + 当前会话条目 + ui-state 持久化）→ 真实会话 IPC 同步 →
- * 失败整体回滚（乐观态 + ui-state 重新持久化）+ toast。新会话页（activeSessionId === null）没有
- * 后端会话：只写 draft 配置 + 跟随值，promotion 时随入口快照生效。
- */
-async function optimisticSessionSetting(
-	label: string,
-	toastKey: "toast.modelSwitchFailed" | "toast.thinkingSwitchFailed",
-	compute: () => {
-		/** 乐观写入的跟随字段（lastUsedModel / lastUsedThinkingLevel） */
-		global: { lastUsedModel?: { provider: string; modelId: string } | null; lastUsedThinkingLevel?: string };
-		/** 乐观写入当前会话条目的补丁（model / thinkingLevel） */
-		sessionPatch: { model?: { provider: string; modelId: string } | null; thinkingLevel?: string | null };
-		/** draft 页（activeSessionId === null）写 newSessionDraft 的补丁；draft 不调 IPC */
-		draftPatch: Partial<
-			Pick<NewSessionDraftConfig, "model" | "thinkingLevel" | "modelResolved" | "thinkingResolved">
-		>;
-		/** saveUiState 载荷（乐观与回滚各一次） */
-		uiState: { lastUsedModel?: { provider: string; modelId: string } | null; lastUsedThinkingLevel?: string };
-		/** 真实会话的 SDK 同步 */
-		sync: (sessionId: string) => Promise<void>;
-	},
-): Promise<void> {
-	const s = useSessionsStore.getState();
-	const { activeSessionId } = s;
-	// 只有「本次动作发生在 draft 页」才能动 draft 配置：单例 draft 会跨会话存活，
-	// 在真实会话里改模型/思考不得覆盖后台那份 draft 快照
-	const onDraftPage = activeSessionId === null;
-	const previousGlobal = {
-		lastUsedModel: s.lastUsedModel,
-		lastUsedThinkingLevel: s.lastUsedThinkingLevel,
-	};
-	const previousSession = s.sessions.find((x) => x.sessionId === activeSessionId);
-	const { global, sessionPatch, draftPatch, uiState, sync } = compute();
-	const apply = (
-		g: { lastUsedModel?: { provider: string; modelId: string } | null; lastUsedThinkingLevel?: string },
-		patch: { model?: { provider: string; modelId: string } | null; thinkingLevel?: string | null },
-		draft: Partial<
-			Pick<NewSessionDraftConfig, "model" | "thinkingLevel" | "modelResolved" | "thinkingResolved">
-		>,
-	) =>
-		commitSessionState((state) => ({
-			...(state.activeSessionId === activeSessionId ? g : {}),
-			sessions: state.sessions.map((x) => (x.sessionId === activeSessionId ? { ...x, ...patch } : x)),
-			// draft 页没有会话条目可写：选择落在 draft 配置上（promotion 时随快照生效）
-			newSessionDraft:
-				state.newSessionDraft && state.newSessionDraft.generation === s.newSessionDraft?.generation
-					? { ...state.newSessionDraft, ...draft }
-					: state.newSessionDraft,
-		}));
-	apply(global, sessionPatch, onDraftPage ? draftPatch : {});
-	(currentEnvironment(s).kind === "local"
-		? getPi().saveUiState({ state: uiState })
-		: Promise.resolve()
-	).catch((error) => {
-		console.error("ui-state 持久化失败", error);
-		pushToast("warning", "toast.uiStateSaveFailed", errText(error));
-	});
-	// 新会话页（activeSessionId === null）没有后端会话：选择只写 draft 配置 + 跟随值，不调 SDK
-	if (onDraftPage) return;
-	try {
-		await sync(activeSessionId);
-	} catch (error) {
-		// SDK 同步失败（如凭证缺失/模型不可用）：回滚乐观态 + 重新持久化 + toast
-		apply(
-			previousGlobal,
-			previousSession
-				? { model: previousSession.model, thinkingLevel: previousSession.thinkingLevel }
-				: { model: null, thinkingLevel: null },
-			// 不在 draft 页就没写过 draft，回滚也不能碰它（后台 draft 可能活着）
-			{},
-		);
-		(currentEnvironment(s).kind === "local"
-			? getPi().saveUiState({ state: previousGlobal })
-			: Promise.resolve()
-		).catch((e) => console.error("ui-state 回滚持久化失败", e));
-		console.error(`${label}失败`, error);
-		pushToast("warning", toastKey, errText(error));
-	}
 }
 
 /**
@@ -266,188 +93,28 @@ function rememberCwd(cwd: string | null): void {
 	useUiPreferencesStore.getState().setLastCwd(cwd);
 }
 
-/** 信任前置：未决项目弹窗（结果落 trust.json），draft 拉斜杠命令/promotion 建会话直接命中缓存 */
-function ensureTrust(cwd: string, environment: EnvironmentRef = environmentEntityRef(cwd).environment): void {
-	if (environment.kind === "ssh" && !isEnvironmentRegistered(environment)) return;
-	void getExecutionApi(environment)
-		.ensureProjectTrust({ cwd })
-		.then(() => commitSessionState((s) => ({ trustVersion: s.trustVersion + 1 })))
-		.catch((error) => {
-			console.error("项目信任检查失败", error);
-			pushToast("warning", "toast.trustFailed", errText(error));
-		});
-}
-
-/** promotion 的 single-flight（按 draft generation 隔离；同一份 draft 的并发发送/命令共享一次 create） */
-let promotion: { generation: number; done: Promise<string | null> } | null = null;
-
-/**
- * draft → 真实会话：用 draft **入口快照**（cwd/model/thinking/permission 同一时点冻结）建会话，
- * 成功才消费 draft（失败保留 draft 与输入内容，用户重试就行）；promotion 会切到新会话 = 用户导航，
- * 所以先领号：迟到结果只落 sessions、不抢焦点/cwd。
- */
-async function promoteDraft(draft: NewSessionDraftConfig): Promise<string | null> {
-	// 用户发送 = 用户意图：迟到的启动恢复不得再把页面换成快照里的旧会话
-	noteUserIntent();
-	const targetCwd = draft.cwd;
-	const inputKey = newSessionDraftKey(draft.environment, draft.cwd);
-	if (!targetCwd) return null;
-	const token = claimActivation();
-	try {
-		const meta = await getExecutionApi(draft.environment ?? LOCAL_ENVIRONMENT).createSession({
-			options: {
-				cwd: targetCwd,
-				...(draft.model ?? {}),
-				thinkingLevel: draft.thinkingLevel,
-			},
-		});
-		useLocalSessionsStore.getState().record(meta);
-		// 转正成功 = 用户刚开的会话 → 记入临时工作区（锚点 = 上一刻在看的成员，落在它右侧）。
-		// 迟到（已不是最新意图）只进工作区、不抢 activeFile（与下面的焦点处理同一口径）。
-		useSessionWorkspaceStore
-			.getState()
-			.addMember(
-				{ file: meta.sessionFile, sessionId: meta.sessionId },
-				{ activate: isLatestActivation(token) },
-			);
-		if (
-			isLatestActivation(token) &&
-			useSessionsStore.getState().newSessionDraft?.generation === draft.generation
-		) {
-			const remaining = useDraftStore.getState().bySession[inputKey];
-			if (remaining) {
-				useDraftStore.getState().updateDraft(meta.sessionId, () => remaining);
-				useDraftStore.getState().updateDraft(inputKey, () => EMPTY_DRAFT);
-			}
-			releaseComposerEditor(inputKey);
-		}
-		commitSessionState((state) => {
-			// 同 id 已存在就不再 append（与 open pipeline 同一套防御性去重）
-			const sessions = state.sessions.some((s) => s.sessionId === meta.sessionId)
-				? state.sessions
-				: [...state.sessions, meta];
-			const landed = { sessions, lastUsedAt: { ...state.lastUsedAt, [meta.sessionId]: Date.now() } };
-			if (isLatestActivation(token)) {
-				// 消费 draft：转正成功后新会话页不再留草稿（下次「＋」再按当时的会话快照新建一份）
-				return { ...landed, newSessionDraft: null, activeSessionId: meta.sessionId };
-			}
-			// 迟到（用户已切走）：新会话仍进 sessions，但不抢焦点/cwd。
-			// 注意「转正途中点了『＋』」：此刻用户就在新会话页，而本次已消费掉那份 draft ——
-			// 必须马上补一份，维持「新会话页必有 draft」不变式（否则 picker 的写入会静默丢失）
-			return {
-				...landed,
-				// 用户可能已通过项目行把同一份全局 draft 改投到另一个 cwd；迟到的旧 promotion
-				// 只能补「确实不存在」的 draft，不能覆盖这份更新后的新意图。
-				newSessionDraft:
-					state.activeSessionId === null
-						? (state.newSessionDraft ?? makeDraft(state, { cwd: state.cwd }))
-						: null,
-			};
-		});
-		useTranscriptStore.getState().resetSession(meta.sessionId);
-		// 同样安装带打开代次的权威基线，再开始首条prompt；不能发送无令牌ACK。
-		await loadSessionBundle(meta.sessionId).catch((error) => console.warn("新会话基线补拉失败", error));
-		if (isLatestActivation(token)) rememberCwd(targetCwd);
-		// draft 上选过的权限档位（入口快照）：后端新会话一律 default 起步，这里补上
-		// （失败只 toast，不回滚转正）
-		if (draft.permissionMode !== "default") {
-			await useSessionsStore.getState().setSessionPermissionMode(meta.sessionId, draft.permissionMode);
-		}
-		return meta.sessionId;
-	} catch (error) {
-		// 失败：draft 与输入内容都保留，用户重试即可；toast 提示（非会话内容，不残留）
-		console.error("创建会话失败", error);
-		pushToast("warning", "toast.sessionCreateFailed", errText(error));
-		return null;
-	}
-}
-
-/** 会话列表/导航/当前会话状态（**v10 起不再持久化「打开列表」**：重启只由工作区恢复链按需加载 activeFile 一条） */
-interface SessionsStore {
-	sessions: SessionMeta[];
-	activeSessionId: string | null;
-	cwd: string | null;
-	models: AvailableModel[];
-	modelsByEnvironment: Record<string, AvailableModel[]>;
-	/** 全局唯一的新会话 draft；null = 当前已有真实会话（或还没初始化） */
-	newSessionDraft: NewSessionDraftConfig | null;
-	/** 上次使用的模型/思考深度（新会话与 draft 起步跟随；持久化 ui-state.json，语义 = 跟随最近选择，非独立默认设置） */
-	lastUsedModel: { provider: string; modelId: string } | null;
-	lastUsedThinkingLevel: string;
-	/** 项目信任决策完成计数：ensureProjectTrust 应答后 +1，驱动 draft 斜杠菜单按新决策重拉 */
-	trustVersion: number;
-	/** 按会话权限模式（缺 key = default）；draft 的档位在 `newSessionDraft.permissionMode` 里，不占本表 */
-	permissionModes: Record<string, PermissionMode>;
-	/**
-	 * 最近使用时刻（毫秒，内存策略 LRU 打点）：打开/新建/切走时更新，卸载/关闭时删表项。
-	 * 只活在本次进程（不落盘）：重启后一个会话都没打开，本来也没有 LRU 可言。
-	 */
-	lastUsedAt: Record<string, number>;
-	/**
-	 * promotion：把当前 draft 变成真实会话（首条消息/斜杠命令触发）。返回新会话 id；
-	 * 没 draft / draft 无 cwd → null（调用方据此中止发送）；失败也返回 null 但**保留 draft**（可重试）。
-	 * **调用方必须用返回值定位新会话**，不能读 `activeSessionId`：创建是异步的，
-	 * 期间用户可能已切走（latest-wins 下新会话可能不抢焦点），读 active 会拿到别人的 id。
-	 */
-	createSession: () => Promise<string | null>;
-	/**
-	 * 激活新会话页（顶栏「＋」/ 启动初始化）。当前有真实会话时以它的项目/模型/思考/权限为起点；
-	 * 已经在 draft 页时只激活、不覆盖用户选过的配置（`cwd` 参数只给未选项目的启动 draft 补起点）。
-	 */
-	activateNewSessionDraft: (cwd?: string) => void;
-	/**
-	 * 从项目行进入新会话：仍复用全局唯一 draft，但明确把它改投到指定 cwd。
-	 * 与无参数入口不同，这里 cwd 是用户显式选择，必须覆盖已有 draft 的项目。
-	 */
-	activateNewSessionDraftForCwd: (cwd: string, environment?: EnvironmentRef) => void;
-	/** 设置新会话的目标项目目录（项目选择器）；draft 没有就一直只记全局默认 */
-	setDraftCwd: (cwd: string, environment?: EnvironmentRef) => void;
-	/** draft 的权限档位（纯 renderer，promotion 时才应用到后端会话） */
-	setDraftPermissionMode: (mode: PermissionMode) => void;
-	switchSession: (sessionId: string) => void;
-	closeSession: (sessionId: string, intent?: SessionCloseIntent) => Promise<{ closed: boolean }>;
-	forgetArchivedSession: (sessionId: string, navigate: boolean) => void;
-	/** 自动卸载（内存策略专用，见实现处注释）；传 intent="gc" 让后端区分自动 GC 与用户意图 */
-	unloadSession: (sessionId: string) => Promise<{ closed: boolean }>;
-	openFromHistory: (
-		filePath: string,
-		canActivate?: (meta: SessionMeta) => boolean,
-	) => Promise<OpenFromHistoryResult>;
-	/** 子代理检视打开（spec D4）：捕获父目标 + 只在最新导航意图下建立返回关系 */
-	openSubagentSession: (filePath: string) => Promise<OpenFromHistoryResult>;
-	/** 从子代理检视页回到父会话（父仍加载则切，已卸载则按文件重开） */
-	returnToParent: (childSessionId: string) => Promise<boolean>;
-	/** 在指定 assistant 消息处分叉：新会话以新 tab 打开并切换过去（原会话保留原样）；成功返回新 sessionId */
-	forkSession: (ref: { entryId?: string; text?: string }) => Promise<string | undefined>;
-	/** 撤回一条用户消息：会话回退到该消息之前，文本/图片放回输入框草稿继续编辑 */
-	recallMessage: (ref: { entryId?: string; text?: string; timestamp?: number }) => Promise<void>;
-	/** 自动命名等事件带来的标题变更 */
-	updateSessionName: (sessionId: string, name: string | undefined) => void;
-	pickDirectory: () => Promise<void>;
-	loadModels: (environment?: EnvironmentRef) => Promise<void>;
-	setCurrentModel: (provider: string, modelId: string) => Promise<void>;
-	setThinkingLevel: (level: string) => Promise<void>;
-	/** 切换会话权限模式（真实会话乐观更新 + 失败回滚 + toast；draft 走 setDraftPermissionMode） */
-	setSessionPermissionMode: (sessionId: string, mode: PermissionMode) => Promise<void>;
-}
-
-function currentEnvironment(
-	state: Pick<SessionsStore, "activeSessionId" | "newSessionDraft">,
-): EnvironmentRef {
-	return state.activeSessionId
-		? environmentEntityRef(state.activeSessionId).environment
-		: (state.newSessionDraft?.environment ?? LOCAL_ENVIRONMENT);
-}
-
 /** Host-only commit projects the final patched state; external Zustand setState stays native. */
-function commitSessionState(
-	patch: Partial<SessionsStore> | ((state: SessionsStore) => Partial<SessionsStore>),
-): void {
+const commitSessionState: SessionActionContext["set"] = (patch) => {
 	useSessionsStore.setState((state) => {
 		const changes = typeof patch === "function" ? patch(state) : patch;
 		return { ...changes, cwd: selectActiveCwd({ ...state, ...changes }) };
 	});
-}
+};
+
+const sessionLoader = createSessionLoader({
+	isOpen: (sessionId) => useSessionsStore.getState().sessions.some((s) => s.sessionId === sessionId),
+	isReadOnly: (sessionId) =>
+		useSessionsStore.getState().sessions.some((s) => s.sessionId === sessionId && s.readOnly === true),
+	landMeta: (meta) =>
+		commitSessionState((state) => ({
+			sessions: [...state.sessions.filter((s) => s.sessionId !== meta.sessionId), meta],
+			lastUsedAt: { ...state.lastUsedAt, [meta.sessionId]: Date.now() },
+		})),
+	readPermissionMode: (sessionId) => useSessionsStore.getState().permissionModes[sessionId],
+	writePermissionMode: applyBackendPermissionMode,
+});
+// Bind the coordinator methods directly; no private forwarding facade.
+const { loadSessionBundle, restorePermissionMode, ensureOpenSession } = sessionLoader;
 
 // Host action writes use the explicit commit; Zustand's public setState is not wrapped.
 const set = commitSessionState;
@@ -466,162 +133,7 @@ export const useSessionsStore = create<SessionsStore>((_set, get) => ({
 	permissionModes: {},
 	lastUsedAt: {},
 
-	// promotion：draft → 真实会话。single-flight 按 draft generation 隔离（不落盘、不进 store）
-	createSession: () => {
-		const draft = get().newSessionDraft;
-		// 没 draft / 还没选项目 = 没什么可转正：不静默建会话，由调用方中止发送并提示
-		if (!draft?.cwd) return Promise.resolve(null);
-		// 同一份 draft 的并发发送/命令共享同一次 create；新 draft（新 generation）必须另起一次
-		if (promotion?.generation === draft.generation) return promotion.done;
-		const done = promoteDraft(draft);
-		const self = { generation: draft.generation, done };
-		promotion = self;
-		void done.finally(() => {
-			if (promotion === self) promotion = null;
-		});
-		return done;
-	},
-
-	activateNewSessionDraft: (cwd) => {
-		const state = get();
-		// 用户导航意图（供启动恢复链判「用户已经自己选过页面」）。刻意不动 activationSeq：
-		// 「已经在 draft 页时再点＋」不该作废在途的 promotion 落地（见单例 draft 的既有断言）。
-		noteUserIntent();
-		const activeSession = state.sessions.find((s) => s.sessionId === state.activeSessionId);
-		if (activeSession) {
-			// 从真实会话点顶部「新会话」：Codex 语义是以**当前对话**为模板，而不是回到后台 draft
-			// 之前记住的项目。输入内容仍挂在全局 inputKey 上，不会因此丢失。
-			// 显式 cwd 只供启动/内部调用覆盖目录；UI 顶部入口不传，因此自然采用当前会话 cwd。
-			const targetCwd = cwd ?? activeSession.cwd;
-			const environment = environmentEntityRef(activeSession.sessionId).environment;
-			claimActivation();
-			const nextDraft = makeDraft(state, {
-				environment,
-				cwd: targetCwd,
-				model: activeSession.model ?? state.lastUsedModel,
-				thinkingLevel: activeSession.thinkingLevel,
-			});
-			nextDraft.permissionMode =
-				environment.kind === "local"
-					? (state.permissionModes[activeSession.sessionId] ?? "default")
-					: "default";
-			set({ activeSessionId: null, newSessionDraft: nextDraft });
-			ensureTrust(targetCwd, environment);
-			return;
-		}
-
-		const existing = state.newSessionDraft;
-		if (existing) {
-			// 已经在 draft 页：再次点击只激活，不覆盖用户在 draft 内选过的配置。
-			// 只有「还没选项目」的那份（开机初始化/补种出来的，cwd === null）接受启动传入的 cwd。
-			const targetCwd = existing.cwd ?? cwd ?? state.cwd;
-			if (
-				targetCwd &&
-				!sameEnvironment(
-					environmentEntityRef(targetCwd).environment,
-					existing.environment ?? LOCAL_ENVIRONMENT,
-				)
-			) {
-				get().activateNewSessionDraftForCwd(targetCwd);
-				return;
-			}
-			set({
-				activeSessionId: null,
-				newSessionDraft: { ...existing, cwd: targetCwd },
-			});
-			if (targetCwd) ensureTrust(targetCwd, currentEnvironment(get()));
-			return;
-		}
-
-		const targetCwd = cwd ?? state.cwd;
-		set({
-			activeSessionId: null,
-			newSessionDraft: makeDraft(state, {
-				cwd: targetCwd,
-				environment: targetCwd ? environmentEntityRef(targetCwd).environment : undefined,
-			}),
-		});
-		if (targetCwd) ensureTrust(targetCwd, currentEnvironment(get()));
-	},
-
-	activateNewSessionDraftForCwd: (cwd, environment = environmentEntityRef(cwd).environment) => {
-		const state = get();
-		const activeSession = state.sessions.find((s) => s.sessionId === state.activeSessionId);
-		const sourceSession =
-			activeSession && sameEnvironment(environmentEntityRef(activeSession.sessionId).environment, environment)
-				? activeSession
-				: undefined;
-		const followsCurrentEnvironment = sameEnvironment(currentEnvironment(state), environment);
-		// 与普通「＋」不同，项目行点击即使已经在 draft 页也是一次新的导航意图：
-		// 淘汰在途 open/create/fork，且换 generation，避免旧 cwd 的 promotion single-flight 被复用。
-		claimActivation();
-		noteUserIntent();
-		const existing = state.newSessionDraft;
-		draftGenerationSeq += existing ? 1 : 0;
-		const changedEnvironment =
-			existing && !sameEnvironment(existing.environment ?? LOCAL_ENVIRONMENT, environment);
-		const newSessionDraft = existing
-			? {
-					...existing,
-					environment,
-					cwd,
-					generation: draftGenerationSeq,
-					...(changedEnvironment
-						? {
-								model: null,
-								modelResolved: false,
-								thinkingResolved: false,
-								permissionMode: "default" as const,
-							}
-						: {}),
-				}
-			: makeDraft(state, {
-					environment,
-					cwd,
-					model: sourceSession?.model ?? (followsCurrentEnvironment ? state.lastUsedModel : null),
-					thinkingLevel: sourceSession?.thinkingLevel,
-				});
-		set({ activeSessionId: null, newSessionDraft });
-		ensureTrust(cwd, environment);
-		rememberCwd(cwd);
-	},
-
-	setDraftCwd: (cwd, environment = environmentEntityRef(cwd).environment) => {
-		claimActivation();
-		noteUserIntent();
-		// cwd 变化即前置信任决策
-		ensureTrust(cwd, environment);
-		set((state) => {
-			const draft = state.newSessionDraft;
-			if (!draft) return {};
-			const changed =
-				draft.cwd !== cwd || !sameEnvironment(draft.environment ?? LOCAL_ENVIRONMENT, environment);
-			return {
-				newSessionDraft: {
-					...draft,
-					environment,
-					cwd,
-					generation: changed ? ++draftGenerationSeq : draft.generation,
-					...(!sameEnvironment(draft.environment ?? LOCAL_ENVIRONMENT, environment)
-						? {
-								model: null,
-								modelResolved: false,
-								thinkingResolved: false,
-								permissionMode: "default" as const,
-							}
-						: {}),
-				},
-			};
-		});
-		// 在选择器里选过项目 = 用户明确表态要用它：立刻记住（典型场景：首启选了项目、还没发消息就退出）
-		rememberCwd(cwd);
-	},
-
-	setDraftPermissionMode: (mode) => {
-		set((state) => ({
-			newSessionDraft: state.newSessionDraft ? { ...state.newSessionDraft, permissionMode: mode } : null,
-		}));
-	},
+	...createSessionDraftActions({ get, set, loadSessionBundle, rememberCwd }),
 
 	switchSession: (sessionId) => {
 		// 同步导航：先领号，在途的 open/create/fork 全部作废（latest-wins 的另一半）
@@ -895,158 +407,8 @@ export const useSessionsStore = create<SessionsStore>((_set, get) => ({
 		}
 	},
 
-	loadModels: async (environment = currentEnvironment(get())) => {
-		const key = environmentKey(environment);
-		const seq = (modelLoads.get(key) ?? 0) + 1;
-		modelLoads.set(key, seq);
-		try {
-			const models = await getExecutionApi(environment).listModels();
-			// 复用上次使用的模型/思考级别（失效则回退到第一个可用模型）
-			const saved = environment.kind === "local" ? await getPi().loadUiState() : null;
-			if (modelLoads.get(key) !== seq) return;
-			const previous = get().modelsByEnvironment[key];
-			set((state) => ({ modelsByEnvironment: { ...state.modelsByEnvironment, [key]: models } }));
-			if (!sameEnvironment(environment, currentEnvironment(get()))) return;
-			const savedModel =
-				saved?.lastUsedModel &&
-				models.some(
-					(m) => m.provider === saved.lastUsedModel?.provider && m.id === saved.lastUsedModel?.modelId,
-				)
-					? saved.lastUsedModel
-					: null;
-			const current = environment.kind === "local" ? get().lastUsedModel : get().newSessionDraft?.model;
-			const fallback = models.find((m) => m.authed) ?? models[0];
-			const draft = get().newSessionDraft;
-			// 首次配置前，列表首项只是未接入的占位。保留持久化选择、会话快照和手选模型。
-			const replacePlaceholder =
-				environment.kind === "local" &&
-				get().activeSessionId === null &&
-				draft &&
-				!draft.modelResolved &&
-				previous &&
-				!previous.some((model) => model.authed) &&
-				fallback?.authed &&
-				!models.some(
-					(model) => model.authed && model.provider === current?.provider && model.id === current?.modelId,
-				);
-			const nextLastUsedModel =
-				savedModel ??
-				(replacePlaceholder ? null : current) ??
-				(fallback ? { provider: fallback.provider, modelId: fallback.id } : null);
-			// 持久化级别也按当前选中模型的能力夹紧（避免恢复后 store 与 UI/SDK 实际生效值不一致）
-			const nextModelRecord = nextLastUsedModel
-				? models.find((m) => m.provider === nextLastUsedModel.provider && m.id === nextLastUsedModel.modelId)
-				: undefined;
-			const supportedLevels = nextModelRecord?.thinkingLevels;
-			const rawLevel = saved?.lastUsedThinkingLevel ?? get().lastUsedThinkingLevel;
-			const clampedLevel =
-				supportedLevels && supportedLevels.length > 0
-					? clampThinkingLevel(rawLevel, supportedLevels)
-					: rawLevel;
-			// draft 的起步模型：已定（会话快照/用户选过）就保留，没定就用刚解析出的默认值
-			const draftModel = draft?.modelResolved ? draft.model : nextLastUsedModel;
-			const draftModelRecord = draftModel
-				? models.find((m) => m.provider === draftModel.provider && m.id === draftModel.modelId)
-				: undefined;
-			set({
-				models,
-				lastUsedModel: nextLastUsedModel,
-				lastUsedThinkingLevel: clampedLevel,
-				// draft 起步值（spec §5.1）：**分字段**判断已定/未定——
-				// 模型未定时用默认值补；档位已定的仍要按所选模型的能力夹紧（与全局/会话同一套规则）
-				newSessionDraft: draft
-					? {
-							...draft,
-							model: draftModel,
-							thinkingLevel: clampThinkingLevel(
-								draft.thinkingResolved ? draft.thinkingLevel : clampedLevel,
-								draftModelRecord?.thinkingLevels ?? [],
-							),
-						}
-					: null,
-			});
-		} catch (error) {
-			console.error("加载模型列表失败", error);
-			pushToast("warning", "toast.modelsLoadFailed", errText(error));
-		}
-	},
-
-	/**
-	 * 切换当前会话的模型：更新跟随记录（新会话起步用）+ 当前会话（只影响该会话），并同步 SDK。
-	 * 乐观更新，SDK 同步失败回滚 + toast（范式同 setSessionPermissionMode）——
-	 * 动作反馈属 toast，不进会话错误卡、不跨会话残留。
-	 */
-	setCurrentModel: async (provider, modelId) => {
-		// 思考深度跟随新模型能力收缩（就近向上找，找不到再取最高档，与 UI 一致）
-		const state = get();
-		const nextModel = state.models.find((m) => m.provider === provider && m.id === modelId);
-		let thinkingLevel = state.lastUsedThinkingLevel;
-		if (nextModel?.thinkingLevels && nextModel.thinkingLevels.length > 0) {
-			thinkingLevel = clampThinkingLevel(thinkingLevel, nextModel.thinkingLevels);
-		}
-		await optimisticSessionSetting("切换模型", "toast.modelSwitchFailed", () => ({
-			global: { lastUsedModel: { provider, modelId }, lastUsedThinkingLevel: thinkingLevel },
-			sessionPatch: { model: { provider, modelId }, thinkingLevel },
-			// draft 页：选择写进 draft 配置（两个 resolved 位分字段置位，互不干扰）
-			draftPatch: {
-				model: { provider, modelId },
-				thinkingLevel,
-				modelResolved: true,
-				thinkingResolved: true,
-			},
-			uiState: { lastUsedModel: { provider, modelId }, lastUsedThinkingLevel: thinkingLevel },
-			sync: (sessionId) => getExecutionApi(sessionId).setModel({ sessionId, provider, modelId }),
-		}));
-	},
-
-	/** 切换当前会话的思考深度：更新跟随记录 + 当前会话（只影响该会话），并同步 SDK（失败回滚 + toast） */
-	setThinkingLevel: async (level) => {
-		await optimisticSessionSetting("切换思考深度", "toast.thinkingSwitchFailed", () => ({
-			global: { lastUsedThinkingLevel: level },
-			sessionPatch: { thinkingLevel: level },
-			// draft 页：只置「档位已定」，**不得**碰 modelResolved（改档位 ≠ 改模型，模型仍要能按默认补齐）
-			draftPatch: { thinkingLevel: level, thinkingResolved: true },
-			uiState: { lastUsedThinkingLevel: level },
-			sync: (sessionId) => getExecutionApi(sessionId).setThinkingLevel({ sessionId, level }),
-		}));
-	},
-
-	/**
-	 * 切换会话权限模式：乐观更新 + IPC 同步，失败回滚 + toast（范式同 setChannelWatchEnabled）。
-	 * 新会话页的档位不走这里（它存在 `newSessionDraft.permissionMode`，promotion 后由 store 应用）。
-	 * 后端为内存态即时生效（每次 tool_call 实时读），无需重升会话。
-	 */
-	setSessionPermissionMode: async (sessionId, mode) => {
-		const previous = get().permissionModes[sessionId] ?? "default";
-		set((state) => ({ permissionModes: withPermissionMode(state.permissionModes, sessionId, mode) }));
-		try {
-			await getExecutionApi(sessionId).setPermissionMode({ sessionId, mode });
-			// D7：IPC 成功才记（失败回滚不记）；传 default 则会删键
-			if (environmentEntityRef(sessionId).environment.kind === "local") {
-				useUiPreferencesStore.getState().rememberPermissionMode(sessionId, mode);
-			}
-		} catch (error) {
-			set((state) => ({ permissionModes: withPermissionMode(state.permissionModes, sessionId, previous) }));
-			console.error("切换权限模式失败", error);
-			pushToast("warning", "toast.permissionModeFailed", errText(error));
-		}
-	},
+	...createSessionModelActions({ get, set }),
 }));
-
-const sessionLoader = createSessionLoader({
-	isOpen: (sessionId) => useSessionsStore.getState().sessions.some((s) => s.sessionId === sessionId),
-	isReadOnly: (sessionId) =>
-		useSessionsStore.getState().sessions.some((s) => s.sessionId === sessionId && s.readOnly === true),
-	landMeta: (meta) =>
-		commitSessionState((state) => ({
-			sessions: [...state.sessions.filter((s) => s.sessionId !== meta.sessionId), meta],
-			lastUsedAt: { ...state.lastUsedAt, [meta.sessionId]: Date.now() },
-		})),
-	readPermissionMode: (sessionId) => useSessionsStore.getState().permissionModes[sessionId],
-	writePermissionMode: applyBackendPermissionMode,
-});
-// Bind the coordinator methods directly; no private forwarding facade.
-const { loadSessionBundle, restorePermissionMode, ensureOpenSession } = sessionLoader;
 
 const remoteRecovery = new Map<string, number>();
 export function invalidateEnvironmentSessions(environment: EnvironmentRef): number {

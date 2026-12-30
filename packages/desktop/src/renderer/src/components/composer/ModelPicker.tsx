@@ -155,7 +155,7 @@ export function ModelPicker() {
 			{open && (
 				<div
 					data-composer-overlay=""
-					className="absolute right-0 bottom-full z-30 mb-1 w-72 rounded-xl bg-surface p-1 shadow-pop"
+					className="absolute right-0 bottom-full z-30 mb-1.5 w-72 rounded-xl border border-border/75 bg-surface p-1 shadow-pop"
 				>
 					<div className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 pr-3">
 						<SearchIcon size={13} className="shrink-0 text-ink-faint" />

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { lstat, mkdir, open, readFile, realpath, rename, rm, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import lockfile from "proper-lockfile";
+import { invalidateArtifact } from "./artifact-store";
 import { assertRealTargetInsideWorkspace } from "./vault-paths";
 
 const files = {
@@ -58,6 +59,7 @@ async function durableReplace(path: string, bytes: Buffer): Promise<void> {
 			await handle.close();
 		}
 		await rename(temp, path);
+		invalidateArtifact(path);
 		await syncDirectory(dir);
 	} finally {
 		await rm(temp, { force: true }).catch(() => undefined);
@@ -121,6 +123,7 @@ async function recoverWorldFiles(cwd: string): Promise<void> {
 		if (current === image.before) continue;
 		if (image.before === null) {
 			await unlink(path);
+			invalidateArtifact(path);
 			await syncDirectory(dirname(path));
 		} else {
 			await durableReplace(path, Buffer.from(image.before, "base64"));

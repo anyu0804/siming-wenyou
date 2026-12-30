@@ -11,6 +11,7 @@ import { summaryLabel } from "./meta-summary-label";
 import { ToolCallCard } from "./ToolCallCard";
 import { type ActiveSubagent, useActivityStatus } from "./use-activity-status";
 import { useShownWorking } from "./use-shown-working";
+import { isWenyouArtifactTool, WenyouArtifactStrip } from "./WenyouToolCard";
 
 export type { MetaItem };
 
@@ -114,6 +115,11 @@ export const MetaGroup = memo(function MetaGroup({
 	const dots = useMemo(() => dotsFromItems(items), [items]);
 	// 分类汇总：worked 态标题行（working 期不显示；展开组时标题仍在）
 	const segments = useMemo(() => summarizeCategories(items, subagentCount), [items, subagentCount]);
+	// 已完成的文游核心产物条（局势书/国策/沙盘/结算/体检）：组收起时静静浮在轨迹下方，展开后自动让位避免重复
+	const wenyouArtifacts = useMemo(
+		() => items.flatMap((item) => item.tools.filter(isWenyouArtifactTool)),
+		[items],
+	);
 
 	// 滞后缓冲：working 信号消失后需保持缓冲才显示 worked（turn 间隙内不闪烁）；
 	// 与 CenterOrb 中央动画共用同一 hook，两处显隐节奏一致
@@ -193,6 +199,13 @@ export const MetaGroup = memo(function MetaGroup({
 			>
 				{content}
 			</DeferredDetails>
+			{wenyouArtifacts.length > 0 && (
+				<div className="mt-1.5 flex flex-col gap-1.5 peer-open:hidden">
+					{wenyouArtifacts.map((tool) => (
+						<WenyouArtifactStrip key={tool.key} tool={tool} />
+					))}
+				</div>
+			)}
 		</div>
 	);
 }, metaGroupPropsEqual);

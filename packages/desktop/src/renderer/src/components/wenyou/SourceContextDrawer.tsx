@@ -100,13 +100,13 @@ export function SourceContextDrawer() {
 			role="dialog"
 			aria-label="群聊原文核查抽屉"
 		>
-			<div className="flex shrink-0 items-center gap-1 border-b border-border px-4 py-2 @max-[28rem]/canvas:px-2">
+			<div className="wy-head px-5 py-2.5 @max-[28rem]/canvas:px-2.5">
 				<div className="min-w-0 flex-1">
 					<h2 className="wy-title truncate text-ui-18 font-semibold text-ink" title={data?.groupName}>
 						{data?.groupName ?? "群聊原文"}
 					</h2>
 					{data && (
-						<p className="truncate text-ui-13 text-ink-dim">
+						<p className="truncate text-ui-13 text-ink-dim tabular-nums">
 							当前 {data.messages.length} 条 · 共 {totalInGroup} 条
 						</p>
 					)}
@@ -148,7 +148,7 @@ export function SourceContextDrawer() {
 								<div
 									key={msg.sourceId}
 									ref={msg.sourceId === data.targetSourceId ? targetRowRef : undefined}
-									className={`rounded-xl border-l-[3px] px-5 py-3 select-text @max-[28rem]/canvas:px-3 ${cited ? "border-accent bg-surface shadow-soft" : "border-transparent"}`}
+									className={`rounded-2xl border-l-2 px-5 py-3.5 select-text transition-colors @max-[28rem]/canvas:px-3 ${cited ? "wy-card border-l-[3px] border-l-accent" : "border-transparent hover:bg-hover/45"}`}
 								>
 									<div className="flex flex-wrap items-baseline justify-between gap-2">
 										<div className="flex min-w-0 items-center gap-3">

@@ -1,13 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { type Dirent, existsSync } from "node:fs";
-import { lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, join, relative, resolve } from "node:path";
+import { mkdir, open, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { type SessionInfo, SessionManager } from "@earendil-works/pi-coding-agent";
 import type {
 	EvidenceMessageRecord,
 	GroupRole,
 	RollingLedgerEntry,
-	SituationBriefing,
 	WenyouBulletinAnchor,
 	WenyouGlobalSearchResult,
 	WenyouLocalGroupStat,
@@ -16,6 +15,7 @@ import type {
 	WenyouSearchScope,
 	WenyouSpeakerStat,
 } from "@percho/shared";
+import { briefingFiles, safeMarkdownFiles } from "./artifact-store";
 import {
 	detectSenderRoles,
 	hasDiceNameHint,
@@ -23,24 +23,18 @@ import {
 	isNoiseMessage,
 	isPureMediaOrSystemNoise,
 } from "./chat-digest";
+import { evidenceSnapshot } from "./evidence-store";
+import { fileFingerprint } from "./file-cache";
 import {
 	cursorsJsonPath,
 	evidenceJsonlPath,
 	inferGroupMeta,
 	loadCursors,
-	loadEvidenceRecords,
 	matchesDateBound,
 	normalizeDateBound,
 	normalizeEvidenceTimestamp,
 	pullQqGroupsIncremental,
 } from "./qq-ingest";
-import {
-	isPrivateVaultPath,
-	isRawChatPath,
-	normalizeVaultPath,
-	parseMarkdownWithFrontmatter,
-	resolveRealPathInsideWorkspace,
-} from "./vault-paths";
 
 const LOCAL_INDEX_CACHE_VERSION = 1;
 const MAX_TOP_SPEAKERS = 15;
@@ -51,7 +45,6 @@ const MAX_SESSIONS_TO_SCAN = 50;
 const MAX_SESSION_FILE_BYTES = 8 * 1024 * 1024;
 const MAX_SESSION_LINES_PER_FILE = 4_000;
 const MAX_SESSION_LINE_CHARS = 200_000;
-const MAX_MARKDOWN_FILE_BYTES = 2 * 1024 * 1024;
 const RULING_BOOST_RE = /(?:【(?:裁定|公告|世界事件|回合结算|战报|条约|公报|大事记)】|裁定如下|本回合结算)/;
 
 interface LocalIndexCacheEnvelope {
@@ -72,39 +65,12 @@ async function atomicWriteJson(filePath: string, data: unknown): Promise<void> {
 	}
 }
 
-async function readBoundarySample(filePath: string, size: number): Promise<string> {
-	if (size <= 0) return "";
-	let fh: Awaited<ReturnType<typeof open>> | null = null;
-	try {
-		fh = await open(filePath, "r");
-		const sampleLen = Math.min(64, size);
-		const headBuf = Buffer.alloc(sampleLen);
-		await fh.read(headBuf, 0, sampleLen, 0);
-		if (size <= 64) {
-			return headBuf.toString("hex");
-		}
-		const tailBuf = Buffer.alloc(sampleLen);
-		await fh.read(tailBuf, 0, sampleLen, size - sampleLen);
-		return `${headBuf.toString("hex")}:${tailBuf.toString("hex")}`;
-	} catch {
-		return "";
-	} finally {
-		await fh?.close().catch(() => undefined);
-	}
-}
-
 async function computeEvidenceCacheFingerprint(cwd: string): Promise<string> {
-	const evFile = evidenceJsonlPath(cwd);
-	const curFile = cursorsJsonPath(cwd);
-	const [evStat, curStat] = await Promise.all([
-		existsSync(evFile) ? stat(evFile).catch(() => null) : Promise.resolve(null),
-		existsSync(curFile) ? stat(curFile).catch(() => null) : Promise.resolve(null),
+	const versions = await Promise.all([
+		fileFingerprint(evidenceJsonlPath(cwd)),
+		fileFingerprint(cursorsJsonPath(cwd)),
 	]);
-	const evSample = evStat ? await readBoundarySample(evFile, evStat.size) : "";
-	return [
-		evStat ? `${evStat.size}:${Math.trunc(evStat.mtimeMs)}:${evSample}` : "no-ev",
-		curStat ? `${curStat.size}:${Math.trunc(curStat.mtimeMs)}` : "no-cur",
-	].join("|");
+	return versions.join("|");
 }
 
 async function collectOfflineFilesNeedingIngest(cwd: string): Promise<boolean> {
@@ -117,7 +83,7 @@ async function collectOfflineFilesNeedingIngest(cwd: string): Promise<boolean> {
 		for (const f of cur.sourceFiles ?? []) knownFiles.add(f);
 	}
 	const curFile = cursorsJsonPath(cwd);
-	const curMtimeMs = existsSync(curFile) ? (await stat(curFile).catch(() => null))?.mtimeMs ?? 0 : 0;
+	const curMtimeMs = existsSync(curFile) ? ((await stat(curFile).catch(() => null))?.mtimeMs ?? 0) : 0;
 
 	async function scanDir(dir: string, relPrefix = ""): Promise<boolean> {
 		let entries: Dirent[];
@@ -181,15 +147,17 @@ export async function getLocalWorldStats(
 		}
 	}
 
-	const [allRecords, cursors] = await Promise.all([loadEvidenceRecords(cwd), loadCursors(cwd)]);
+	const [{ records: allRecords }, cursors] = await Promise.all([evidenceSnapshot(cwd), loadCursors(cwd)]);
 	const sinceNorm = normalizeDateBound(options?.since, "since");
 	const untilNorm = normalizeDateBound(options?.until, "until");
 
-	const records = allRecords.filter((rec) => {
-		if (sinceNorm && !matchesDateBound(rec.timestamp, sinceNorm, "since")) return false;
-		if (untilNorm && !matchesDateBound(rec.timestamp, untilNorm, "until")) return false;
-		return true;
-	});
+	const records = !hasDateFilter
+		? allRecords
+		: allRecords.filter((rec) => {
+				if (sinceNorm && !matchesDateBound(rec.timestamp, sinceNorm, "since")) return false;
+				if (untilNorm && !matchesDateBound(rec.timestamp, untilNorm, "until")) return false;
+				return true;
+			});
 
 	const { gmSenders, diceSenders } = detectSenderRoles(records);
 
@@ -306,16 +274,20 @@ export async function getLocalWorldStats(
 	}
 
 	const groups: WenyouLocalGroupStat[] = [...groupStatsMap.values()].sort(
-		(a, b) => b.meaningfulCount - a.meaningfulCount || b.totalCount - a.totalCount || a.groupId.localeCompare(b.groupId),
+		(a, b) =>
+			b.meaningfulCount - a.meaningfulCount ||
+			b.totalCount - a.totalCount ||
+			a.groupId.localeCompare(b.groupId),
 	);
 
 	const topSpeakers: WenyouSpeakerStat[] = [...speakerStatsMap.values()]
 		.map((sp): WenyouSpeakerStat => {
-			const roleHint: "gm_candidate" | "dice_candidate" | undefined = diceSenders.has(sp.sender) || hasDiceNameHint(sp.sender)
-				? "dice_candidate"
-				: gmSenders.has(sp.sender) || hasGmNameHint(sp.sender)
-					? "gm_candidate"
-					: undefined;
+			const roleHint: "gm_candidate" | "dice_candidate" | undefined =
+				diceSenders.has(sp.sender) || hasDiceNameHint(sp.sender)
+					? "dice_candidate"
+					: gmSenders.has(sp.sender) || hasGmNameHint(sp.sender)
+						? "gm_candidate"
+						: undefined;
 			return {
 				sender: sp.sender,
 				...(sp.senderId ? { senderId: sp.senderId } : {}),
@@ -325,7 +297,10 @@ export async function getLocalWorldStats(
 				...(roleHint ? { roleHint } : {}),
 			};
 		})
-		.sort((a, b) => b.totalChars - a.totalChars || b.messageCount - a.messageCount || a.sender.localeCompare(b.sender))
+		.sort(
+			(a, b) =>
+				b.totalChars - a.totalChars || b.messageCount - a.messageCount || a.sender.localeCompare(b.sender),
+		)
 		.slice(0, MAX_TOP_SPEAKERS);
 
 	bulletinCandidates.sort(
@@ -398,62 +373,6 @@ function normalizeDirForCompare(dirPath: string): string {
 	return process.platform === "win32" ? resolved.toLowerCase() : resolved;
 }
 
-const SKIPPED_WALK_DIRS = new Set(["private", ".wenyou", ".git", "node_modules"]);
-
-async function walkMarkdownFiles(root: string, relDir: string): Promise<string[]> {
-	const dir = join(root, relDir);
-	if (!existsSync(dir)) return [];
-	try {
-		const dirLstat = await lstat(dir);
-		if (dirLstat.isSymbolicLink() || !dirLstat.isDirectory()) return [];
-	} catch {
-		return [];
-	}
-	let entries: Dirent[];
-	try {
-		entries = await readdir(dir, { withFileTypes: true });
-	} catch {
-		return [];
-	}
-	const out: string[] = [];
-	for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-		if (entry.isSymbolicLink()) continue;
-		const rel = `${relDir}/${entry.name}`;
-		if (entry.isDirectory()) {
-			if (SKIPPED_WALK_DIRS.has(entry.name.toLowerCase())) continue;
-			out.push(...(await walkMarkdownFiles(root, rel)));
-		} else if (entry.isFile() && entry.name.toLowerCase().endsWith(".md")) {
-			if (isPrivateVaultPath(rel)) continue;
-			out.push(rel);
-		}
-	}
-	return out;
-}
-
-async function readSafeWorkspaceMarkdown(
-	cwd: string,
-	realRoot: string,
-	relPath: string,
-): Promise<{ raw: string; mtimeMs: number } | null> {
-	if (isPrivateVaultPath(relPath) || isRawChatPath(relPath)) return null;
-	let realTarget: string;
-	try {
-		realTarget = await resolveRealPathInsideWorkspace(cwd, relPath);
-	} catch {
-		return null;
-	}
-	const realRel = normalizeVaultPath(relative(realRoot, realTarget));
-	if (isPrivateVaultPath(realRel) || isRawChatPath(realRel)) return null;
-	try {
-		const st = await stat(realTarget);
-		if (!st.isFile() || st.size > MAX_MARKDOWN_FILE_BYTES) return null;
-		const raw = await readFile(realTarget, "utf8");
-		return { raw, mtimeMs: st.mtimeMs };
-	} catch {
-		return null;
-	}
-}
-
 async function readSessionFileBounded(filePath: string, maxBytes = MAX_SESSION_FILE_BYTES): Promise<string> {
 	const st = await stat(filePath);
 	if (!st.isFile() || st.size <= 0) return "";
@@ -520,14 +439,16 @@ function parseVisibleSessionMessages(rawJsonl: string): {
 	const messages: Array<{ role: string; text: string; timestamp?: string }> = [];
 
 	const allLines = rawJsonl.split(/\r?\n/);
-	const startLine = allLines.length > MAX_SESSION_LINES_PER_FILE ? allLines.length - MAX_SESSION_LINES_PER_FILE : 0;
+	const startLine =
+		allLines.length > MAX_SESSION_LINES_PER_FILE ? allLines.length - MAX_SESSION_LINES_PER_FILE : 0;
 
 	// 若因行数上限跳过头部，先快速扫描头部几行提取早期 session_info 名称
 	if (startLine > 0) {
 		const headLimit = Math.min(startLine, 32);
 		for (let i = 0; i < headLimit; i += 1) {
 			const trimmed = allLines[i]?.trim();
-			if (!trimmed || !trimmed.includes('"session_info"') || trimmed.length > MAX_SESSION_LINE_CHARS) continue;
+			if (!trimmed || !trimmed.includes('"session_info"') || trimmed.length > MAX_SESSION_LINE_CHARS)
+				continue;
 			try {
 				const entry = JSON.parse(trimmed) as Record<string, unknown>;
 				if (entry?.type === "session_info" && typeof entry.name === "string" && entry.name.trim()) {
@@ -560,7 +481,8 @@ function parseVisibleSessionMessages(rawJsonl: string): {
 			if (entry.display !== true) continue;
 			const text = extractVisibleMessageText(entry.content).trim();
 			if (!text) continue;
-			const ts = typeof entry.timestamp === "string" ? normalizeEvidenceTimestamp(entry.timestamp) : undefined;
+			const ts =
+				typeof entry.timestamp === "string" ? normalizeEvidenceTimestamp(entry.timestamp) : undefined;
 			messages.push({ role: "custom", text, ...(ts ? { timestamp: ts } : {}) });
 			continue;
 		}
@@ -610,7 +532,10 @@ export async function searchWenyouWorld(
 	options: GlobalSearchOptions,
 ): Promise<WenyouGlobalSearchResult> {
 	const scope: WenyouSearchScope = options.scope ?? "all";
-	const limit = Math.max(1, Math.min(MAX_GLOBAL_SEARCH_LIMIT, Math.floor(options.limit ?? DEFAULT_GLOBAL_SEARCH_LIMIT)));
+	const limit = Math.max(
+		1,
+		Math.min(MAX_GLOBAL_SEARCH_LIMIT, Math.floor(options.limit ?? DEFAULT_GLOBAL_SEARCH_LIMIT)),
+	);
 	const terms = tokenizeQuery(options.query);
 	if (terms.length === 0) {
 		return {
@@ -634,16 +559,20 @@ export async function searchWenyouWorld(
 		return true;
 	};
 
-	const evidenceHits: WenyouSearchHit[] = [];
-	const briefingHits: WenyouSearchHit[] = [];
-	const ledgerHits: WenyouSearchHit[] = [];
-	const canonHits: WenyouSearchHit[] = [];
-	const policyHits: WenyouSearchHit[] = [];
-	const sessionHits: WenyouSearchHit[] = [];
+	// Keep at most one page per category until the quota is known. Only the
+	// final selection materializes hits and computes snippets.
+	type HitFactory = () => WenyouSearchHit;
+	let totalMatched = 0;
+	const evidenceHits: HitFactory[] = [];
+	const briefingHits: HitFactory[] = [];
+	const ledgerHits: HitFactory[] = [];
+	const canonHits: HitFactory[] = [];
+	const policyHits: HitFactory[] = [];
+	const sessionHits: HitFactory[] = [];
 
 	// 1. evidence
 	if (scope === "all" || scope === "evidence") {
-		const records = await loadEvidenceRecords(cwd);
+		const { records } = await evidenceSnapshot(cwd);
 		const roles = options.excludeNoise ? detectSenderRoles(records) : null;
 		const prevByGroup = new Map<string, EvidenceMessageRecord>();
 		const nonNoiseIds = new Set<string>();
@@ -669,7 +598,9 @@ export async function searchWenyouWorld(
 			if (untilNorm && !matchesDateBound(rec.timestamp, untilNorm, "until")) continue;
 			const hay = `${rec.sender}\n${rec.groupName}\n${rec.sourceId}\n${rec.text}`.toLowerCase();
 			if (!matchesAllTerms(hay, terms)) continue;
-			evidenceHits.push({
+			totalMatched++;
+			if (evidenceHits.length >= limit) continue;
+			evidenceHits.push(() => ({
 				id: `evidence:${rec.sourceId}`,
 				category: "evidence",
 				title: rec.sender,
@@ -677,7 +608,7 @@ export async function searchWenyouWorld(
 				snippet: buildSnippet(rec.text, terms),
 				...(rec.timestamp ? { timestamp: rec.timestamp } : {}),
 				sourceId: rec.sourceId,
-			});
+			}));
 		}
 	}
 
@@ -686,52 +617,19 @@ export async function searchWenyouWorld(
 		const briefingsDir = join(cwd, "02-局势简报与台账", "briefings");
 		if (existsSync(briefingsDir)) {
 			try {
-				const entries = await readdir(briefingsDir, { withFileTypes: true });
-				const briefings: SituationBriefing[] = [];
-				for (const entry of entries) {
-					if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
-					try {
-						const parsed = JSON.parse(await readFile(join(briefingsDir, entry.name), "utf8")) as Partial<SituationBriefing>;
-						if (typeof parsed.id === "string" && typeof parsed.headline === "string") {
-							briefings.push({
-								id: parsed.id,
-								title: typeof parsed.title === "string" ? parsed.title : parsed.id,
-								turnLabel: typeof parsed.turnLabel === "string" ? parsed.turnLabel : "",
-								createdAt: typeof parsed.createdAt === "string" ? parsed.createdAt : "",
-								headline: parsed.headline,
-								progressItems: Array.isArray(parsed.progressItems) ? parsed.progressItems : [],
-								diplomacySummary: typeof parsed.diplomacySummary === "string" ? parsed.diplomacySummary : "",
-								intelChecks: Array.isArray(parsed.intelChecks) ? parsed.intelChecks : [],
-								strategicJudgment: typeof parsed.strategicJudgment === "string" ? parsed.strategicJudgment : "",
-								coveredSourceIds: Array.isArray(parsed.coveredSourceIds) ? parsed.coveredSourceIds : [],
-								markdownPath: typeof parsed.markdownPath === "string" ? parsed.markdownPath : "",
-								jsonPath:
-									typeof parsed.jsonPath === "string"
-										? parsed.jsonPath
-										: `02-局势简报与台账/briefings/${entry.name}`,
-							});
-						}
-					} catch {
-						// skip invalid briefing json
-					}
-				}
-				briefings.sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || "") || b.id.localeCompare(a.id));
+				const briefings = await briefingFiles(cwd);
 				for (const b of briefings) {
 					if (!matchesOptionalDate(b.createdAt)) continue;
 					const progressText = b.progressItems.map((p) => `${p.title ?? ""} ${p.detail ?? ""}`).join("\n");
 					const intelText = b.intelChecks.map((c) => `${c.claim ?? ""} ${c.verdict ?? ""}`).join("\n");
-					const fullBody = [
-						b.headline,
-						b.diplomacySummary,
-						b.strategicJudgment,
-						progressText,
-						intelText,
-					]
+					const fullBody = [b.headline, b.diplomacySummary, b.strategicJudgment, progressText, intelText]
 						.filter(Boolean)
 						.join("\n");
 					const hay = `${b.title}\n${b.turnLabel}\n${b.id}\n${fullBody}`.toLowerCase();
 					if (!matchesAllTerms(hay, terms)) continue;
-					briefingHits.push({
+					totalMatched++;
+					if (briefingHits.length >= limit) continue;
+					briefingHits.push(() => ({
 						id: `briefing:${b.id}`,
 						category: "briefing",
 						title: b.title,
@@ -740,7 +638,7 @@ export async function searchWenyouWorld(
 						...(b.createdAt ? { timestamp: normalizeEvidenceTimestamp(b.createdAt) || b.createdAt } : {}),
 						relPath: b.markdownPath || b.jsonPath,
 						artifactId: b.id,
-					});
+					}));
 				}
 			} catch {
 				// ignore unreadable briefings dir
@@ -750,9 +648,7 @@ export async function searchWenyouWorld(
 		const ledgerFile = join(cwd, "02-局势简报与台账", "rolling-ledger.json");
 		if (existsSync(ledgerFile)) {
 			try {
-				const raw = JSON.parse(await readFile(ledgerFile, "utf8")) as
-					| { entries?: unknown[] }
-					| unknown[];
+				const raw = JSON.parse(await readFile(ledgerFile, "utf8")) as { entries?: unknown[] } | unknown[];
 				const list = Array.isArray(raw) ? raw : Array.isArray(raw?.entries) ? raw.entries : [];
 				for (let i = list.length - 1; i >= 0; i -= 1) {
 					const rawItem = list[i];
@@ -773,7 +669,9 @@ export async function searchWenyouWorld(
 					const hay = `${tag}\n${faction}\n${summary}\n${refs.join(" ")}`.toLowerCase();
 					if (!matchesAllTerms(hay, terms)) continue;
 					const entryId = typeof entry.id === "string" && entry.id ? entry.id : `ledger-${i + 1}`;
-					ledgerHits.push({
+					totalMatched++;
+					if (ledgerHits.length >= limit) continue;
+					ledgerHits.push(() => ({
 						id: `ledger:${entryId}`,
 						category: "ledger",
 						title: faction ? `${tag} ${faction}` : tag,
@@ -784,7 +682,7 @@ export async function searchWenyouWorld(
 							: {}),
 						...(refs[0] ? { sourceId: refs[0] } : {}),
 						artifactId: entryId,
-					});
+					}));
 				}
 			} catch {
 				// ignore invalid ledger json
@@ -794,29 +692,20 @@ export async function searchWenyouWorld(
 
 	// 3. canon_policy
 	if (scope === "all" || scope === "canon_policy") {
-		let realRoot = resolve(cwd);
-		try {
-			realRoot = await realpath(realRoot);
-		} catch {
-			// fall back to resolved cwd
-		}
-
 		const canonRoots: Array<{ dir: string; label: string }> = [
 			{ dir: "01-设定与国力实册", label: "设定与国力实册" },
 			{ dir: "04-编年史与条约", label: "编年史与条约" },
 		];
 		for (const { dir, label } of canonRoots) {
-			const files = await walkMarkdownFiles(cwd, dir);
-			for (const rel of files) {
-				const loaded = await readSafeWorkspaceMarkdown(cwd, realRoot, rel);
-				if (!loaded) continue;
-				const { data, body } = parseMarkdownWithFrontmatter(loaded.raw);
+			for (const { rel, data, body, mtimeMs } of await safeMarkdownFiles(cwd, dir)) {
 				const heading = body.match(/^#\s+(.+)$/m)?.[1]?.trim();
 				const title = typeof data.title === "string" ? data.title : heading || basename(rel, ".md");
 				const hay = `${title}\n${rel}\n${body}`.toLowerCase();
 				if (!matchesAllTerms(hay, terms)) continue;
-				const ts = normalizeEvidenceTimestamp(loaded.mtimeMs);
-				canonHits.push({
+				const ts = normalizeEvidenceTimestamp(mtimeMs);
+				totalMatched++;
+				if (canonHits.length >= limit) continue;
+				canonHits.push(() => ({
 					id: `canon:${rel}`,
 					category: "canon",
 					title,
@@ -824,18 +713,13 @@ export async function searchWenyouWorld(
 					snippet: buildSnippet(body || title, terms),
 					...(ts ? { timestamp: ts } : {}),
 					relPath: rel,
-				});
+				}));
 			}
 		}
 
-		const policyFiles = await walkMarkdownFiles(cwd, "03-国策与文书");
-		for (const rel of policyFiles) {
-			const loaded = await readSafeWorkspaceMarkdown(cwd, realRoot, rel);
-			if (!loaded) continue;
-			const { data, body } = parseMarkdownWithFrontmatter(loaded.raw);
+		for (const { rel, data, body, mtimeMs } of await safeMarkdownFiles(cwd, "03-国策与文书")) {
 			const stem = basename(rel, ".md");
-			const createdAt =
-				typeof data.createdAt === "string" ? data.createdAt : new Date(loaded.mtimeMs).toISOString();
+			const createdAt = typeof data.createdAt === "string" ? data.createdAt : new Date(mtimeMs).toISOString();
 			if (!matchesOptionalDate(createdAt)) continue;
 			const heading = body.match(/^#\s+(.+)$/m)?.[1]?.trim();
 			const title = typeof data.title === "string" ? data.title : heading || stem;
@@ -845,16 +729,19 @@ export async function searchWenyouWorld(
 			const hay = `${title}\n${actor}\n${turnLabel}\n${rel}\n${body}`.toLowerCase();
 			if (!matchesAllTerms(hay, terms)) continue;
 			const artifactId = typeof data.id === "string" ? data.id : stem;
-			policyHits.push({
+			totalMatched++;
+			if (policyHits.length >= limit) continue;
+			policyHits.push(() => ({
 				id: `policy:${artifactId}`,
 				category: "policy",
 				title,
-				subtitle: [serialNo ? `#${serialNo}` : "", actor, turnLabel].filter(Boolean).join(" · ") || "国策与文书",
+				subtitle:
+					[serialNo ? `#${serialNo}` : "", actor, turnLabel].filter(Boolean).join(" · ") || "国策与文书",
 				snippet: buildSnippet(body || title, terms),
 				...(createdAt ? { timestamp: normalizeEvidenceTimestamp(createdAt) || createdAt } : {}),
 				relPath: rel,
 				artifactId,
-			});
+			}));
 		}
 	}
 
@@ -892,7 +779,8 @@ export async function searchWenyouWorld(
 				const title =
 					parsed.sessionName ||
 					info.name?.trim() ||
-					(info.firstMessage?.trim().replace(/\s+/g, " ").slice(0, 48) || info.id);
+					info.firstMessage?.trim().replace(/\s+/g, " ").slice(0, 48) ||
+					info.id;
 				const modTs = info.modified ? normalizeEvidenceTimestamp(info.modified.getTime()) : undefined;
 
 				let matchedSnippet = "";
@@ -903,7 +791,7 @@ export async function searchWenyouWorld(
 				if (matchesAllTerms(title.toLowerCase(), terms) && matchesOptionalDate(modTs)) {
 					matched = true;
 					const latestMsg = parsed.messages[parsed.messages.length - 1];
-					matchedSnippet = buildSnippet(latestMsg?.text || title, terms);
+					matchedSnippet = latestMsg?.text || title;
 					matchedTs = latestMsg?.timestamp || modTs;
 				}
 
@@ -913,7 +801,7 @@ export async function searchWenyouWorld(
 					if (!matchesOptionalDate(m.timestamp || modTs)) continue;
 					if (matchesAllTerms(`${title}\n${m.text}`.toLowerCase(), terms)) {
 						matched = true;
-						matchedSnippet = buildSnippet(m.text, terms);
+						matchedSnippet = m.text;
 						matchedTs = m.timestamp || modTs;
 						break;
 					}
@@ -927,45 +815,41 @@ export async function searchWenyouWorld(
 						if (matchesAllTerms(combined.toLowerCase(), terms)) {
 							matched = true;
 							const hitMsg =
-								[...visibleInRange].reverse().find((m) => terms.some((t) => m.text.toLowerCase().includes(t))) ??
+								[...visibleInRange]
+									.reverse()
+									.find((m) => terms.some((t) => m.text.toLowerCase().includes(t))) ??
 								visibleInRange[visibleInRange.length - 1]!;
-							matchedSnippet = buildSnippet(hitMsg.text, terms);
+							matchedSnippet = hitMsg.text;
 							matchedTs = hitMsg.timestamp || modTs;
 						}
 					}
 				}
 
 				if (!matched) continue;
-				sessionHits.push({
+				totalMatched++;
+				if (sessionHits.length >= limit) continue;
+				sessionHits.push(() => ({
 					id: `session:${info.id}`,
 					category: "session",
 					title,
 					subtitle: "历史会话",
-					snippet: matchedSnippet || title,
+					snippet: buildSnippet(matchedSnippet, terms) || title,
 					...(matchedTs ? { timestamp: matchedTs } : {}),
 					sessionId: info.id,
 					sessionFile: info.path,
-				});
+				}));
 			} catch {
 				// skip unreadable session jsonl
 			}
 		}
 	}
 
-	const totalMatched =
-		evidenceHits.length +
-		briefingHits.length +
-		ledgerHits.length +
-		canonHits.length +
-		policyHits.length +
-		sessionHits.length;
-
-	let hits: WenyouSearchHit[];
+	let hits: HitFactory[];
 	if (scope === "all") {
 		// 全景模式均衡配额：避免高频群聊把简报/台账/设定/国策/历史会话挤出前 limit 条
 		const structuredBuckets = [briefingHits, ledgerHits, canonHits, policyHits, sessionHits];
-		const selected: WenyouSearchHit[] = [];
-		const leftovers: WenyouSearchHit[] = [];
+		const selected: HitFactory[] = [];
+		const leftovers: HitFactory[] = [];
 		const perBucketQuota = Math.max(4, Math.min(10, Math.floor(limit / 6)));
 
 		for (const bucket of structuredBuckets) {
@@ -978,7 +862,9 @@ export async function searchWenyouWorld(
 			selected.push(...leftovers.slice(0, limit - selected.length));
 		}
 		if (selected.length < limit && evidenceHits.length > remainingForEvidence) {
-			selected.push(...evidenceHits.slice(remainingForEvidence, remainingForEvidence + (limit - selected.length)));
+			selected.push(
+				...evidenceHits.slice(remainingForEvidence, remainingForEvidence + (limit - selected.length)),
+			);
 		}
 		hits = selected.slice(0, limit);
 	} else if (scope === "evidence") {
@@ -995,6 +881,6 @@ export async function searchWenyouWorld(
 		query: options.query,
 		scope,
 		totalMatched,
-		hits,
+		hits: hits.map((makeHit) => makeHit()),
 	};
 }

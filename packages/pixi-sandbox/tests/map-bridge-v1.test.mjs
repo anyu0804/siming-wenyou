@@ -1,9 +1,15 @@
 import assert from 'node:assert/strict';
 import { test, after } from 'node:test';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import fs from 'node:fs/promises';
+import { fileURLToPath } from "node:url";
 import { createServer } from 'vite';
 
-const server = await createServer({ server: { middlewareMode: true }, appType: 'custom' });
+const server = await createServer({
+	root: fileURLToPath(new URL("../", import.meta.url)),
+	server: { middlewareMode: true },
+	appType: "custom",
+});
 after(() => server.close());
 
 const { appStore } = await server.ssrLoadModule('/src/store.ts');
@@ -11,7 +17,7 @@ const { parseWorkingMap } = await server.ssrLoadModule('/src/map-loader.ts');
 const { createImageBaseSpec, buildImageHexMapData } = await server.ssrLoadModule('/src/image-map-builder.ts');
 const { serializeProject, parseProject } = await server.ssrLoadModule('/src/project-serializer.ts');
 const { migrateLegacyBattle } = await server.ssrLoadModule('/src/battle-storage.ts');
-const { importProjectFromBridge, exportProjectForBridge, createImageTheaterFromBridge } = await server.ssrLoadModule('/src/theater-manager.ts');
+const { importProjectFromBridge, exportProjectForBridge, createImageTheaterFromBridge, initTheaterSwitcher } = await server.ssrLoadModule('/src/theater-manager.ts');
 const { resolveWorkspaceScopeFromUrl, resolveTheaterDbName } = await server.ssrLoadModule('/src/theater-cache.ts');
 const {
   WENYOU_MAP_BRIDGE_PROTOCOL,
@@ -933,6 +939,127 @@ test('http(s) 沙盘未收到合法宿主握手前禁止向 * 广播 autosave_pr
   bridge.destroy();
 });
 
+function setupAutosave(t) {
+  resetAppStore();
+  appStore.mapData = buildImageHexMapData(createImageBaseSpec({
+    name: '自动暂存', width: 300, height: 180, imageUrl: 'wenyou-asset://vault?path=sample.png',
+  }));
+  appStore.mapId = appStore.mapData.source.mapId;
+
+  // 读请求在微任务中完成，写事务由测试显式提交，控制 saveTheater 的完成顺序。
+  const writes = [];
+  function request(result) {
+    const req = { result };
+    queueMicrotask(() => req.onsuccess());
+    return req;
+  }
+  const db = {
+    transaction(_name, mode) {
+      const tx = {};
+      if (mode === 'readwrite') writes.push(tx);
+      tx.objectStore = () => ({
+        transaction: tx, get: () => request(), getKey: () => request(),
+        put(value, key) { if (key === appStore.mapId) tx.snapshot = value; },
+        delete() {},
+      });
+      return tx;
+    },
+  };
+  const elements = [];
+  function createElement() {
+    const node = Object.assign(new EventTarget(), {
+      style: {}, append() {}, appendChild() {}, setAttribute() {}, replaceChildren() {},
+    });
+    elements.push(node);
+    return node;
+  }
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { win, sent } = createMockWindow();
+  const globals = {
+    window: Object.assign(win, { setTimeout, clearTimeout, confirm: t.mock.fn(() => false) }),
+    document: { createElement, addEventListener() {} },
+    Option: class {},
+    indexedDB: { open: () => request(db) },
+  };
+  for (const [key, value] of Object.entries(globals)) {
+    const previous = globalThis[key];
+    globalThis[key] = value;
+    t.after(() => {
+      if (previous === undefined) delete globalThis[key];
+      else globalThis[key] = previous;
+    });
+  }
+  const bridge = initMapBridge({ win, doc: null });
+  const subscriptions = t.mock.method(appStore, 'on');
+  t.after(() => {
+    for (const { arguments: args } of subscriptions.mock.calls) appStore.off(...args);
+    bridge.destroy();
+    db.onclose?.();
+    resetAppStore();
+  });
+  initTheaterSwitcher(createElement());
+  const saved = t.mock.fn();
+  appStore.on('project:autosaved', saved);
+  return { writes, saved, sent, remove: elements.find(node => node.id === 'delete-theater') };
+}
+
+test('实体编辑写入期间改变战场视角，仅在最新事务提交后通知宿主一次', async (t) => {
+  const battle = JSON.parse(await fs.readFile(new URL('./fixtures/field-battle/sample.json', import.meta.url), 'utf8'));
+  const { writes, saved, sent } = setupAutosave(t);
+  appStore.fieldBattles = [battle];
+  appStore.mapData.states[1].name = '新国名';
+  appStore.emit('entity:changed');
+  t.mock.timers.tick(500);
+  await nextTurn();
+  assert.equal(writes.length, 1);
+
+  battle.view.x += 10;
+  appStore.emit('fieldbattle:changed', { battleId: battle.id, kind: 'view' });
+  t.mock.timers.tick(500);
+  assert.equal(writes.length, 1);
+  writes[0].oncomplete();
+  await nextTurn();
+  assert.equal(saved.mock.callCount(), 0);
+  assert.equal(writes.length, 2);
+  assert.deepEqual(writes[1].snapshot.fieldBattles[0].view, battle.view);
+  writes[1].oncomplete();
+  await nextTurn();
+  assert.equal(saved.mock.callCount(), 1);
+  const messages = sent.filter(({ message }) => message.type === 'autosave_project');
+  assert.equal(messages.length, 1);
+  const [latest] = JSON.parse(messages[0].message.payload.projectJson).theaters;
+  assert.equal(latest.map.states[1].name, '新国名');
+  assert.deepEqual(latest.fieldBattles[0].view, battle.view);
+
+  // 通知已消费，后续单独移动视角只写本地。
+  battle.view.x += 10;
+  appStore.emit('fieldbattle:changed', { battleId: battle.id, kind: 'view' });
+  t.mock.timers.tick(500);
+  await nextTurn();
+  writes[2].oncomplete();
+  await nextTurn();
+  assert.equal(saved.mock.callCount(), 1);
+});
+
+test('取消删除战区后，原有防抖计时到期仍会保存并通知宿主', async (t) => {
+  const { writes, saved, remove } = setupAutosave(t);
+  const leaving = t.mock.fn();
+  appStore.on('theater:leaving', leaving);
+  appStore.emit('entity:changed');
+  t.mock.timers.tick(250);
+  remove.dispatchEvent(new Event('click'));
+  await nextTurn();
+  assert.equal(window.confirm.mock.callCount(), 1);
+  assert.equal(writes.length, 0);
+  t.mock.timers.tick(250);
+  await nextTurn();
+  assert.equal(writes.length, 1);
+  writes[0].oncomplete();
+  await nextTurn();
+  assert.equal(saved.mock.callCount(), 1);
+  assert.equal(leaving.mock.callCount(), 0);
+});
+
 test('intentional clear sends durable empty state and discards an old in-flight autosave', async () => {
   resetAppStore();
   const { win, sent } = createMockWindow(true);
@@ -969,4 +1096,90 @@ test('intentional clear sends durable empty state and discards an old in-flight 
     bridge.destroy();
     resetAppStore();
   }
+});
+
+test("多战区自动保存复用未改动 JSON，改名、导入、删除、工作区变更均废弃旧片段", async () => {
+	resetAppStore();
+	const { win, parent, sent } = createMockWindow();
+	function makeMap(mapId) {
+		return buildImageHexMapData(createImageBaseSpec({
+			mapId, name: mapId, width: 300, height: 180, gridPreset: "coarse",
+			imageUrl: "wenyou-asset://vault?path=sample.png",
+		}));
+	}
+	const active = makeMap('active-"quoted"');
+	const other = makeMap("other");
+	appStore.mapData = active;
+	appStore.mapId = active.source.mapId;
+	const archived = {
+		version: 4, mapData: other, garrisons: [], battle: appStore.battle, fieldBattles: [], tacticalItems: [],
+	};
+	const catalog = [active.source, other.source];
+	let reads = 0;
+	let conversions = 0;
+	const heights = other.cells.h;
+	heights[Symbol.iterator] = function* () {
+		conversions++;
+		yield* Uint8Array.prototype.values.call(this);
+	};
+	const bridge = initMapBridge({
+		win, doc: null, listTheaters: async () => catalog,
+		readTheater: async (id) => {
+			assert.equal(id, other.source.mapId);
+			reads++;
+			return archived;
+		},
+	});
+	async function save() {
+		sent.length = 0;
+		appStore.emit("project:autosaved");
+		await flushMicrotasks();
+		const messages = sent.filter(({ message }) => message.type === "autosave_project");
+		assert.equal(messages.length, 1);
+		const payload = messages[0].message.payload;
+		const archive = JSON.parse(payload.projectJson);
+		assert.equal(archive.activeMapId, active.source.mapId);
+		assert.equal(archive.theaters.length, payload.theaterCount);
+		return archive.theaters;
+	}
+	try {
+		const initial = await save();
+		assert.equal(initial.length, 2);
+		active.cells.h[0] = 57;
+		appStore.emit("brush:painted", { cells: 1 });
+		assert.equal((await save())[0].map.heights[0], 57);
+		appStore.tacticalItems.push({
+			id: "arrow", type: "arrow", points: [[1, 2], [3, 4]], color: "#123456", width: 3,
+		});
+		appStore.emit("tactical-change");
+		const edited = await save();
+		assert.deepEqual(edited[0].tacticalItems, appStore.tacticalItems);
+		assert.deepEqual(edited[1], initial[1]);
+		assert.deepEqual([reads, conversions], [1, 1]);
+		other.source.name = "新战区名";
+		assert.equal((await save())[1].map.name, other.source.name);
+		assert.equal(reads, 2);
+		other.cells.h[0] = 62;
+		appStore.emit("map:loading");
+		appStore.emit("map:loaded", active);
+		assert.equal((await save())[1].map.heights[0], 62);
+		catalog.pop();
+		assert.equal((await save()).length, 1);
+		other.cells.h[0] = 77;
+		catalog.push(other.source);
+		assert.equal((await save())[1].map.heights[0], 77);
+		other.cells.h[0] = 88;
+		win.dispatchMessage({
+			source: parent, origin: "wenyou-sandbox://app",
+			data: {
+				protocol: WENYOU_MAP_BRIDGE_PROTOCOL, type: "sync_context",
+				payload: { worldId: "world", worldTitle: "测试", currentEra: "era", workspaceKey: "new-workspace" },
+			},
+		});
+		assert.equal((await save())[1].map.heights[0], 88);
+		assert.deepEqual([reads, conversions], [5, 5]);
+	} finally {
+		bridge.destroy();
+		resetAppStore();
+	}
 });

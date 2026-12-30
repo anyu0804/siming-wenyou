@@ -24,7 +24,7 @@ function TodoProgressRing({ done, total }: { done: number; total: number }) {
 				strokeLinecap="round"
 				strokeDasharray={RING_C}
 				strokeDashoffset={RING_C * (1 - pct)}
-				className="stroke-green-500 transition-[stroke-dashoffset] duration-500 ease-out motion-reduce:transition-none"
+				className="stroke-ok transition-[stroke-dashoffset] duration-500 ease-out motion-reduce:transition-none"
 			/>
 		</svg>
 	);
@@ -34,7 +34,7 @@ function TodoRow({ todo, spinnerPaused }: { todo: TodoItem; spinnerPaused?: bool
 	if (todo.status === "completed") {
 		return (
 			<li className="flex items-start gap-2 rounded-md px-2 py-1">
-				<TodoCompleteIcon size={14} className="mt-[3px] shrink-0 text-green-500" />
+				<TodoCompleteIcon size={14} className="mt-[3px] shrink-0 text-ok" />
 				<span className="min-w-0 flex-1 break-words text-ui-13 leading-5 text-ink-dim line-through">
 					{todo.content}
 				</span>
@@ -88,7 +88,7 @@ export function TodoPanel() {
 			{/* 同一卡片容器：折叠 = 小胶囊，展开 = 面板。外层宽度 + 内部 grid-rows 高度同步过渡。
 				列表始终按展开后的宽度排版，避免宽度过渡时任务文字反复换行。 */}
 			<div
-				className={`overflow-hidden rounded-xl bg-surface shadow-pop transition-all duration-300 ease-[cubic-bezier(0.4,0,0.2,1)] motion-reduce:transition-none ${
+				className={`overflow-hidden rounded-xl border border-border/75 bg-surface shadow-pop transition-all duration-300 ease-[cubic-bezier(0.4,0,0.2,1)] motion-reduce:transition-none ${
 					expanded ? "w-64" : "w-40"
 				}`}
 			>

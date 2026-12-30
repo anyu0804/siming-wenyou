@@ -38,6 +38,7 @@ afterEach(() => {
 	execMocks.wenyouCorrectWorldValue.mockReset();
 	useWenyouCanvasStore.setState({
 		cwd: null,
+		archiveSubTab: "canon",
 		overview: null,
 		worldLintReport: null,
 		worldLintScope: "all",
@@ -57,6 +58,22 @@ function mountPanel(): HTMLDivElement {
 }
 
 describe("ProposalsExportPanel 核心状态与 World Lint 交互渲染", () => {
+	it("挂载和已打开时都能按跳转目标切页，档案直跳读取指定文件", async () => {
+		const cwd = "/mock-campaign";
+		const relPath = "04-编年史与条约/盟约.md";
+		useWenyouCanvasStore.setState({ cwd, archiveSubTab: "state" });
+		const panel = mountPanel();
+		const selected = () => panel.querySelector('.wy-segmented [aria-pressed="true"]')?.textContent;
+		expect(selected()).toContain("核心状态");
+		act(() => useWenyouCanvasStore.getState().setArchiveSubTab("lint"));
+		expect(selected()).toContain("世界观体检");
+		execMocks.wenyouReadCanonDoc.mockResolvedValueOnce({ relPath, content: "盟约正文" });
+		await act(async () => useWenyouCanvasStore.getState().openCanonDoc(relPath));
+		expect(selected()).toContain("设定档案");
+		expect(execMocks.wenyouReadCanonDoc).toHaveBeenCalledExactlyOnceWith({ cwd, relPath });
+		expect(panel.textContent).toContain("盟约正文");
+	});
+
 	it("格式化指标文本与规则中文标签，并生成带精确定位的修复指令", () => {
 		expect(formatLintRuleLabel("forbidden_term")).toBe("禁用概念残留");
 		expect(formatLintRuleLabel("calendar_mismatch")).toBe("历法换算矛盾");

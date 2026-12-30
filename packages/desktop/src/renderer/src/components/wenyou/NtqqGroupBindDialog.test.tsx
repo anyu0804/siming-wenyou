@@ -126,6 +126,7 @@ describe("NtqqGroupBindDialog", () => {
 		await act(async () => {
 			root.render(<NtqqGroupBindDialog onClose={onClose} />);
 		});
+		await act(async () => vi.dynamicImportSettled());
 
 		const dialog = document.body.querySelector('[role="dialog"]');
 		expect(dialog).not.toBeNull();
@@ -169,6 +170,7 @@ describe("NtqqGroupBindDialog", () => {
 		await act(async () => {
 			root.render(<NtqqGroupBindDialog onClose={onClose} />);
 		});
+		await act(async () => vi.dynamicImportSettled());
 
 		const dialog = document.body.querySelector('[role="dialog"]');
 		const extractBtn = [...(dialog?.querySelectorAll("button") ?? [])].find(

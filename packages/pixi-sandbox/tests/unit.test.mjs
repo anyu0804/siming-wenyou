@@ -486,3 +486,123 @@ test('FMG v1.160+ 与未来无 SVG（record 5 为空）及空省份段可无损�
     else delete globalThis.DOMParser;
   }
 });
+
+test("BUG-01：标签宽度和字距将扩展 B 汉字按一个全角字计算", async () => {
+	const { estimateTextDimensions } = await server.ssrLoadModule("/src/label-placement.ts");
+	assert.deepEqual(estimateTextDimensions("左先锋𠮷野营", 10, 2, 3), { width: 73, height: 15.5 });
+	assert.deepEqual(estimateTextDimensions("𠮷A", 10, 2), estimateTextDimensions("吉A", 10, 2));
+});
+
+test("城市中心分桶与逐点距离判断一致，恰好达到间距时放行", async () => {
+	const { CityCenterGrid } = await server.ssrLoadModule("/src/label-placement.ts");
+	for (const distance of [36, 56]) {
+		const grid = new CityCenterGrid(distance);
+		const placed = [[0, 0], [-distance, -distance]];
+		for (const point of placed) grid.insert(...point);
+		assert.equal(grid.tooClose(distance, 0), false);
+		assert.equal(grid.tooClose(distance - 0.01, 0), true);
+		assert.equal(grid.tooClose(-distance - 1, -distance - 1), true);
+		for (let i = 0; i < 1200; i++) {
+			const x = ((i * 179) % 1351) - 200.5;
+			const y = ((i * 103) % 997) - 300.25;
+			const blocked = placed.some(([px, py]) => (px - x) ** 2 + (py - y) ** 2 < distance ** 2);
+			assert.equal(grid.tooClose(x, y), blocked);
+			if (!blocked) {
+				placed.push([x, y]);
+				grid.insert(x, y);
+			}
+		}
+	}
+});
+
+test("笔刷索引复用同格多城，局部同步首府，实体变更后允许重建", async () => {
+	const { paintIndexFor, invalidatePaintIndex, syncBurgsForPaintedCells } =
+		await server.ssrLoadModule("/src/map-paint-index.ts");
+	const data = {
+		cells: { state: [2, 1], province: [2, 1] },
+		states: [{ i: 1, capital: 1 }, { i: 2 }],
+		provinces: [{ i: 1, state: 1, burg: 2 }, { i: 2, state: 2, burg: 0 }],
+		burgs: [1, 2, 3].map((i) => ({ i, cell: 0, state: 1, province: 1, removed: i === 3 })),
+	};
+	const index = paintIndexFor(data);
+	assert.equal(syncBurgsForPaintedCells(data, [0], "state"), true);
+	assert.deepEqual(data.burgs.map((b) => [b.state, b.province]), [[2, 2], [2, 2], [1, 1]]);
+	assert.equal(data.states[0].capital, 0);
+	assert.equal(data.provinces[0].burg, 0);
+	assert.equal(paintIndexFor(data), index);
+	data.burgs[0].cell = 1;
+	invalidatePaintIndex(data);
+	assert.equal(syncBurgsForPaintedCells(data, [1], "province"), true);
+	assert.deepEqual(data.burgs.map((b) => b.state), [1, 2, 1]);
+});
+
+test("政区涂刷和撤销复用海岸，跨海平面及其撤销重做更新海岸", async () => {
+	const { initMapRenderer, undoPaint, redoPaint } = await server.ssrLoadModule("/src/map-renderer.ts");
+	const previousWindow = globalThis.window;
+	const previous = Object.fromEntries(
+		["mapData", "interactionMode", "viewMode", "activeStateId", "brushRadius", "heightDelta", "toMapCoords"]
+			.map((key) => [key, appStore[key]]),
+	);
+	const data = {
+		width: 100, height: 50, source: { mapId: "coast", name: "coast" },
+		cells: {
+			count: 2, h: new Uint8Array([30, 30]), t: new Int8Array(2),
+			state: new Uint16Array(2), province: new Uint16Array(2), religion: new Uint16Array(2),
+			p: [[25, 25], [75, 25]], c: [[1], [0]],
+			polygons: [
+				[[0, 0], [50, 0], [50, 50], [0, 50]],
+				[[50, 0], [100, 0], [100, 50], [50, 50]],
+			],
+		},
+		states: [{ i: 1, name: "A", color: "#e63b37" }],
+		provinces: [], burgs: [], religions: [], rivers: [], biomes: [], lakes: [],
+	};
+	const listeners = new Map();
+	const canvas = {
+		style: {},
+		addEventListener: (event, listener) => listeners.set(event, listener),
+		getBoundingClientRect: () => ({ left: 0, top: 0 }),
+	};
+	let tick;
+	function stroke(mode) {
+		appStore.interactionMode = mode;
+		listeners.get("pointerdown")({ button: 0, clientX: 25, clientY: 25 });
+		appStore.emit("brush:finish");
+		tick();
+	}
+	try {
+		globalThis.window = { addEventListener() {} };
+		Object.assign(appStore, {
+			mapData: data, viewMode: "state", activeStateId: 1, brushRadius: 8, heightDelta: -20,
+			toMapCoords: (x, y) => [x, y],
+		});
+		initMapRenderer({ ticker: { add(fn) { tick = fn; } } }, canvas);
+		appStore.emit("map:loaded", data);
+		const first = (label) => terrainContainer.getChildByLabel(label).context.instructions[0];
+		const bands = first("coast-bands");
+		const coast = first("coast-lines");
+		assert.ok(bands && coast);
+		stroke("brush-state");
+		assert.ok(first("political-borders"));
+		assert.equal(first("coast-bands"), bands);
+		assert.equal(first("coast-lines"), coast);
+		undoPaint();
+		tick();
+		assert.equal(first("political-borders"), undefined);
+		assert.equal(first("coast-lines"), coast);
+		stroke("brush-height");
+		const flooded = first("coast-lines");
+		assert.notEqual(flooded, coast);
+		undoPaint();
+		tick();
+		const restored = first("coast-lines");
+		assert.notEqual(restored, flooded);
+		redoPaint();
+		tick();
+		assert.notEqual(first("coast-lines"), restored);
+	} finally {
+		Object.assign(appStore, previous);
+		if (previousWindow === undefined) delete globalThis.window;
+		else globalThis.window = previousWindow;
+	}
+});

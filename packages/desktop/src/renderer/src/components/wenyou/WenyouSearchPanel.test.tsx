@@ -375,12 +375,14 @@ describe("WenyouSearchPanel", () => {
 	it("点击全景搜索的设定档案命中直接打开对应原文", async () => {
 		execMocks.wenyouReadCanonDoc.mockResolvedValue({ content: "# 精确命中的海贸实册" });
 		await act(async () => root.render(<WenyouCanvas />));
+		await act(async () => vi.dynamicImportSettled());
 		const input = host.querySelector<HTMLInputElement>('input[aria-label="全景搜索"]')!;
 		await act(async () => setInputValue(input, "威尼斯"));
 		await act(async () => vi.advanceTimersByTime(210));
 		const canonBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("海贸实册"));
 		expect(canonBtn).toBeDefined();
 		await act(async () => canonBtn!.click());
+		await act(async () => vi.dynamicImportSettled());
 		expect(execMocks.wenyouReadCanonDoc).toHaveBeenCalledWith({
 			cwd: "/mock/world", relPath: "01-设定与国力实册/海贸实册.md",
 		});
@@ -568,6 +570,7 @@ describe("WenyouSearchPanel", () => {
 		await act(async () => {
 			window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }));
 		});
+		await act(async () => vi.dynamicImportSettled());
 		expect(useWenyouCanvasStore.getState().searchModeOpen).toBe(true);
 		expect(host.querySelector("[data-wenyou-search-panel]")).not.toBeNull();
 

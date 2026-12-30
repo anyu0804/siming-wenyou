@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { WenyouService } from "../src/wenyou/service";
 import { inflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { buildPolicyDocx, computeCrc32 } from "../src/wenyou/docx-builder";
+import { buildPolicyDocx, computeCrc32, retargetPolicyDocxFont } from "../src/wenyou/docx-builder";
 
 /** 轻量 ZIP 解包验证器（直接校验 PKZIP 本地头、CRC32、DEFLATE 解压） */
 function unzipEntries(buf: Buffer): Map<string, string> {
@@ -197,5 +197,38 @@ describe("纯 Node 原生 .docx 生成器", () => {
 		expect(mathP).toContain("<w:i/><w:iCs/>");
 		expect(mathP).toContain(">重点<");
 		expect(mathP).not.toContain("*重点*");
+	});
+
+	it("支持系统宋体（SimSun）兼容版生成与已有 .docx 字体无损重映射，且不改动正文内容与排版", () => {
+		const input = {
+			title: "春修水利条陈",
+			subtitle: "工部 · 第一回合",
+			bodyMarkdown: "臣请趁春水未涨，先通旧渠，后议新堰。\n\n一、先查渠尾，**逐段查明**。",
+			createdAt: "2026-12-25T00:00:00.000Z",
+		};
+		const simsunDirect = buildPolicyDocx({ ...input, font: "simsun" });
+		const directEntries = unzipEntries(simsunDirect);
+		const directStyles = directEntries.get("word/styles.xml")!;
+		const directDoc = directEntries.get("word/document.xml")!;
+		expect(directStyles).toContain('w:eastAsia="SimSun"');
+		expect(directDoc).toContain('w:eastAsia="SimSun"');
+		expect(directStyles + directDoc).not.toContain("Source Han Serif SC");
+		expect(directDoc).toContain("春修水利条陈");
+		expect(directDoc).toContain("逐段查明");
+		expect(directStyles).toContain('w:firstLineChars="200"');
+		expect(directStyles).toContain('w:line="300"');
+
+		const defaultBuf = buildPolicyDocx(input);
+		const retargeted = retargetPolicyDocxFont(defaultBuf, "simsun");
+		const retargetEntries = unzipEntries(retargeted);
+		const retargetStyles = retargetEntries.get("word/styles.xml")!;
+		const retargetDoc = retargetEntries.get("word/document.xml")!;
+		expect(retargetStyles).toContain('w:eastAsia="SimSun"');
+		expect(retargetDoc).toContain('w:eastAsia="SimSun"');
+		expect(retargetStyles + retargetDoc).not.toContain("Source Han Serif SC");
+		expect(retargetDoc).toContain("臣请趁春水未涨，先通旧渠，后议新堰。");
+		expect(retargetDoc).toContain("逐段查明");
+
+		expect(() => retargetPolicyDocxFont(Buffer.from("not-a-zip"), "simsun")).toThrow(/压缩包/);
 	});
 });

@@ -131,6 +131,41 @@ function dispatchSandboxReady(mockWin: Window, workspaceKey: string) {
 }
 
 describe("AtlasComparePanel 跨世界异步载入快照防串档", () => {
+	it("存回工作区的事件与保存回执合计只触发一次概览刷新", async () => {
+		const cwd = "/mock/world";
+		useWenyouCanvasStore.setState({ cwd });
+		await act(async () => root.render(<AtlasComparePanel />));
+		const iframe = host.querySelector("iframe");
+		if (!iframe) throw new Error("沙盘未挂载");
+		const { mockWin } = attachMockIframeWindow(iframe);
+		await act(async () => dispatchSandboxReady(mockWin, cwd));
+		const save = [...host.querySelectorAll("button")].find((button) => button.textContent === "存回工作区");
+		await act(async () => save?.click());
+		execApiMocks.wenyouSaveMapSnapshot.mockImplementationOnce(async () => {
+			useWenyouCanvasStore.getState().handleCanvasEvent({
+				kind: "workspace_changed",
+				reason: "map_snapshot_saved",
+				cwd,
+			});
+			return { relPath: "05-沙盘与图集/demo.json" };
+		});
+		await act(async () => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					origin: `${WENYOU_SANDBOX_PROTOCOL}://app`,
+					source: mockWin,
+					data: {
+						protocol: WENYOU_MAP_BRIDGE_PROTOCOL,
+						type: "project_exported",
+						payload: { ok: true, workspaceKey: cwd, projectJson: "{}" },
+					},
+				}),
+			);
+		});
+		expect(execApiMocks.wenyouSaveMapSnapshot).toHaveBeenCalledTimes(1);
+		expect(execApiMocks.wenyouGetOverview).toHaveBeenCalledExactlyOnceWith({ cwd });
+	});
+
 	it("内置沙盘的连接设置默认收起，展开设置不重载地图且不探测外部端口", async () => {
 		await act(async () => root.render(<AtlasComparePanel />));
 		const map = host.querySelector("iframe");

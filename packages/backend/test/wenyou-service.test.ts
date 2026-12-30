@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inflateRawSync } from "node:zlib";
 import type { WenyouCanvasEvent } from "@percho/shared";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as artifactWrite from "../src/wenyou/artifact-write";
 import { computeCrc32 } from "../src/wenyou/docx-builder";
 import {
 	decodeChatTextBuffer,
@@ -46,6 +47,59 @@ function readDocxCoreXml(buf: Buffer): string {
 }
 
 describe("WenyouService 端到端领域闭环", () => {
+	it("两个服务同时初始化新工作区，清单、台账与游标各写一次且保留先到的世界", async () => {
+		const parent = await mkdtemp(join(tmpdir(), "wenyou-init-"));
+		tempDirs.push(parent);
+		const root = join(parent, "world");
+		const writes = vi.spyOn(artifactWrite, "atomicWriteArtifact");
+		try {
+			const results = await Promise.all([
+				new WenyouService().initCampaign(root, { worldTitle: "先到", currentEra: "T1" }),
+				new WenyouService().initCampaign(root, { worldTitle: "后到", currentEra: "T2" }),
+			]);
+			for (const result of results) {
+				expect(result).toMatchObject({ initialized: true, worldTitle: "先到", currentEra: "T1" });
+			}
+			for (const [rel, data] of [
+				["manifest.json", { title: "先到", currentEra: "T1" }],
+				["02-局势简报与台账/rolling-ledger.json", { version: 1, entries: [] }],
+				[".wenyou/cursors.json", { version: 1, groups: {} }],
+			] as const) {
+				const path = join(root, rel);
+				expect(writes.mock.calls.filter(([file]) => file === path)).toHaveLength(1);
+				expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject(data);
+			}
+		} finally {
+			writes.mockRestore();
+		}
+	});
+
+	it("摘要拉取仍入库并返回完整游标，默认拉取仍可读取未报原文", async () => {
+		const root = await mkdtemp(join(tmpdir(), "wenyou-summary-"));
+		tempDirs.push(root);
+		const service = new WenyouService();
+		await service.initCampaign(root);
+		const messages = [
+			{ id: "a", sender: "甲", text: "开始", timestamp: "2026-01-01" },
+			{ id: "b", sender: "乙", text: "结束", timestamp: "2026-01-02" },
+		];
+		await writeFile(join(root, "00-群聊收集", "demo.json"), JSON.stringify({ groupId: "g1", messages }));
+		const options = { skipNtqq: true, includeMessages: false };
+		const first = await service.pullQq(root, undefined, undefined, options);
+		expect(first).toMatchObject({
+			newlyIngested: 2,
+			skippedDuplicates: 0,
+			totalEvidenceCount: 2,
+			unreportedMessages: [],
+			cursors: [{ groupId: "g1", unreportedCount: 2, lastIngestedSourceId: "b", lastReportedSourceId: null }],
+		});
+		const full = await service.pullQq(root, "g1", undefined, { skipNtqq: true });
+		expect(full.unreportedMessages.map((m) => m.sourceId)).toEqual(["a", "b"]);
+		const summary = await service.pullQq(root, "g1", undefined, options);
+		expect(summary).toEqual({ ...full, unreportedMessages: [] });
+		expect(summary.skippedDuplicates).toBe(2);
+	});
+
 	it("完整覆盖建库、多群增量采集防重报、sourceId 上下文回查、局势书完整 headline 与游标推进、无静态门禁 .docx 生成、标准档案读取与路径保护", async () => {
 		const root = await mkdtemp(join(tmpdir(), "wenyou-service-"));
 		tempDirs.push(root);

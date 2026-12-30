@@ -1,7 +1,7 @@
 # 模块地图（ARCHITECTURE.md）
 
 > 面向对象：接手本工程的 AI 协作开发者与人类维护者。
-> 分工：《沙盘功能添加与AI协作开发者指南.md》讲图层树、appStore 事件与新增功能 SOP（先读它）；本文件补齐**文件级地图**——src/ 下 50 个文件各自管什么、按功能域怎么分组、哪些是契约与红线。
+> 分工：《沙盘功能添加与AI协作开发者指南.md》讲图层树、appStore 事件与新增功能 SOP（先读它）。本表列出 src/ 下 70 个 TypeScript 模块的职责、分组与契约。
 > 维护规则：**新增、删除、拆分 src/ 文件时必须同步更新本表**；改动 `battle-contract.ts`、`store.ts`、`theater-cache.ts` 任意一处后必须跑 `npm run check`。
 
 ## 总览
@@ -14,52 +14,66 @@
 
 ## 功能域与文件职责
 
-### A. 启动与全局（7 个）
+### A. 启动与全局（10 个）
 
 | 文件 | 职责 |
 | --- | --- |
 | `main.ts` | 组装根：创建 Pixi Application、按 Z 序挂图层、视口平移/滚轮缩放/空格漫游、按序 initXxx 各模块；启动失败兜底 UI（导出原始缓存 / 忽略缓存空沙盘重启）。 |
-| `bridge.ts` | 嵌入宿主桥接器（`wenyou-map-bridge/v1`）：仅在 iframe 嵌入态向 `window.parent` 双向通信，放行合法 `http(s)://`（含回环与局域网）、Electron `file://` 与内置协议（`wenyou-sandbox://`、`app://`）宿主来源，承接 `ping`/`sync_context`（`viewer` 可选）/`load_project`/`request_export_project` 并转发 `ready`/`selection_changed`/`focus_source`。 |
+| `bridge.ts` | 嵌入宿主桥接器（`wenyou-map-bridge/v1`）：仅在 iframe 嵌入态向 `window.parent` 双向通信，仅放行回环与私有局域网 `http(s)://`、Electron `file://` 与内置协议（`wenyou-sandbox://`、`app://`）宿主来源，承接 `ping`/`sync_context`（`viewer` 可选）/`load_project`/`request_export_project` 并转发 `ready`/`selection_changed`/`focus_source`。按桥实例管理自动保存快照，切工作区、清空、销毁时废弃旧请求与缓存。 |
 | `store.ts` | 全局中枢：`appStore`（mapData、interactionMode、事件总线、toMapCoords/findCellAt）+ terrain/tactical/garrison 三个全局 Container + 共享类型导出。 |
 | `map-viewport.ts` | `worldViewport` 与 `fieldBattleOverlay` 两个全局容器的定义（仅 4 行，被所有渲染层引用，改名需全局替换）。 |
 | `input-owner.ts` | 输入归属两态开关（`map` / `fieldbattle`）：野战窗口打开时主地图快捷键让位。 |
 | `json-validation.ts` | 外部 JSON 导入的通用校验小工具，错误文案由各导入入口自定义。 |
+| `text-truncation.ts` | 按 Unicode 码点截断文本。Pixi 与 Canvas 兵牌把省略号计入字数，PNG 假设和来源摘要各保留前 90 个码点。 |
 | `planar-geometry.ts` | 平面几何基础（射线法点在环内判定等），无业务耦合。 |
+| `tool-dock.ts` | 工具抽屉和漫游按钮、面板互斥与快捷键。 |
+| `tool-icons.ts` | 工具栏图标定义与 SVG 生成。 |
 
-### B. 地图导入 / 导出 / 战区（6 个）
+### B. 地图导入 / 导出 / 战区（8 个）
 
 | 文件 | 职责 |
 | --- | --- |
 | `map-loader.ts` | `.map` 解析入口：按第 2 行是否以 `{` 开头区分 FMG 1.108/1.139 与 1.154 两代头部布局；解析 cells/burgs/states 等段；`buildVoronoi` 重建网格。兼容口径以上游 FMG GitHub master 为准（见工作目录 AGENTS.md）。 |
 | `image-map-builder.ts` | 静态图片底图导入：按 Pointy-top Odd-R 公式为任意 PNG/JPG/WEBP/SVG 生成六角格网与 `wenyouImageBase` 兼容 `MapData`，接入现有涂刷、城邦、标绘与野战链路。 |
 | `map-serializer.ts` | 导出侧：`originalMapRecords` 保留 FMG 原始段重组导出 `.map`（版本正则 1.108/1.139/1.154，不猜造未加载数据）；`downloadText` 通用下载。 |
-| `project-serializer.ts` | 推演工程存档的整体序列化/反序列化（serializeProject/parseProject）。 |
+| `project-serializer.ts` | 推演工程存档的整体序列化/反序列化（serializeProject/parseProject），`TheaterSnapshotCache` 按战区 ID 与编辑版本复用 JSON 片段，保持 v4 结构及战区顺序。 |
 | `theater-cache.ts` | IndexedDB 战区缓存：capture/save/read、listTheaters、`exportRawCache`（损坏缓存导出）、`replaceBaseOnNextSave`（重导入重建基底）。**新增全局业务数据必须补快照字段，否则切战区丢数据。** |
-| `theater-manager.ts` | 战区切换栏 UI 与生命周期：`restoreInitialTheater`（启动恢复或空沙盘）、`initTheaterSwitcher`；切换遵循"先存 → 再切 → 还原"。 |
+| `theater-manager.ts` | 启动恢复、切换锁、先存 → 再切 → 还原、发布失败时的恢复、自动暂存与宿主桥接入口。`observeTheaterEdits` 统一暂存和桥接缓存失效的事件清单。 |
+| `theater-switcher.ts` | 战区栏、目录与按钮状态、拖放和图片建图弹窗。选择与导入事件交给管理器执行切换。 |
+| `theater-files.ts` | 解析宿主与本地文件、按地图 ID 确认覆盖、匹配图片底图缓存、按当前战区优先的顺序收集工程和下载文件。 |
 
-### C. 主地图渲染（5 个）
+### C. 主地图渲染（9 个）
 
 | 文件 | 职责 |
 | --- | --- |
-| `map-renderer.ts` | 渲染总管：terrainContainer 的分块管理、高清图片底图 Sprite 与半透明疆域遮罩、地块填充与海岸带、政权/省份涂刷落笔与撤销重做（paintAt/undoPaint/redoPaint/repaintMap）。 |
+| `map-renderer.ts` | 渲染总管：terrainContainer 的分块管理、高清图片底图 Sprite 与半透明疆域遮罩、地块填充、独立刷新海岸带与政区边界、政权/省份涂刷落笔与撤销重做（paintAt/undoPaint/redoPaint/repaintMap）。 |
+| `map-cell-index.ts` | 按地图复用最近格中心分桶，供交互、笔刷和海岸采样共用。搜索半径随图片 hexRadius 调整。 |
+| `map-coast-geometry.ts` | 无向边表、海岸链化、平滑和浅海晕染多边形，供主地图与野战快照共用。 |
+| `map-paint-index.ts` | 格子到城池、政权和省份 ID、首府反查索引，涂刷与撤销时局部同步归属和等级。实体修改后重建索引。 |
 | `retouch-layer.ts` | 图片底图纹理与离屏像素缓存、像素级吸色器（3×3 邻域均值转 `#rrggbb`）、擦除旧字修补画笔（`retouch-erase`/`retouch-pick` 及 Alt+左键快捷吸色）与撤销栈。 |
 | `terrain-heightmap.ts` | 高度图渲染：等高线链收集、湖泊收集、地块配色。 |
 | `river-renderer.ts` | 河流渲染：锚点 → FMG 曲流插值 → 锐角松弛 → Catmull-Rom 加密 → 源细口粗多边形（不直接采用存档 width）。 |
 | `label-lod.ts` | 标签系统：8 方向候选槽位自动避让、短引线与港口角标、按视口缩放的 LOD 显隐。 |
+| `label-placement.ts` | 按 Unicode 码点估算字宽和字距、候选槽位、矩形碰撞网格和普通城市中心间距网格。 |
 
-### D. 编辑面板（DOM UI，2 个）
+### D. 编辑面板（DOM UI，4 个）
 
 | 文件 | 职责 |
 | --- | --- |
-| `brush-panel.ts` | 在线刷政权/刷省份及图片底图透明度与修补擦字笔控制面板（只管 UI 与参数，落笔与重绘在 map-renderer / retouch-layer）。 |
+| `brush-panel.ts` | 组装画笔面板，同步地图事件、目标选项、快捷键和图片底图修补参数。落笔与重绘在 map-renderer / retouch-layer。 |
+| `brush-panel-view.ts` | 画笔面板样式、视图和工具切换、半径、显示选项、撤销与重做控件。 |
+| `brush-entity-forms.ts` | 政权和省份的增删改弹窗、首府选项联动、归属更新与删除后的涂刷历史清理。 |
 | `burg-editor.ts` | 城市编辑（改名/增删/层级），含 recomputeBurgTiers 重算层级。 |
 
-### E. 战术标绘（2 个）
+### E. 战术标绘（5 个）
 
 | 文件 | 职责 |
 | --- | --- |
 | `tactical-toolbar.ts` | 右侧工具栏：交互模式切换（漫游/战线/箭头/选择/测距尺/涂选战场）与全图宽度比例尺（km）配置。 |
-| `tactical-drawer.ts` | 战术态势绘制：进攻箭头/锯齿防线/比例尺公里测距折线的画布交互、选择/删除/撤销（画在 tacticalContainer）。 |
+| `tactical-drawer.ts` | 战术标绘的画布交互、草稿、测距与快捷键。拖动中预览位移，松手一次提交，取消时恢复显示。保留原有导出。 |
+| `tactical-geometry.ts` | 标绘采样与平滑、箭头和战线几何、标注锚点、命中测试与距离换算。 |
+| `tactical-layer.ts` | 按 ID 复用 Pixi 笔画与标签，独立维护选中高亮，缩放时原位更新并释放移除项。 |
+| `tactical-history.ts` | 撤销快照去重与上限、撤销恢复、删除和清空，切换战区时清空历史。 |
 
 ### F. 兵牌与驻军（4 个）
 
@@ -70,7 +84,7 @@
 | `garrison-panel.ts` | 兵牌编辑与自定义徽记设计器弹窗（openGarrisonCustomModal）。 |
 | `map-unit-edit-target.ts` | FB-E 桥：供兵牌设计器读写主地图部队数据的编辑目标。 |
 
-### G. 战场域核心（battle-*，15 个）
+### G. 战场域核心（battle-*，19 个）
 
 > 纯逻辑与面板层。`battle-contract.ts` 是唯一类型契约，所有 battle-* 与 field-battle-* 都依赖它。
 
@@ -88,17 +102,23 @@
 | `battle-export.ts` | 战场 PNG 导出：绘制到画布、图例与比例尺注记、证据收集。 |
 | `battle-storage.ts` | 持久化结构：emptyBattleState、旧档迁移、工作区校验。 |
 | `battle-orbat.ts` | ORBAT（编队组织树）构建与查询：树构建、人员汇总、折叠态、批量解析。 |
-| `battle-orbat-editor.ts` | ORBAT 编辑器 UI（全项目最大文件）：编队树编辑、单位增删改、断言与证据录入。 |
-| `battle-panel.ts` | 战场面板总 UI：战场列表、进入编辑、撤销重做入口。 |
+| `battle-orbat-editor.ts` | 编制树与兵力汇总、选中态、批量录入、待提交编辑的合并与提交。保留编辑器选项和句柄。 |
+| `battle-orbat-fields.ts` | 新建与编辑共用的字段、兵牌控件、上级候选过滤、草稿读取和校验、变更描述。 |
+| `battle-orbat-unit-form.ts` | 单位详情、来源定位、新建和修改的证据生成、删除前的引用检查。通过编辑器暂存操作。 |
+| `battle-panel.ts` | 战场面板入口、图层显隐、选择与编制同步、画布拖动旋转和绘制预览。 |
+| `battle-panel-view.ts` | 战役面板样式和 DOM 模板、表单取值、按钮绑定与错误提示。 |
+| `battle-panel-actions.ts` | 处理战场和地形编辑、标定、布阵、编制匹配、画布编辑证据、撤销重做、示例及 PNG 导出。 |
 | `battle-layer.ts` | 战场在主地图上的渲染层：renderBattle、兵牌徽记与朝向。 |
 
-### H. 野战窗口（field-battle-*，9 个）
+### H. 野战窗口（field-battle-*，11 个）
 
 | 文件 | 职责 |
 | --- | --- |
 | `field-battle-types.ts` | 野战窗口内部类型（FieldRing/FieldUnit/FieldTerrainSnapshot…）。 |
 | `field-battle-window.ts` | 窗口壳：独立 Pixi 共享 App、开关窗口、场景工厂注入（main.ts 里 setFieldBattleSceneFactory 接线）。 |
-| `field-battle-scene.ts` | 野战场景：独立 pixi-viewport、地形与单位渲染。 |
+| `field-battle-scene.ts` | 野战场景：独立 pixi-viewport、地形与兵牌交互、相机及场景生命周期。 |
+| `field-battle-badges.ts` | 按单位 ID 索引部署和兵牌，增量更新位置、样式、选中态与反向缩放。 |
+| `field-battle-hud.ts` | 野战窗口工具栏与 HUD，绑定样式、城名、撤销重做等操作并在关闭时清理监听。 |
 | `field-battle-overlay.ts` | 主地图上的野战入口按钮与战场覆盖提示（fieldBattleOverlay 容器）。 |
 | `field-battle-paint.ts` | 主地图上圈画战场范围：格子选取与连通性判定、预览、generateFieldBattle 生成。 |
 | `field-battle-terrain.ts` | 主地图 → 野战快照：outline 裁剪、frame 计算、buildFieldTerrainSnapshot。 |

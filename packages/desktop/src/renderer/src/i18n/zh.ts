@@ -630,8 +630,12 @@ export const zh = {
 			wenyou_lookup_source: "回查群聊原始上下文",
 			wenyou_read_memory: "读取三层记忆与实册",
 			wenyou_publish_briefing: "发布三段式局势书",
+			wenyou_write_canon_markdown: "更新设定与编年档案",
 			wenyou_write_policy_docx: "生成国策与 Word 文档",
 			wenyou_open_maps: "打开战略舆图比对",
+			wenyou_inspect_map: "研判地图与兵力态势",
+			wenyou_world_state: "核对与结算世界状态",
+			wenyou_lint_world: "运行世界观体检",
 		},
 	},
 	todo: {

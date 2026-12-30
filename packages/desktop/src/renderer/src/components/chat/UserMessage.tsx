@@ -35,13 +35,13 @@ export function UserMessage({ message }: { message: Extract<UIMessage, { kind: "
 					</div>
 				)}
 				{message.document ? (
-					<div className="rounded-2xl rounded-br-md bg-user-bubble px-4 py-2.5 text-ui-15 leading-[1.7] text-ink shadow-soft select-text">
+					<div className="rounded-2xl rounded-br-md border border-border/55 bg-user-bubble px-4 py-2.5 text-ui-15 leading-[1.7] text-ink shadow-soft select-text">
 						<UserMessageText key={message.id}>
 							<ReferenceText document={message.document} />
 						</UserMessageText>
 					</div>
 				) : message.skill ? (
-					<div className="rounded-2xl rounded-br-md bg-user-bubble px-4 py-2.5 text-ui-15 leading-[1.7] text-ink shadow-soft select-text">
+					<div className="rounded-2xl rounded-br-md border border-border/55 bg-user-bubble px-4 py-2.5 text-ui-15 leading-[1.7] text-ink shadow-soft select-text">
 						<div
 							className={
 								message.text ? "mb-1 font-mono text-ui-12 text-ink-dim" : "font-mono text-ui-12 text-ink-dim"
@@ -55,7 +55,7 @@ export function UserMessage({ message }: { message: Extract<UIMessage, { kind: "
 					</div>
 				) : (
 					message.text && (
-						<div className="rounded-2xl rounded-br-md bg-user-bubble px-4 py-2.5 text-ui-15 leading-[1.7] text-ink shadow-soft select-text">
+						<div className="rounded-2xl rounded-br-md border border-border/55 bg-user-bubble px-4 py-2.5 text-ui-15 leading-[1.7] text-ink shadow-soft select-text">
 							<UserMessageText key={message.id}>{visibleWenyouText(message.text)}</UserMessageText>
 						</div>
 					)

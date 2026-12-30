@@ -634,3 +634,54 @@ test('Bug #28 回归：关闭独立野战窗口销毁 viewport 时透传 context
     '关闭野战窗口后场景内所有 GraphicsContext 必须全部销毁',
   );
 });
+
+test("兵牌以部署 ID 关联，缩放、选择及深拷贝编辑只更新受影响的显示内容", async () => {
+	const { Container } = await import("pixi.js");
+	const { FieldBattleBadges } = await server.ssrLoadModule("/src/field-battle-badges.ts");
+	const battle = getSampleBattle();
+	const layer = new Container();
+	const badges = new FieldBattleBadges(layer, () => {});
+	const unit = battle.units[0];
+	const dep = battle.deployments[0];
+	battle.badgeScale = 1.5;
+	battle.units = ["a", "b", "c"].map((id) => ({ ...structuredClone(unit), id }));
+	battle.deployments = battle.units.map(({ id }, i) => {
+		const copy = structuredClone(dep);
+		copy.placement.value.anchor = [10 * i, 50];
+		return { ...copy, unitId: id };
+	}).reverse();
+	badges.sync(battle, 1);
+	const [a, b, c] = layer.children;
+	assert.deepEqual(layer.children.map((node) => [node.label, node.x]), [["a", 0], ["b", 10], ["c", 20]]);
+	const originals = layer.children.map((node) => node.children[0]);
+	badges.setScale(3);
+	for (const [i, node] of layer.children.entries()) {
+		assert.equal(node.scale.x, 0.5);
+		assert.equal(node.children[0], originals[i]);
+	}
+	badges.select("a");
+	assert.equal(b.children[0], originals[1]);
+	const selected = a.children[0];
+	badges.select("b");
+	assert.equal(selected.destroyed, true);
+	assert.equal(originals[1].destroyed, true);
+	assert.equal(c.children[0], originals[2]);
+	const current = b.children[0];
+	const edited = structuredClone(battle);
+	edited.deployments[1].placement.value.anchor = [75, 80];
+	edited.units.shift();
+	edited.deployments.pop();
+	badges.sync(edited, 3);
+	assert.equal(a.destroyed, true);
+	assert.equal(b.children[0], current);
+	assert.deepEqual([b.x, b.y], [75, 80]);
+	assert.equal(badges.deployment("b"), edited.deployments[1]);
+	assert.equal(c.children[0], originals[2]);
+	edited.deployments[1].placement = { state: "unknown" };
+	badges.sync(edited, 3);
+	assert.equal(b.destroyed, true);
+	assert.equal(badges.selectedUnit, undefined);
+	badges.destroy();
+	layer.destroy({ children: true, context: true });
+	assert.equal(c.destroyed, true);
+});

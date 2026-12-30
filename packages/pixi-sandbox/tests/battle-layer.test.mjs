@@ -103,6 +103,27 @@ test('renderBattle: 兵牌尺寸重构（标准 72x22 缩小、军标 34x34 加�
   }
 });
 
+test("BUG-01：紧凑和标准兵牌在省略号前保留完整的扩展 B 汉字", () => {
+	const workspace = structuredClone(syntheticWorkspace);
+	const unit = workspace.garrisons.find((item) => item.id === "d1");
+	workspace.battle.deployments.find((item) => item.unitId === unit.id).assertion = "reported";
+	for (const [badgeStyle, name, expected] of [
+		["compact", "左先锋𠮷野营", "左先锋𠮷…"],
+		["standard", "北周左先锋𠮷野营", "北周左先锋𠮷…"],
+		["compact", "左先锋𠮷野", "左先锋𠮷野"],
+		["standard", "北周左先锋𠮷野", "北周左先锋𠮷野"],
+	]) {
+		unit.unitName.value = name;
+		const root = new Container();
+		renderBattle(workspace, root, { badgeStyle });
+		const layer = root.children.find((child) => child.label === "battle-badges");
+		const badge = layer.children.find((child) => child.label === unit.id);
+		const actual = badge.children.find((child) => child.text?.includes("先锋")).text;
+		assert.equal(actual.isWellFormed(), true);
+		assert.equal(actual, expected);
+	}
+});
+
 test('renderBattle: 完整渲染河谷战役，包含地形、部署与标牌三层', () => {
   const rootContainer = new Container();
   renderBattle(syntheticWorkspace, rootContainer, {

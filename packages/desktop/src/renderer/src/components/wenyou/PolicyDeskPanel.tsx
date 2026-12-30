@@ -1,3 +1,4 @@
+import type { PolicyDocxFont } from "@percho/shared";
 import {
 	Fragment,
 	type KeyboardEvent,
@@ -229,7 +230,10 @@ export function PolicyDeskPanel() {
 		}
 		if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
 		event.preventDefault();
-		const items = Array.from(event.currentTarget.querySelectorAll("button"));
+		const items = Array.from(
+			event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"),
+		);
+		if (items.length === 0) return;
 		const index = items.indexOf(document.activeElement as HTMLButtonElement);
 		const next =
 			event.key === "Home"
@@ -254,7 +258,7 @@ export function PolicyDeskPanel() {
 		return { chars: cleanChars, paras: parsed.blocks.length };
 	}, [currentPolicy, parsed]);
 
-	const handleExportDocx = async () => {
+	const handleExportDocx = async (font?: PolicyDocxFont) => {
 		if (!rawCwd || !currentPolicy?.docxPath) return;
 		if (remote) {
 			pushExtensionToast("warning", "远端项目的 .docx 文件请在服务器上直接获取", "司命");
@@ -262,14 +266,20 @@ export function PolicyDeskPanel() {
 		}
 		setExporting(true);
 		try {
-			const defaultName = sanitizePolicyFileName(`${currentPolicy.serialNo}-${currentPolicy.title}`);
+			const suffix = font === "simsun" ? "-宋体兼容" : "";
+			const defaultName = sanitizePolicyFileName(`${currentPolicy.serialNo}-${currentPolicy.title}${suffix}`);
 			const savedPath = await getPi().wenyouExportDocxDialog({
 				cwd: rawCwd,
 				relPath: currentPolicy.docxPath,
 				defaultName,
+				...(font ? { font } : {}),
 			});
 			if (savedPath) {
-				pushExtensionToast("info", `已另存为 Word 文档：${savedPath}`, "司命");
+				pushExtensionToast(
+					"info",
+					font === "simsun" ? `已另存为宋体兼容 Word 文档：${savedPath}` : `已另存为 Word 文档：${savedPath}`,
+					"司命",
+				);
 			}
 		} catch (error) {
 			pushExtensionToast(
@@ -380,6 +390,24 @@ export function PolicyDeskPanel() {
 							>
 								所在目录
 							</button>
+							<button
+								type="button"
+								role="menuitem"
+								tabIndex={-1}
+								disabled={exporting || !currentPolicy.docxPath}
+								className={`${menuItemClass} disabled:cursor-default disabled:opacity-45`}
+								title={
+									currentPolicy.docxPath
+										? "导出系统宋体（SimSun）兼容版 Word，未安装思源宋体的设备打开也不走样"
+										: "这份国策还未生成 Word 文档"
+								}
+								onClick={() => {
+									closeMenu();
+									void handleExportDocx("simsun");
+								}}
+							>
+								另存为 Word（宋体兼容）
+							</button>
 							{policies.length > 1 && (
 								<fieldset
 									aria-label="选择国策文书"
@@ -419,19 +447,20 @@ export function PolicyDeskPanel() {
 				</div>
 			)}
 
-			<div key={currentPolicy?.id} className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
+			<div key={currentPolicy?.id} className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
 				{currentPolicy && parsed ? (
 					<article
-						className="select-text rounded-xl border border-border bg-surface px-7 py-7 shadow-soft"
+						className="wy-card mx-auto max-w-[54rem] select-text px-[clamp(1.5rem,5%,3.5rem)] py-9"
 						style={{
-							fontFamily: '"Source Han Serif SC", "思源宋体", "Noto Serif CJK SC", "Noto Serif SC", serif',
+							fontFamily:
+								'"Source Han Serif SC", "思源宋体", "Noto Serif CJK SC", "Noto Serif SC", "Songti SC", "STSong", "SimSun", "宋体", serif',
 						}}
 					>
-						<header className="border-b border-border pb-4 text-center">
+						<header className="pb-5 text-center">
 							<h2 className="text-ui-28 font-semibold tracking-wide break-words text-ink">
 								{renderPolicyInlineRichText(parsed.heading || currentPolicy.title)}
 							</h2>
-							<p className="mt-2 text-ui-13 text-ink-dim">
+							<p className="mt-2.5 text-ui-13 text-ink-dim">
 								{[
 									`编号 ${currentPolicy.serialNo}`,
 									currentPolicy.actor,
@@ -442,7 +471,8 @@ export function PolicyDeskPanel() {
 									.join(" · ")}
 							</p>
 						</header>
-						<div className="mt-5 space-y-3.5 text-ui-15 leading-[1.9] text-ink">
+						<div className="fade-rule" />
+						<div className="mt-6 space-y-4 text-ui-15 leading-[1.95] text-ink">
 							{parsed.blocks.map((block) => {
 								if (block.kind === "subheading") {
 									return (

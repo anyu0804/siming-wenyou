@@ -5,6 +5,7 @@ import {
 	readComposerDocument,
 	type SessionEvent,
 	type SessionMessage,
+	type WenyouToolSummary,
 } from "@percho/shared";
 
 /**
@@ -31,6 +32,14 @@ function placeholderImages(images: unknown): { data: string; mimeType: string }[
 	return images.map(() => ({ ...PLACEHOLDER_IMAGE }));
 }
 
+const LOCAL_PATH_FIELDS = ["markdownPath", "docxPath", "path", "relPath"] as const;
+
+function sanitizeWenyouSummary(summary: WenyouToolSummary): WenyouToolSummary {
+	const safe = { ...summary };
+	for (const key of LOCAL_PATH_FIELDS) Reflect.deleteProperty(safe, key);
+	return safe;
+}
+
 /** 剥离 details 中的图片与本地路径（show_image 的 images/paths、subagent 的 sessionFile/artifactsDir）。 */
 function sanitizeDetails(details: unknown): unknown {
 	if (!details || typeof details !== "object") return details;
@@ -44,7 +53,11 @@ function sanitizeDetails(details: unknown): unknown {
 	if (typeof d.image === "string") set("image", LAN_IMAGE_PLACEHOLDER);
 	if (d.image && typeof d.image === "object") set("image", { ...PLACEHOLDER_IMAGE });
 	if (Array.isArray(d.paths)) set("paths", []);
-	if (typeof d.path === "string") set("path", "");
+	for (const key of LOCAL_PATH_FIELDS) {
+		if (!(key in d)) continue;
+		out ??= { ...d };
+		delete out[key];
+	}
 	if (Array.isArray(d.results)) {
 		set(
 			"results",
@@ -105,7 +118,10 @@ export function sanitizeSessionMessage(message: SessionMessage): SessionMessage 
 	}
 	if (message.role === "assistant") {
 		const { sourceText: _st, ...rest } = message;
-		return { ...rest, images: placeholderImages(message.images) };
+		const tools = message.tools.map((tool) =>
+			tool.wenyou ? { ...tool, wenyou: sanitizeWenyouSummary(tool.wenyou) } : tool,
+		);
+		return { ...rest, tools, images: placeholderImages(message.images) };
 	}
 	if (message.role === "compaction") {
 		// 压缩分割线回放：摘要本是模型产出文本（实时事件也原样转发），无本地路径/图片可剥

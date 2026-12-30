@@ -36,7 +36,11 @@ describe("工具显示名", () => {
 		expect(displayName("wenyou_lookup_source")).toBe("回查群聊原始上下文");
 		expect(displayName("wenyou_read_memory")).toBe("读取三层记忆与实册");
 		expect(displayName("wenyou_publish_briefing")).toBe("发布三段式局势书");
+		expect(displayName("wenyou_write_canon_markdown")).toBe("更新设定与编年档案");
 		expect(displayName("wenyou_write_policy_docx")).toBe("生成国策与 Word 文档");
 		expect(displayName("wenyou_open_maps")).toBe("打开战略舆图比对");
+		expect(displayName("wenyou_inspect_map")).toBe("研判地图与兵力态势");
+		expect(displayName("wenyou_world_state")).toBe("核对与结算世界状态");
+		expect(displayName("wenyou_lint_world")).toBe("运行世界观体检");
 	});
 });

@@ -14,7 +14,14 @@ export {
 	type NoiseFilterContext,
 	parseRecordEpochSec,
 } from "./chat-digest";
-export { buildPolicyDocx, buildZipBuffer, computeCrc32, type PolicyDocxInput } from "./docx-builder";
+export {
+	buildPolicyDocx,
+	buildZipBuffer,
+	computeCrc32,
+	type PolicyDocxFont,
+	type PolicyDocxInput,
+	retargetPolicyDocxFont,
+} from "./docx-builder";
 export { makeWenyouExtension, type WenyouExtensionOptions } from "./extension";
 export { type GlobalSearchOptions, getLocalWorldStats, searchWenyouWorld } from "./local-index";
 export {

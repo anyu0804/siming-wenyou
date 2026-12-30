@@ -1,12 +1,13 @@
+import type { CompactionPause } from "@earendil-works/pi-coding-agent";
 import type { ComposerDocument } from "../composer-document";
 import type { DisplayImage } from "../display-image";
 import type { UiError } from "../errors";
 import type { ModelGenerationStats } from "../model-generation";
-import type { CompactionPause } from "../session";
 import type { SessionHistoryWindow } from "../session-history";
 import type { SkillInvocationDisplay } from "../skill-invocation";
 import type { SubagentRunSummary } from "../subagent";
 import type { TodoItem } from "../todo";
+import type { WenyouToolSummary } from "./wenyou-tool-summary";
 
 /** SDK 自动重试（auto_retry_start）即时信息：状态行文案 + 出现/清除时机都来自事件流 */
 export interface RetryInfo {
@@ -131,6 +132,8 @@ export interface UIToolCall {
 	output: string;
 	/** unified patch（仅 edit 工具成功时由 SDK details.patch 写入；write/其他工具无此字段） */
 	diff?: string;
+	/** 文游工具白名单展示摘要（实时与历史回放共用） */
+	wenyou?: WenyouToolSummary;
 	state: "running" | "done" | "error";
 	/** 首次收到 live 执行开始事件的本地时间；历史或恢复未知时缺省。 */
 	startedAt?: number;

@@ -6,6 +6,7 @@ import type {
   BattleUnit,
   BattleDeployment,
 } from './battle-contract';
+import { truncateCodePoints } from "./text-truncation";
 
 export interface BattleRenderOptions {
   /** 视图缩放系数（用于 Level-of-Detail 分级显示），默认 1.0 */
@@ -523,9 +524,7 @@ export function renderUnitBadge(
     // 右侧文字区：上行番号（与下行人数拉开安全垂直间距，适配 96×30 / 76×28 宽度）
     const nameStr = `${unitName}${isPlan ? ' 方案' : ''}`;
     const nameText = new Text({
-      text: style === 'compact'
-        ? (nameStr.length > 5 ? `${nameStr.slice(0, 4)}…` : nameStr)
-        : (nameStr.length > 7 ? `${nameStr.slice(0, 6)}…` : nameStr),
+      text: truncateCodePoints(nameStr, style === "compact" ? 5 : 7, "…"),
       style: new TextStyle({
         fontFamily: 'Segoe UI, Microsoft YaHei, sans-serif',
         fontSize: 9.5,

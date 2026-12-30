@@ -217,6 +217,7 @@ describe("map-state 纯算法与多格式解析/跨回合差分/安全边界", (
 
 		// 1) inspect wenyou-project v4
 		const inspV4 = await inspectMapSnapshot(root, "05-沙盘与图集/景平五年秋-河朔.json");
+		expect(inspV4.relPath).toBe("05-沙盘与图集/景平五年秋-河朔.json");
 		expect(inspV4.width).toBe(1000);
 		expect(inspV4.height).toBe(800);
 		expect(inspV4.totalLandCells).toBe(6);
@@ -244,6 +245,10 @@ describe("map-state 纯算法与多格式解析/跨回合差分/安全边界", (
 
 		// 2) inspect FMG .map（不泄出原始 SVG 大文本）
 		const inspMap = await inspectMapSnapshot(root, "maps/东海古图.map");
+		const target = process.platform === "win32" ? join(root, "maps", "东海古图.map") : "alias/东海古图.map";
+		if (process.platform !== "win32") await symlink(join(root, "maps"), join(root, "alias"), "dir");
+		expect((await inspectMapSnapshot(root, target)).relPath).toBe("maps/东海古图.map");
+		expect((await readMapSnapshotRaw(root, target)).relPath).toBe("maps/东海古图.map");
 		expect(inspMap.format).toBe("fmg-map");
 		expect(inspMap.width).toBe(1200);
 		expect(inspMap.height).toBe(900);

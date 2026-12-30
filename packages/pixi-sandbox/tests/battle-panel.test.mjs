@@ -136,6 +136,7 @@ function setupMockDom() {
   const doc = {
     body: rootBody,
     head: headEl,
+		createTextNode: (text) => ({ textContent: text, children: [] }),
     createElement: (tag) => {
       const el = new MockElement(tag);
       el.ownerDocument = doc;
@@ -228,6 +229,52 @@ test('initBattlePanel: 面板成功挂载，并包含 8 档军标联动与编制
   assert.ok(panel.querySelector('#battle-selected-echelon-info'));
   assert.ok(panel.querySelector('#battle-auto-echelon'));
   assert.ok(panel.querySelector('#battle-open-custom-badge'));
+});
+
+test("编制表单：新建与修改先暂存，提交时保留未知原因和未改字段的来源", async () => {
+	const { initBattleOrbatEditor } = await server.ssrLoadModule("/src/battle-orbat-editor.ts");
+	const workspace = structuredClone(syntheticWorkspace);
+	const root = document.createElement("div");
+	const batches = [];
+	const editor = initBattleOrbatEditor(root, {
+		getWorkspace: () => workspace,
+		allocateUnitId: () => "new-unit",
+		allocateSourceId: () => `manual-${batches.length}`,
+		applyBatch: (batch) => batches.push(batch),
+	});
+	const descendants = (node) => [node, ...node.children.flatMap(descendants)];
+	const find = (predicate) => descendants(root).find(predicate);
+	const click = (label) => find((node) => node.tagName === "BUTTON" && node.textContent === label).click();
+	const nameInput = () => find((node) => node.placeholder === "单位名称");
+
+	click("＋ 新建单位");
+	nameInput().value = "左先锋𠮷野营";
+	find((node) => node.tagName === "SELECT" && node.children.some((item) => item.value === "own")).value =
+		"own";
+	click("加入待提交");
+	assert.equal(batches.length, 0);
+	click("提交批次");
+	const [source, created, placement] = batches[0].edits;
+	assert.equal(created.unit.unitName.value, "左先锋𠮷野营");
+	assert.equal(created.unit.unitName.evidence[0].sourceId, source.source.id);
+	assert.equal(created.unit.parentUnitId.reason, "新建单位未填写上级");
+	assert.equal(created.unit.personnel.scope, "own");
+	assert.equal(placement.deployment.unitId, created.unit.id);
+	assert.equal(placement.deployment.placement.state, "unknown");
+
+	editor.selectUnit("d1");
+	const original = workspace.garrisons.find((unit) => unit.id === "d1");
+	assert.equal(nameInput().value, original.unitName.value);
+	nameInput().value = "北周左先锋𠮷野营";
+	click("加入待提交");
+	assert.equal(batches.length, 1);
+	click("提交批次");
+	const [editSource, updated] = batches[1].edits;
+	assert.equal(updated.unit.unitName.value, "北周左先锋𠮷野营");
+	assert.equal(updated.unit.unitName.evidence[0].sourceId, editSource.source.id);
+	assert.deepEqual(updated.unit.personnel, original.personnel);
+	assert.deepEqual(updated.unit.parentUnitId, original.parentUnitId);
+	editor.destroy();
 });
 
 test('openGarrisonCustomModal: 成功弹出兵牌设计器，实时计算 8 档/7 级军标并校验输入', () => {

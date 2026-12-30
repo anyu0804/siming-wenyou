@@ -651,8 +651,12 @@ export const en: Messages = {
 			wenyou_lookup_source: "Lookup source context",
 			wenyou_read_memory: "Read campaign memory",
 			wenyou_publish_briefing: "Publish situation briefing",
+			wenyou_write_canon_markdown: "Update canon archive",
 			wenyou_write_policy_docx: "Generate policy .docx",
 			wenyou_open_maps: "Open map comparison",
+			wenyou_inspect_map: "Inspect map & forces",
+			wenyou_world_state: "Settle world state",
+			wenyou_lint_world: "Run world consistency lint",
 		},
 	},
 	todo: {

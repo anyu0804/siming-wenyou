@@ -295,7 +295,7 @@ export function ActivityStatusRow({
 			<span ref={words} className="activity-status-words">
 				<span
 					ref={label}
-					className={`activity-status-label font-bold text-ink-working ${current.kind === "legacy" ? "font-mono text-ui-13" : "text-ui-14"}`}
+					className={`activity-status-label font-bold text-ink-working ${current.kind === "legacy" && !current.name.startsWith("wenyou_") ? "font-mono text-ui-13" : "text-ui-14"}`}
 				>
 					{text}
 				</span>

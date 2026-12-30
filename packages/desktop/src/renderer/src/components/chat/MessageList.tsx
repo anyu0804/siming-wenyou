@@ -1,10 +1,4 @@
-import {
-	buildChatRows,
-	type ChatRow,
-	deriveTurnChanges,
-	deriveTurnTimings,
-	isAgentWorking,
-} from "@percho/shared";
+import { buildChatRows, type ChatRow, isAgentWorking } from "@percho/shared";
 import {
 	type CSSProperties,
 	type MouseEvent,
@@ -68,6 +62,8 @@ const rowKind = (row: ChatRow): RowKind =>
 				? "turnDiff"
 				: "other";
 
+const rowShape = (row: ChatRow) => ({ key: row.key, kind: rowKind(row) });
+
 /**
  * 中央消息流：最大宽度 760px 居中。
  * 合并规则：assistant 消息的思考/工具全部并入一个折叠组，正文（text）是边界。
@@ -91,11 +87,8 @@ export function MessageList() {
 	const centerOrbEnabled = useUiPreferencesStore((s) => s.centerOrbEnabled);
 	const codeFontSize = useUiPreferencesStore((s) => s.codeFontSize);
 	const uiFontSize = useUiPreferencesStore((s) => s.uiFontSize);
-	const shownWorking = useShownWorking(
-		agentWorking,
-		transcript.compacting || Boolean(streaming?.text) || !transcript.agentActive,
-		activeSessionId,
-	);
+	const endImmediately = transcript.compacting || Boolean(streaming?.text) || !transcript.agentActive;
+	const shownWorking = useShownWorking(agentWorking, endImmediately, activeSessionId);
 
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const contentRef = useRef<HTMLDivElement>(null);
@@ -193,71 +186,44 @@ export function MessageList() {
 		if (e.target instanceof Element && e.target.closest("summary")) cancelIntent("reading");
 	};
 
-	const turnChanges = useMemo(() => deriveTurnChanges(transcript.messages), [transcript.messages]);
-	const turnTimings = useMemo(
-		() => deriveTurnTimings(transcript.messages, transcript.runEndedAt),
-		[transcript.messages, transcript.runEndedAt],
-	);
-	const lastTurnId = turnTimings.at(-1)?.turnId;
-	const turnBaselineRef = useRef({
-		sid: activeSessionId,
-		generation: historyGeneration,
-		last: lastTurnId,
-		entering: null as string | null,
-	});
-	if (
-		turnBaselineRef.current.sid !== activeSessionId ||
-		turnBaselineRef.current.generation !== historyGeneration
-	) {
-		turnBaselineRef.current = {
-			sid: activeSessionId,
-			generation: historyGeneration,
-			last: lastTurnId,
-			entering: null,
+	// user 消息同时结束上一轮的工具组、确定末段操作栏并重置组编号。
+	// 只在此处切分，当前轮末尾的已提交工具仍可和流式思考合并。
+	const sessionId = String(activeSessionId);
+	const { historyRows, currentMessages } = useMemo(() => {
+		const messages = transcript.messages;
+		const start = messages.findLastIndex((message) => message.kind === "user");
+		if (start <= 0) return { historyRows: [], currentMessages: messages };
+		return {
+			historyRows: buildChatRows(
+				{ messages: messages.slice(0, start), streaming: null, agentActive: false, compacting: false },
+				sessionId,
+			),
+			currentMessages: messages.slice(start),
 		};
-	} else if (turnBaselineRef.current.last !== lastTurnId) {
-		const previous = turnBaselineRef.current.last;
-		turnBaselineRef.current.entering =
-			previous && turnTimings.some((turn) => turn.turnId === previous) ? (lastTurnId ?? null) : null;
-		turnBaselineRef.current.last = lastTurnId;
-	}
-	const enteringTurn = turnBaselineRef.current.entering;
-
-	const rows = useMemo(
+	}, [transcript.messages, sessionId]);
+	const currentRows = useMemo(
 		() =>
 			buildChatRows(
 				{
-					messages: transcript.messages,
+					messages: currentMessages,
 					streaming,
 					agentActive: transcript.agentActive,
 					compacting: transcript.compacting,
-					runEndedAt: transcript.runEndedAt,
 				},
-				String(activeSessionId),
-				Date.now(),
-				{
-					turnChanges,
-					turnTimings,
-					enteringTurn,
-				},
-			).filter((row) => row.kind !== "turnDiff"),
-		[
-			transcript.messages,
-			streaming,
-			transcript.agentActive,
-			transcript.compacting,
-			transcript.runEndedAt,
-			activeSessionId,
-			turnChanges,
-			turnTimings,
-			enteringTurn,
-		],
+				sessionId,
+			),
+		[currentMessages, streaming, transcript.agentActive, transcript.compacting, sessionId],
 	);
+	const rows = useMemo(() => historyRows.concat(currentRows), [historyRows, currentRows]);
 
 	// 索引只属于当前会话和历史来源；切换或换代即释放。
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 会话和来源代次决定索引身份
 	const positions = useMemo(() => new RowPositions(ROW_GAP), [activeSessionId, historyGeneration]);
-	useMemo(() => positions.sync(rows.map((row) => ({ key: row.key, kind: rowKind(row) }))), [positions, rows]);
+	const historyShapes = useMemo(() => historyRows.map(rowShape), [historyRows]);
+	useMemo(
+		() => positions.sync(historyShapes.concat(currentRows.map(rowShape))),
+		[positions, historyShapes, currentRows],
+	);
 
 	// —— 窗口 ——
 	// 渲染区间由滚动位置算出；测量后高度变化也需要重算（state 只存触发计数，区间每次渲染现算）
@@ -648,7 +614,7 @@ export function MessageList() {
 					viewKey={row.key}
 					items={row.items}
 					working={row.working}
-					endImmediately={row.endImmediately}
+					endImmediately={endImmediately}
 					subagentCount={row.subagentCount}
 					activeSubagent={row.activeSubagent}
 				/>
@@ -748,7 +714,7 @@ export function MessageList() {
 					<div
 						ref={contentRef}
 						data-chat-column
-						className="mx-auto flex max-w-[760px] flex-col gap-6 px-6 pt-8 pb-16"
+						className={`mx-auto flex max-w-[760px] flex-col gap-6 px-6 pb-16 ${(transcript.todos?.length ?? 0) > 0 ? "pt-14" : "pt-8"}`}
 					>
 						<HistoryImageRootProvider root={historyImageRoot}>
 							{/* 占位不参与原生滚动锚定选锚，锚点只会是真实行（否则窗口移动时锚定会钉在占位上失效） */}

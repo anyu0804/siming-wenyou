@@ -115,7 +115,7 @@ export function ApprovalDock({ sessionId }: { sessionId: string | null }) {
 						ref={cardRef}
 						role="dialog"
 						aria-modal
-						className={`flex flex-col gap-2.5 rounded-[14px] bg-surface px-3.5 pt-3 pb-2.5 shadow-soft outline-none ${
+						className={`flex flex-col gap-2.5 rounded-2xl border border-border/75 bg-surface px-3.5 pt-3 pb-2.5 shadow-soft outline-none ${
 							leaving ? "dock-exit" : "dock-in"
 						}`}
 					>

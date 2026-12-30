@@ -32,16 +32,17 @@ export function EmptyState() {
 	const awaiting = desk ? (rulings?.filter((entry) => entry.status === "pending") ?? []) : [];
 	const startWorld = useWenyouCanvasStore((s) => s.setCreateWorldDialogOpen);
 	const [opening, setOpening] = useState(false);
-	const [chatOpen, setChatOpen] = useState(false);
+	const [chatOpen, setChatOpen] = useState(true);
 	const draftKey = useSessionsStore(
 		(s) => s.activeSessionId ?? newSessionDraftKey(s.newSessionDraft?.environment, activeCwd ?? undefined),
 	);
 	const hasDraft = useDraftStore((s) => Boolean(s.bySession[draftKey]));
 	const rail = Boolean(desk && activeCwd && !isDailyCwd(activeCwd));
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换世界/草稿键时重新默认展开右侧参谋对话栏
 	useEffect(() => {
 		if (!rail) return;
-		// 已有草稿不能藏掉；其他入口发出的聚焦请求必须先展开编辑器。
-		setChatOpen(Boolean(useDraftStore.getState().bySession[draftKey]));
+		// 进入世界时默认直接展开右侧参谋对话栏，仍允许用户点击图标轨手动收拢；外部聚焦请求会重新展开。
+		setChatOpen(true);
 		const reveal = () => flushSync(() => setChatOpen(true));
 		window.addEventListener(COMPOSER_FOCUS_EVENT, reveal, true);
 		return () => window.removeEventListener(COMPOSER_FOCUS_EVENT, reveal, true);

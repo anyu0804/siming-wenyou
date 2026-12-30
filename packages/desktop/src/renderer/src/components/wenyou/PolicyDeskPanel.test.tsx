@@ -107,6 +107,72 @@ describe("PolicyDeskPanel 工具栏", () => {
 			vi.unstubAllGlobals();
 		}
 	});
+
+	it("更多菜单提供系统宋体（SimSun）兼容版 Word 导出，无 docx 时自动禁用", async () => {
+		vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+		const container = document.body.appendChild(document.createElement("div"));
+		const root = createRoot(container);
+		const cwd = "/mock-campaign";
+		const savedState = useWenyouCanvasStore.getState();
+		const policy = {
+			id: "policy-a",
+			serialNo: "001",
+			title: "春修水利",
+			content: "先通旧渠，后议新堰。",
+			excerpt: "",
+			createdAt: "2026-01-01T00:00:00Z",
+			markdownPath: "03-国策与文书/001-春修水利.md",
+			docxPath: "03-国策与文书/001-春修水利.docx",
+		};
+		try {
+			api.wenyouExportDocxDialog.mockClear();
+			useWenyouCanvasStore.setState({
+				cwd,
+				selectedPolicyId: policy.id,
+				overview: {
+					cwd,
+					initialized: true,
+					worldId: "test",
+					worldTitle: "测试",
+					totalEvidenceCount: 0,
+					unreportedCount: 0,
+					cursors: [],
+					briefings: [],
+					rollingLedger: [],
+					maps: [],
+					canonDocs: [],
+					policies: [policy, { ...policy, id: "policy-b", serialNo: "002", docxPath: undefined }],
+				},
+			});
+			React.act(() => root.render(<PolicyDeskPanel />));
+			const more = container.querySelector<HTMLButtonElement>('button[aria-label="更多国策操作"]')!;
+			React.act(() => more.click());
+			const simsunItem = [...container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((el) =>
+				el.textContent?.includes("宋体兼容"),
+			);
+			expect(simsunItem).toBeDefined();
+			expect(simsunItem?.disabled).toBe(false);
+			await React.act(async () => simsunItem!.click());
+			expect(api.wenyouExportDocxDialog).toHaveBeenCalledWith({
+				cwd,
+				relPath: "03-国策与文书/001-春修水利.docx",
+				defaultName: "001-春修水利-宋体兼容.docx",
+				font: "simsun",
+			});
+
+			React.act(() => useWenyouCanvasStore.setState({ selectedPolicyId: "policy-b" }));
+			React.act(() => more.click());
+			const disabledSimsun = [...container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((el) =>
+				el.textContent?.includes("宋体兼容"),
+			);
+			expect(disabledSimsun?.disabled).toBe(true);
+		} finally {
+			React.act(() => root.unmount());
+			container.remove();
+			useWenyouCanvasStore.setState(savedState);
+			vi.unstubAllGlobals();
+		}
+	});
 });
 
 describe("PolicyDeskPanel 默认起草", () => {

@@ -129,7 +129,7 @@ const WENYOU_ACTION_KEYWORD_RE =
 	/(?:同意|拒绝|宣战|撤军|停战|结盟|附议|驳回|通过|生效|签约|议和|割地|赔款|出兵|增援|固守|突围|伏击|奇袭|侦察|谍报|封锁|通商|断交|称臣|纳贡|裁定|落锤|定案|确认|否决|反对|弃权|赞成|中立|参战|投降|起义|政变|行军|驻防|征兵|加税|减税|赈灾|修城)/;
 const WENYOU_SINGLE_CHAR_ACTION_RE = /^(?:过|接|准|可|行|否|战|和|守|退|进|降|签|允|驳)$/;
 
-const HAS_WORD_CONTENT_RE = /[\u4e00-\u9fffA-Za-z0-9]/;
+const HAS_WORD_CONTENT_RE = /[\p{Script=Han}A-Za-z0-9]/u;
 const SPAM_REPEAT_DIGITS_RE = /^(?:(\d)\1{1,}|233+|520|114514|[+＋]1)$/;
 const CASUAL_FILLER_TOKEN_RE =
 	/^(?:哈+|呵+|嘻+|嘿+|嘎+|噗+|艹+|草+|额+|呃+|嗯+|哦+|噢+|啊+|哇+|呀+|唉+|诶+|哎+|呜+|嘤+|啧+|嘶+|乐+|绷+|典+|寄+|赢+|麻+|润+|急+|孝+|难绷|绷不住了?|草生|生草|确实|收到|好耶|吃瓜|冒泡|打卡|签到|早安|晚安|午安|早上好|晚上好|中午好|新年好|大佬牛逼|牛逼|牛哇|厉害|强啊|绝了|好家伙|笑死|笑死我了|笑拉了|hhh+|www+|233+|666+|nb|gg|ok|okay|lol|lmao|rofl|xd+|tql|yyds|awsl|orz|emmm+|hmm+|qaq|qwq|ovo|awa|tat|\+1|路过|围观|蹲|插眼|顶|赞|nice|cool|good|wow|omg|wtf|bruh|f|rip)$/i;

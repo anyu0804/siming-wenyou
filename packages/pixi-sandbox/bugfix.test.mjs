@@ -176,10 +176,15 @@ try {
     const v = terrainContainer.parent;
     return { scale: v.scale.x, x: (innerWidth / 2 - v.x) / v.scale.x, y: (innerHeight / 2 - v.y) / v.scale.x };
   });
-  const before = await view();
   await page.evaluate(async () => {
     window.resizeTestViewport = (await import('/src/store.ts')).terrainContainer.parent;
   });
+	// 启动恢复后默认铺满窗口。先在偏离中心的位置手动缩放，再检查取景是否保留。
+	const initial = await view();
+	await page.mouse.move(720, 400);
+	await page.mouse.wheel(0, -120);
+	await page.waitForFunction((scale) => window.resizeTestViewport.scale.x > scale, initial.scale);
+	const before = await view();
   await page.setViewportSize({ width: 1400, height: 900 });
   await page.waitForFunction(expected => {
     const v = window.resizeTestViewport;

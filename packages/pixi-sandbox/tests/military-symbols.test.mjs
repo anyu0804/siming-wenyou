@@ -155,9 +155,8 @@ test('renderUnitSymbolToContext: 使用 Mock Context 验证通用分档与文化
   assert.ok(calls.some(c => Array.isArray(c) && c[0] === 'fillText' && c[1] === '1.5万'));
 });
 
-test('回归：NaN/负兵力不打印畸形文本，带 data:image/ 自定义图标时抑制默认文字字形', () => {
-  const printedTexts = [];
-  const mockCtx = {
+function textContext(printedTexts) {
+	return {
     save: () => {},
     restore: () => {},
     clearRect: () => {},
@@ -177,6 +176,25 @@ test('回归：NaN/负兵力不打印畸形文本，带 data:image/ 自定义图
     translate: () => {},
   };
 
+}
+
+test("BUG-01：Canvas 兵牌截断番号时保留第六个码点", () => {
+	const texts = [];
+	renderUnitSymbolToContext(textContext(texts), {
+		troops: 1500,
+		echelon: "营",
+		unitName: "北周左先锋𠮷野营",
+		color: "#ef4444",
+		isMinimal: false,
+	});
+	const actual = texts.find((text) => text.startsWith("北周"));
+	assert.equal(actual.isWellFormed(), true);
+	assert.equal(actual, "北周左先锋𠮷…");
+});
+
+test('回归：NaN/负兵力不打印畸形文本，带 data:image/ 自定义图标时抑制默认文字字形', () => {
+	const printedTexts = [];
+	const mockCtx = textContext(printedTexts);
   for (const badTroops of [Number.NaN, -5]) {
     printedTexts.length = 0;
     renderUnitSymbolToContext(mockCtx, {

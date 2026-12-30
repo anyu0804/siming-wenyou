@@ -8,6 +8,7 @@ import type {
   Battlefield,
 } from './battle-contract';
 import { getEchelonSymbol, getFacingVector } from './battle-layer';
+import { truncateCodePoints } from "./text-truncation";
 
 export interface BattleExportOptions {
   /** 导出图像宽度，默认 1600 */
@@ -577,10 +578,10 @@ export function drawBattleToContext(
     evSummary.assumptions.length > 0
       ? `明确假设 (${evSummary.assumptions.length}项): ${evSummary.assumptions.map((a) => a.excerpt).join('；')}`
       : '无额外推演假设（全量依据既有战报记录）';
-  ctx.fillText(assumptionsText.slice(0, 90), evidenceX + 12, bottomY + 40);
+  ctx.fillText(truncateCodePoints(assumptionsText, 90), evidenceX + 12, bottomY + 40);
 
   const sourcesText = `引述文献来源: ${evSummary.sources.map((s) => s.title).join(', ') || '未引用外部文献'}`;
-  ctx.fillText(sourcesText.slice(0, 90), evidenceX + 12, bottomY + 60);
+  ctx.fillText(truncateCodePoints(sourcesText, 90), evidenceX + 12, bottomY + 60);
 }
 
 /**

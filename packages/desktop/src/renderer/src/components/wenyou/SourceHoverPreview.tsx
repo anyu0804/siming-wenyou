@@ -105,20 +105,23 @@ function PreviewContent({
 	const activeId = sourceId ?? selectedId ?? rows?.[0]?.sourceId;
 	return (
 		<>
-			<header className="flex min-h-8 items-center gap-2 text-ui-15">
-				{!sourceId && <span className="shrink-0 text-ink-dim">按关键词匹配</span>}
-				<span className="truncate font-semibold text-ink">
+			<header className="flex min-h-8 items-center gap-2 pb-1 text-ui-15">
+				{!sourceId && <span className="shrink-0 text-ui-13 text-ink-dim">按关键词匹配</span>}
+				<span className="wy-title truncate font-semibold text-ink">
 					{(sourceId && rows?.[0]?.groupName) || label || "群聊原话"}
 				</span>
 				{activeId && <CopySourceButton key={activeId} sourceId={activeId} />}
 			</header>
-			{rows === undefined && <p>正在检索本地群聊…</p>}
-			{rows === null && <p>本地原话检索失败，请稍后重试。</p>}
-			{rows?.length === 0 && <p>本地群聊证据库中未检索到对应原话</p>}
+			<div className="fade-rule" />
+			{rows === undefined && <p className="py-2 text-ink-dim">正在检索本地群聊…</p>}
+			{rows === null && <p className="py-2 text-err">本地原话检索失败，请稍后重试。</p>}
+			{rows?.length === 0 && <p className="py-2 text-ink-dim">本地群聊证据库中未检索到对应原话</p>}
 			{rows?.map((row) => {
 				const target = row.sourceId === activeId;
-				const className = `block w-full rounded-lg border-l-[3px] px-3 py-2 text-left ${
-					target ? "border-accent bg-accent/7" : "border-transparent text-ink-dim"
+				const className = `block w-full rounded-xl border-l-2 px-3 py-2 text-left transition-colors ${
+					target
+						? "border-accent bg-accent/[0.055] text-ink"
+						: "border-transparent text-ink-dim hover:bg-hover/55"
 				}`;
 				const message = (
 					<>
@@ -338,7 +341,7 @@ export function SourceHoverTrigger({
 				ref={card}
 				role="dialog"
 				aria-label="群聊原话预览"
-				className="fixed z-[15] max-h-[min(78vh,36rem)] w-[28rem] max-w-[calc(100vw-16px)] select-text space-y-1 overflow-y-auto overscroll-contain rounded-2xl border border-border bg-surface p-4 text-ui-15 leading-relaxed text-ink-2 shadow-pop"
+				className="fixed z-[15] max-h-[min(78vh,36rem)] w-[28rem] max-w-[calc(100vw-16px)] select-text space-y-1.5 overflow-y-auto overscroll-contain rounded-2xl border border-border/75 bg-surface p-4 text-ui-15 leading-relaxed text-ink-2 shadow-pop"
 				onPointerEnter={() => window.clearTimeout(bridge.current)}
 				onPointerLeave={leave}
 			>

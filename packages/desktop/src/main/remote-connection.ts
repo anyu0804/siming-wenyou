@@ -1,18 +1,7 @@
-import { randomUUID } from "node:crypto";
-import { join } from "node:path";
-import {
-	checkSshRequirements,
-	installSshRuntime,
-	preflightSsh,
-	RemoteMutationUnknownError,
-	remoteAuthGuide,
-	SshRuntimeConnection,
-	sshFailureKind,
-} from "@percho/backend";
+import { preflightSsh, remoteAuthGuide, SshRuntimeConnection } from "@percho/backend";
 import {
 	type EnvironmentRef,
 	isRemoteConnectionBusy,
-	type LoadedSessionSummary,
 	type MutationReceipt,
 	type RemoteAddCommand,
 	type RemoteCatalogSnapshot,
@@ -22,774 +11,355 @@ import {
 	type RemoteRemoveCommand,
 	type RemoteSwitchCommand,
 	type RemoteTokenCommand,
-	type SessionEventEnvelope,
 	type SshPreflight,
-	SUBSCRIPTION_TABLE,
-	type SubscriptionPayload,
-	sameEnvironment,
-	type UncertainRemoteOperation,
 } from "@percho/shared";
-import { app } from "electron";
-import { environmentRouter } from "./environment-router";
-import { sendToRenderer } from "./ipc/send";
-import { RemoteCatalog } from "./remote-catalog";
+import { RemoteConnectionSlot, remoteErrorMessage } from "./remote-connection-slot";
+import { createRuntimeBridge } from "./remote-runtime-bridge";
 import {
-	downloadRuntimeArtifact,
-	type RuntimeManifest,
-	readRuntimeManifest,
-} from "./remote-runtime-download";
-import { observeTaskNotification, taskNotificationObserver } from "./task-notifications";
-
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
-const identityError = (error: unknown) => /identity|saved SSH|catalog|target changed/i.test(message(error));
-const targetEquals = (a: SshPreflight["target"], b: SshPreflight["target"]) =>
-	a.hostname === b.hostname && a.user === b.user && a.port === b.port;
-const environmentFor = (
-	record: RemoteConnectionRecord,
-): Extract<EnvironmentRef, { kind: "ssh" }> | undefined =>
-	record.binding
-		? { kind: "ssh", connectionId: record.connectionId, environmentId: record.binding.environmentId }
-		: undefined;
-
-const maintenanceIdentityKey = (
-	identity: Partial<Pick<SshPreflight, "environmentId" | "uid" | "agentDir" | "target">>,
-) =>
-	JSON.stringify([
-		identity.environmentId,
-		identity.uid,
-		identity.agentDir,
-		identity.target?.hostname,
-		identity.target?.user,
-		identity.target?.port,
-	]);
-
-type Installation = {
-	token: string;
-	recordId: string;
-	generation: number;
-	probe: SshPreflight;
-	manifest: RuntimeManifest;
-	archive: string;
-};
+	checkRemote,
+	confirmRemoteTarget,
+	inspectRemote,
+	installConfirmed,
+	prepareInstallation,
+	runtimeDistribution,
+} from "./remote-ssh-setup";
 
 /** One desktop-owned intent. Network work is cancellable; only short catalog commits are serialized. */
 export class RemoteConnectionManager {
-	private readonly epoch = randomUUID();
-	private readonly catalog = new RemoteCatalog(this.epoch);
-	private loaded?: Promise<void>;
-	private status: RemoteConnectionStatus = {
-		revision: 0,
-		state: "disconnected",
-		epoch: this.epoch,
-		generation: 0,
-	};
-	private generation = 0;
-	private mutations: Promise<void> = Promise.resolve();
-	private installation?: Installation;
-	private approvedTarget?: { recordId: string; generation: number; target: SshPreflight["target"] };
-	private controller?: AbortController;
-	private connection?: SshRuntimeConnection;
-	private detach?: () => void;
-	private autoConnect = true;
-	private retryCount = 0;
-	private retryTimer?: ReturnType<typeof setTimeout>;
-	private readonly clientTag = randomUUID();
-	private authorize: () => Promise<void> = async () => {};
-	private readonly uncertain = new Map<string, UncertainRemoteOperation>();
-	private operationsTruncated = false;
-	private closing: Promise<void> = Promise.resolve();
-	private readonly pendingWork = new Map<number, Set<Promise<unknown>>>();
-	private trackWork<T>(generation: number, work: Promise<T>): Promise<T> {
-		const jobs = this.pendingWork.get(generation) ?? new Set<Promise<unknown>>();
-		this.pendingWork.set(generation, jobs);
-		jobs.add(work);
-		return work.finally(() => {
-			jobs.delete(work);
-			if (!jobs.size) this.pendingWork.delete(generation);
-		});
-	}
-	private async authorizeIntent(signal: AbortSignal): Promise<void> {
-		if (signal.aborted) throw new Error("SSH connection cancelled");
-		let abort!: () => void;
-		const cancelled = new Promise<never>((_resolve, reject) => {
-			abort = () => reject(new Error("SSH connection cancelled"));
-			signal.addEventListener("abort", abort, { once: true });
-		});
-		try {
-			await Promise.race([this.authorize(), cancelled]);
-		} finally {
-			signal.removeEventListener("abort", abort);
-		}
-	}
-	private readonly unconfirmedStops = new Set<string>();
-	private maintenanceKey(record: RemoteConnectionRecord): string {
-		const b = record.binding;
-		return maintenanceIdentityKey({
-			environmentId: b?.environmentId,
-			uid: b?.uid,
-			agentDir: b?.canonicalAgentDir,
-			target: b?.target,
-		});
-	}
+	private readonly slot = new RemoteConnectionSlot();
 
-	constructor(
-		private readonly distribution = {
-			manifest: () =>
-				readRuntimeManifest(
-					app.isPackaged
-						? join(process.resourcesPath, "remote-runtime/manifest.json")
-						: join(app.getAppPath(), "resources/remote-runtime/manifest.json"),
-				),
-			download: (item: RuntimeManifest["artifacts"]["arm64"], signal: AbortSignal) =>
-				downloadRuntimeArtifact(item, join(app.getPath("userData"), "runtime-downloads"), signal),
-			install: installSshRuntime,
-		},
-	) {}
+	constructor(private readonly distribution = runtimeDistribution()) {}
 
-	private serial<T>(action: () => T | Promise<T>): Promise<T> {
-		const result = this.mutations.then(action);
-		this.mutations = result.then(
-			() => {},
-			() => {},
-		);
-		return result;
-	}
-	private publishCatalog(catalog: RemoteCatalogSnapshot): RemoteCatalogSnapshot {
-		sendToRenderer(SUBSCRIPTION_TABLE.onRemoteCatalog.channel, catalog);
-		return catalog;
-	}
-	private ensure(): Promise<void> {
-		this.loaded ??= this.catalog.load().then((catalog) => {
-			this.publishCatalog(catalog);
-			if (catalog.error) {
-				this.update({ state: "error", error: catalog.error, errorKind: "identity" });
-				return;
-			}
-			const record = catalog.records.find((item) => item.connectionId === catalog.lastSuccessfulConnectionId);
-			this.update({
-				state: "disconnected",
-				connectionId: record?.connectionId,
-				alias: record?.alias,
-				environment: record && environmentFor(record),
-			});
-		});
-		return this.loaded;
-	}
-	private update(patch: Omit<RemoteConnectionStatus, "revision">): RemoteConnectionStatus {
-		const record = patch.connectionId
-			? this.catalog.snapshot().records.find((r) => r.connectionId === patch.connectionId)
-			: undefined;
-		this.status = {
-			stopUnconfirmed: !!record && this.unconfirmedStops.has(this.maintenanceKey(record)),
-			...patch,
-			epoch: this.epoch,
-			generation: this.generation,
-			revision: this.status.revision + 1,
-			operations: [...this.uncertain.values()],
-			operationsTruncated: this.operationsTruncated,
-		};
-		sendToRenderer(SUBSCRIPTION_TABLE.onRemoteConnectionStatus.channel, this.status);
-		return this.status;
-	}
-	private assert(command: RemoteRecordCommand): RemoteConnectionRecord {
-		if (command.epoch !== this.epoch || command.generation !== this.generation)
-			throw new Error("SSH connection changed; refresh before trying again");
-		return this.catalog.record(command.connectionId);
-	}
-	private assertAvailable(): void {
-		if (isRemoteConnectionBusy(this.status) || this.connection)
-			throw new Error(
-				"A remote connection is already being established or active; cancel or disconnect first",
-			);
-	}
-	private clearTransport(): void {
-		if (this.status.environment) taskNotificationObserver.detach(this.status.environment);
-		clearTimeout(this.retryTimer);
-		this.retryTimer = undefined;
-		this.installation = undefined;
-		this.approvedTarget = undefined;
-		this.controller?.abort();
-		this.controller = undefined;
-		this.detach?.();
-		this.detach = undefined;
-		const connection = this.connection;
-		this.connection = undefined;
-		this.closing = Promise.all([this.closing, connection?.disconnect()]).then(() => {});
-	}
-	private reserve(record: RemoteConnectionRecord, state: "checking" | "connecting"): number {
-		this.clearTransport();
-		this.generation++;
-		this.controller = new AbortController();
-		this.update({
-			state,
-			connectionId: record.connectionId,
-			alias: record.alias,
-			environment: environmentFor(record),
-		});
-		return this.generation;
-	}
-	private command(): RemoteRecordCommand {
-		if (!this.status.connectionId) throw new Error("No SSH connection selected");
-		return { epoch: this.epoch, generation: this.generation, connectionId: this.status.connectionId };
-	}
-	private current(generation: number): boolean {
-		return generation === this.generation && !!this.controller && !this.controller.signal.aborted;
-	}
 	async getStatus(): Promise<RemoteConnectionStatus> {
-		await this.ensure();
-		return this.status;
+		const { slot } = this;
+		await slot.ensure();
+		return slot.status;
 	}
+
 	async getCatalog(): Promise<RemoteCatalogSnapshot> {
-		await this.ensure();
-		if (!this.catalog.snapshot().error) return this.catalog.snapshot();
-		return this.serial(async () => {
-			const snapshot = await this.catalog.load();
-			this.publishCatalog(snapshot);
-			if (!snapshot.error) this.update({ state: "disconnected" });
+		const { slot } = this;
+		await slot.ensure();
+		if (!slot.catalog.snapshot().error) return slot.catalog.snapshot();
+		return slot.serial(async () => {
+			const snapshot = await slot.catalog.load();
+			slot.publishCatalog(snapshot);
+			if (!snapshot.error) slot.update({ state: "disconnected" });
 			return snapshot;
 		});
 	}
+
 	async add(command: RemoteAddCommand): Promise<{ connectionId: string; catalog: RemoteCatalogSnapshot }> {
-		await this.ensure();
-		return this.serial(async () => {
-			if (command.epoch !== this.epoch || command.generation !== this.generation)
+		const { slot } = this;
+		await slot.ensure();
+		return slot.serial(async () => {
+			if (command.epoch !== slot.epoch || command.generation !== slot.generation)
 				throw new Error("SSH connection changed; refresh before adding");
-			if (isRemoteConnectionBusy(this.status))
+			if (isRemoteConnectionBusy(slot.status))
 				throw new Error("Finish or cancel the current SSH operation first");
-			const result = await this.catalog.add(command.alias, command.catalogRevision);
-			this.publishCatalog(result.catalog);
+			const result = await slot.catalog.add(command.alias, command.catalogRevision);
+			slot.publishCatalog(result.catalog);
 			return result;
 		});
 	}
+
 	async resetCatalog(command: { epoch: string; token: string }): Promise<RemoteCatalogSnapshot> {
-		await this.ensure();
-		return this.serial(async () => {
-			if (command.epoch !== this.epoch || isRemoteConnectionBusy(this.status) || this.connection)
+		const { slot } = this;
+		await slot.ensure();
+		return slot.serial(async () => {
+			if (command.epoch !== slot.epoch || isRemoteConnectionBusy(slot.status) || slot.connection)
 				throw new Error("SSH reset confirmation expired");
-			const catalog = await this.catalog.reset(command.token);
-			this.generation++;
-			this.update({ state: "disconnected" });
-			return this.publishCatalog(catalog);
+			const catalog = await slot.catalog.reset(command.token);
+			slot.generation++;
+			slot.update({ state: "disconnected" });
+			return slot.publishCatalog(catalog);
 		});
 	}
+
 	async forget(command: RemoteRemoveCommand): Promise<RemoteCatalogSnapshot> {
-		await this.ensure();
-		return this.serial(async () => {
-			const record = this.assert(command);
+		const { slot } = this;
+		await slot.ensure();
+		return slot.serial(async () => {
+			const record = slot.assert(command);
 			if (record.revision !== command.recordRevision) throw new Error("SSH removal confirmation expired");
-			if (this.status.state === "stopping") throw new Error("Remote service stop is still in progress");
-			const active = this.status.connectionId === record.connectionId;
-			if (active && isRemoteConnectionBusy(this.status))
+			if (slot.status.state === "stopping") throw new Error("Remote service stop is still in progress");
+			const active = slot.status.connectionId === record.connectionId;
+			if (active && isRemoteConnectionBusy(slot.status))
 				throw new Error("Cancel the SSH operation before removing this connection");
 			if (active) {
-				this.autoConnect = false;
-				this.clearTransport();
-				this.update({ ...this.status, state: "connecting", phase: "cancelling" });
-				await this.closing;
-				this.release();
+				slot.autoConnect = false;
+				slot.clearTransport();
+				slot.update({ ...slot.status, state: "connecting", phase: "cancelling" });
+				await slot.closing;
+				slot.release();
 			}
-			const catalog = await this.catalog.remove(record.connectionId, record.revision);
-			if (active) this.update({ state: "disconnected" });
-			return this.publishCatalog(catalog);
+			const catalog = await slot.catalog.remove(record.connectionId, record.revision);
+			if (active) slot.update({ state: "disconnected" });
+			return slot.publishCatalog(catalog);
 		});
 	}
-	private release(): RemoteConnectionStatus {
-		this.autoConnect = false;
-		this.generation++;
-		this.clearTransport();
-		return this.update({
-			state: "disconnected",
-			connectionId: this.status.connectionId,
-			alias: this.status.alias,
-			environment: this.status.environment,
-			stopUnconfirmed: this.status.stopUnconfirmed,
-		});
-	}
+
 	async disconnect(command: RemoteRecordCommand): Promise<RemoteConnectionStatus> {
-		await this.ensure();
-		const cleanup = await this.serial(() => {
-			this.assert(command);
-			if (command.connectionId !== this.status.connectionId)
+		const { slot } = this;
+		await slot.ensure();
+		const cleanup = await slot.serial(() => {
+			slot.assert(command);
+			if (command.connectionId !== slot.status.connectionId)
 				throw new Error("This SSH connection is not active");
-			if (this.status.state === "stopping") throw new Error("Remote service stop is still in progress");
-			const jobs = [...(this.pendingWork.get(this.generation) ?? [])];
+			if (slot.status.state === "stopping") throw new Error("Remote service stop is still in progress");
+			const jobs = slot.jobs(slot.generation);
 			const uncertain =
 				jobs.length > 0 &&
-				this.status.state !== "connected" &&
-				this.status.state !== "checking" &&
-				this.status.phase !== "preparing";
-			this.autoConnect = false;
-			this.clearTransport();
-			this.update({
-				...this.status,
+				slot.status.state !== "connected" &&
+				slot.status.state !== "checking" &&
+				slot.status.phase !== "preparing";
+			slot.autoConnect = false;
+			slot.clearTransport();
+			slot.update({
+				...slot.status,
 				state: "connecting",
 				phase: "cancelling",
 				installation: undefined,
 				targetConfirmation: undefined,
 			});
-			return { jobs, closing: this.closing, uncertain };
+			return { jobs, closing: slot.closing, uncertain };
 		});
 		await Promise.allSettled(cleanup.jobs);
-		await Promise.all([cleanup.closing, this.closing]);
-		return this.serial(() => {
-			if (command.generation !== this.generation) return this.status;
-			this.release();
-			return this.update({ ...this.status, phase: undefined, cancelledUncertain: cleanup.uncertain });
+		await Promise.all([cleanup.closing, slot.closing]);
+		return slot.serial(() => {
+			if (command.generation !== slot.generation) return slot.status;
+			slot.release();
+			return slot.update({ ...slot.status, phase: undefined, cancelledUncertain: cleanup.uncertain });
 		});
 	}
+
 	/** Application teardown only; no public IPC path may bypass observed target checks. */
 	async shutdown(): Promise<void> {
-		const cleanup = await this.serial(() => {
-			const jobs = [...this.pendingWork.values()].flatMap((items) => [...items]);
-			this.release();
-			return { jobs, closing: this.closing };
+		const { slot } = this;
+		const cleanup = await slot.serial(() => {
+			const jobs = slot.jobs();
+			slot.release();
+			return { jobs, closing: slot.closing };
 		});
 		await Promise.allSettled([...cleanup.jobs, cleanup.closing]);
 	}
+
 	preflight(command: RemoteRecordCommand): Promise<SshPreflight> {
-		return this.trackWork(command.generation + 1, this.check(command));
+		return this.slot.trackWork(command.generation + 1, checkRemote(this.slot, command));
 	}
-	private async check(command: RemoteRecordCommand): Promise<SshPreflight> {
-		await this.ensure();
-		const { record, generation, signal } = await this.serial(() => {
-			const record = this.assert(command);
-			this.assertAvailable();
-			const generation = this.reserve(record, "checking");
-			return { record, generation, signal: this.controller!.signal };
-		});
-		try {
-			await this.closing;
-			await this.authorizeIntent(signal);
-			if (!this.current(generation)) throw new Error("SSH check cancelled");
-			const probe = await preflightSsh(record.alias, signal);
-			if (!this.current(generation)) throw new Error("SSH check cancelled");
-			this.checkIdentity(record, probe);
-			this.controller = undefined;
-			const maintenanceKey = maintenanceIdentityKey(probe);
-			if (probe.serviceState === "stopped" && probe.ownerReleased === true)
-				this.unconfirmedStops.delete(maintenanceKey);
-			this.update({
-				...this.status,
-				state: "disconnected",
-				preflight: probe,
-				stopUnconfirmed: this.unconfirmedStops.has(maintenanceKey),
-			});
-			return probe;
-		} catch (error) {
-			this.fail(error, generation);
-			throw error;
-		}
-	}
+
 	async connect(command: RemoteRecordCommand): Promise<RemoteConnectionStatus> {
 		return this.start(command, false, false);
 	}
+
 	async prepareInstall(command: RemoteRecordCommand): Promise<RemoteConnectionStatus> {
 		return this.start(command, false, true);
 	}
+
 	async reconnect(command: RemoteRecordCommand): Promise<RemoteConnectionStatus> {
-		await this.ensure();
-		const { record, generation } = await this.serial(() => {
-			const record = this.assert(command);
-			if (this.status.state !== "connected" || this.status.connectionId !== record.connectionId)
+		const { slot } = this;
+		await slot.ensure();
+		const { record, generation } = await slot.serial(() => {
+			const record = slot.assert(command);
+			if (slot.status.state !== "connected" || slot.status.connectionId !== record.connectionId)
 				throw new Error("Connect before reconnecting this server");
-			this.release();
-			this.autoConnect = true;
-			this.retryCount = 0;
-			return { record, generation: this.reserve(record, "connecting") };
+			slot.release();
+			slot.autoConnect = true;
+			slot.retryCount = 0;
+			return { record, generation: slot.reserve(record, "connecting") };
 		});
 		return this.run(record, generation, false, false);
 	}
+
 	async switchConnection(command: RemoteSwitchCommand): Promise<RemoteConnectionStatus> {
-		await this.ensure();
-		const { record, generation } = await this.serial(() => {
-			const record = this.assert(command);
+		const { slot } = this;
+		await slot.ensure();
+		const { record, generation } = await slot.serial(() => {
+			const record = slot.assert(command);
 			if (
-				!this.connection ||
-				this.status.state !== "connected" ||
-				this.status.connectionId !== command.currentConnectionId
+				!slot.connection ||
+				slot.status.state !== "connected" ||
+				slot.status.connectionId !== command.currentConnectionId
 			)
 				throw new Error("SSH switch confirmation expired");
 			if (command.currentConnectionId === command.connectionId)
 				throw new Error("SSH target is already connected");
-			this.release();
-			this.autoConnect = true;
-			this.retryCount = 0;
-			return { record, generation: this.reserve(record, "connecting") };
+			slot.release();
+			slot.autoConnect = true;
+			slot.retryCount = 0;
+			return { record, generation: slot.reserve(record, "connecting") };
 		});
 		return this.run(record, generation, false, false);
 	}
+
 	private async start(
 		command: RemoteRecordCommand,
 		automatic: boolean,
 		forcePrepare: boolean,
 	): Promise<RemoteConnectionStatus> {
-		await this.ensure();
-		const { record, generation } = await this.serial(() => {
-			const record = this.assert(command);
+		const { slot } = this;
+		await slot.ensure();
+		const { record, generation } = await slot.serial(() => {
+			const record = slot.assert(command);
 			if (
 				automatic &&
-				(!this.autoConnect || (this.status.state !== "reconnecting" && this.status.state !== "disconnected"))
+				(!slot.autoConnect || (slot.status.state !== "reconnecting" && slot.status.state !== "disconnected"))
 			)
 				throw new Error("SSH automatic connection cancelled");
-			if (automatic && this.status.state === "reconnecting")
-				this.update({ ...this.status, state: "disconnected" });
-			this.assertAvailable();
+			if (automatic && slot.status.state === "reconnecting")
+				slot.update({ ...slot.status, state: "disconnected" });
+			slot.assertAvailable();
 			if (!automatic) {
-				this.autoConnect = true;
-				this.retryCount = 0;
+				slot.autoConnect = true;
+				slot.retryCount = 0;
 			}
-			return { record, generation: this.reserve(record, "connecting") };
+			return { record, generation: slot.reserve(record, "connecting") };
 		});
 		return this.run(record, generation, automatic, forcePrepare);
 	}
-	private checkIdentity(record: RemoteConnectionRecord, probe: SshPreflight): void {
-		const bound = record.binding;
-		if (!bound) return;
-		if (
-			probe.uid !== bound.uid ||
-			probe.agentDir !== bound.canonicalAgentDir ||
-			probe.environmentId !== bound.environmentId
-		)
-			throw new Error("Remote identity changed: UID or data directory differs");
-		if (bound.target && !targetEquals(bound.target, probe.target))
-			throw new Error("Remote identity changed: effective SSH hostname, port or user differs");
-		if (
-			this.approvedTarget &&
-			(this.approvedTarget.recordId !== record.connectionId ||
-				this.approvedTarget.generation !== this.generation ||
-				!targetEquals(this.approvedTarget.target, probe.target))
-		)
-			throw new Error("Remote target changed after confirmation");
-	}
+
 	async confirmTarget(command: RemoteTokenCommand): Promise<RemoteConnectionStatus> {
-		await this.ensure();
-		const record = this.assert(command);
-		const pending = this.status.targetConfirmation;
-		if (
-			!pending ||
-			pending.token !== command.token ||
-			this.status.connectionId !== record.connectionId ||
-			!this.current(command.generation)
-		)
-			throw new Error("SSH target confirmation expired");
-		this.approvedTarget = {
-			recordId: record.connectionId,
-			generation: command.generation,
-			target: pending.target,
-		};
-		this.update({ ...this.status, state: "connecting", targetConfirmation: undefined });
+		await this.slot.ensure();
+		const record = confirmRemoteTarget(this.slot, command);
 		return this.run(record, command.generation, false, false);
 	}
+
 	installAndConnect(command: RemoteTokenCommand): Promise<RemoteConnectionStatus> {
-		return this.trackWork(command.generation, this.installConfirmed(command));
+		return this.slot.trackWork(
+			command.generation,
+			installConfirmed(this.slot, this.distribution, command, (record, generation) =>
+				this.run(record, generation, false, false),
+			),
+		);
 	}
-	private async installConfirmed(command: RemoteTokenCommand): Promise<RemoteConnectionStatus> {
-		await this.ensure();
-		this.assert(command);
-		const plan = this.installation;
-		if (
-			!plan ||
-			plan.token !== command.token ||
-			plan.recordId !== command.connectionId ||
-			plan.generation !== command.generation ||
-			this.status.installation?.token !== command.token ||
-			!this.current(command.generation)
-		)
-			throw new Error("Installation confirmation expired; check the target again");
-		this.installation = undefined;
-		this.update({ ...this.status, state: "connecting", phase: "installing", installation: undefined });
-		try {
-			await this.authorizeIntent(this.controller!.signal);
-			if (!this.current(command.generation)) return this.status;
-			const artifact = plan.manifest.artifacts[plan.probe.arch as "arm64" | "x64"];
-			await this.distribution.install(
-				plan.probe,
-				plan.archive,
-				{
-					...artifact,
-					releaseId: plan.manifest.releaseId,
-					protocol: plan.manifest.protocol,
-					arch: plan.probe.arch,
-				},
-				this.controller!.signal,
-			);
-			if (!this.current(command.generation)) return this.status;
-			this.update({ ...this.status, state: "connecting", phase: undefined });
-			return await this.run(this.catalog.record(command.connectionId), command.generation, false, false);
-		} catch (error) {
-			this.fail(error, command.generation);
-			throw error;
-		}
-	}
+
 	private run(
 		record: RemoteConnectionRecord,
 		generation: number,
 		automatic: boolean,
 		forcePrepare: boolean,
 	): Promise<RemoteConnectionStatus> {
-		return this.trackWork(generation, this.performRun(record, generation, automatic, forcePrepare));
+		const { slot } = this;
+		return slot.trackWork(generation, this.performRun(record, generation, automatic, forcePrepare));
 	}
+
 	private async performRun(
 		record: RemoteConnectionRecord,
 		generation: number,
 		automatic: boolean,
 		forcePrepare: boolean,
 	): Promise<RemoteConnectionStatus> {
+		const { slot } = this;
 		let connection: SshRuntimeConnection | undefined;
-		let environment: EnvironmentRef | undefined;
-		let closed = false;
-		const signal = this.controller?.signal;
-		if (!signal || !this.current(generation)) return this.status;
+		const signal = slot.signal;
+		if (!signal || !slot.current(generation)) return slot.status;
 		try {
-			await this.closing;
-			await this.authorizeIntent(signal);
-			if (!this.current(generation)) return this.status;
+			await slot.closing;
+			await slot.authorizeIntent(signal);
+			if (!slot.current(generation)) return slot.status;
 			const probe = await preflightSsh(record.alias, signal);
-			if (!this.current(generation)) return this.status;
-			checkSshRequirements(probe);
-			this.checkIdentity(record, probe);
-			const maintenanceKey = maintenanceIdentityKey(probe);
-			if (probe.serviceState === "stopped" && probe.ownerReleased === true)
-				this.unconfirmedStops.delete(maintenanceKey);
-			this.update({
-				...this.status,
-				preflight: probe,
-				stopUnconfirmed: this.unconfirmedStops.has(maintenanceKey),
-			});
-			if (record.binding && !record.binding.target && !this.approvedTarget) {
-				if (automatic) throw new Error("Saved SSH target requires manual identity confirmation");
-				return this.update({
-					...this.status,
-					state: "disconnected",
-					targetConfirmation: { token: randomUUID(), target: probe.target },
-				});
-			}
-			if (forcePrepare || (!probe.installed && probe.serviceState !== "running")) {
-				if (this.unconfirmedStops.has(maintenanceKey))
-					throw new Error(
-						"Remote service stop is unconfirmed; verify ownership release before preparing installation",
-					);
-				if (automatic) throw new Error("NOT_INSTALLED: Open the connection dialog to confirm installation");
-				if (probe.serviceState && probe.serviceState !== "stopped")
-					throw new Error(
-						"Explicitly stop the remote service and verify ownership release before installation",
-					);
-				this.update({ ...this.status, phase: "preparing" });
-				const manifest = await this.distribution.manifest();
-				if (!this.current(generation)) return this.status;
-				const artifact = manifest.artifacts[probe.arch as "arm64" | "x64"];
-				const archive = await this.distribution.download(artifact, signal);
-				if (!this.current(generation)) return this.status;
-				const token = randomUUID();
-				this.installation = { token, recordId: record.connectionId, generation, probe, manifest, archive };
-				return this.update({
-					...this.status,
-					state: "disconnected",
-					phase: undefined,
-					installation: {
-						token,
-						releaseId: manifest.releaseId,
-						bytes: artifact.bytes,
-						directory: `${probe.home}/.percho/releases/${manifest.releaseId}`,
-					},
-				});
-			}
+			if (!slot.current(generation)) return slot.status;
+			const next = inspectRemote(slot, record, probe, automatic, forcePrepare);
+			if (next === "confirm") return slot.status;
+			if (next === "install")
+				return await prepareInstallation(slot, this.distribution, record, generation, probe, signal);
+
+			const bridge = createRuntimeBridge(slot, generation, () => this.scheduleRetry());
 			connection = await SshRuntimeConnection.connect(record.alias, {
 				signal,
-				clientTag: this.clientTag,
+				clientTag: slot.clientTag,
 				preflight: probe,
-				onEvent: (method, payload) => {
-					if (!environment || !this.current(generation) || this.status.state !== "connected") return;
-					if (method === "onEvent") {
-						const source = environment,
-							target = connection;
-						observeTaskNotification(source, payload as SessionEventEnvelope, async () => {
-							if (!this.current(generation)) return undefined;
-							const summaries = (await target?.invoke("getLoadedSessions", undefined)) as
-								| LoadedSessionSummary[]
-								| undefined;
-							if (!this.current(generation)) return undefined;
-							return summaries?.find(
-								(item) => item.meta.sessionId === (payload as SessionEventEnvelope).sessionId,
-							)?.meta;
-						});
-					}
-					const definition = SUBSCRIPTION_TABLE[method as keyof typeof SUBSCRIPTION_TABLE];
-					if (definition?.scope === "environment")
-						sendToRenderer(
-							definition.channel,
-							payload as SubscriptionPayload<typeof definition.channel>,
-							environment,
-							{ epoch: this.epoch, generation },
-						);
-				},
-				onClose: () => {
-					closed = true;
-					if (generation !== this.generation || !this.connection || this.status.state === "stopping") return;
-					this.detach?.();
-					this.detach = undefined;
-					const retired = this.connection;
-					this.connection = undefined;
-					this.closing = Promise.all([this.closing, retired.disconnect()]).then(() => {});
-					if (environment) taskNotificationObserver.detach(environment);
-					this.update({
-						...this.status,
-						state: "error",
-						error: "SSH connection closed",
-						errorKind: "network",
-					});
-					this.scheduleRetry();
-				},
+				onEvent: bridge.onEvent,
+				onClose: bridge.onClose,
 			});
-			const info = connection.info;
-			if (
-				info.uid !== probe.uid ||
-				info.canonicalAgentDir !== probe.agentDir ||
-				(probe.environmentId && info.environmentId !== probe.environmentId) ||
-				(record.binding &&
-					(record.binding.environmentId !== info.environmentId ||
-						record.binding.uid !== info.uid ||
-						record.binding.canonicalAgentDir !== info.canonicalAgentDir))
-			)
-				throw new Error("Remote identity changed; existing projects cannot be rebound automatically");
-			const target = connection;
-			await this.serial(async () => {
-				if (!this.current(generation) || closed) throw new Error("Remote connection cancelled");
-				const catalog = await this.catalog.bind(record.connectionId, {
-					environmentId: info.environmentId,
-					uid: info.uid,
-					canonicalAgentDir: info.canonicalAgentDir,
-					node: probe.node,
-					releaseId: info.releaseId,
-					target: probe.target,
-				});
-				this.publishCatalog(catalog);
-				const committed = catalog.records.find((item) => item.connectionId === record.connectionId);
-				if (committed && probe.serviceState === "stopped" && probe.ownerReleased === true)
-					this.unconfirmedStops.delete(this.maintenanceKey(committed));
-				if (!this.current(generation) || closed) throw new Error("Remote connection cancelled");
-				environment = { kind: "ssh", connectionId: record.connectionId, environmentId: info.environmentId };
-				this.detach = environmentRouter.attach(environment, {
-					invoke: async (method, args) => {
-						if (!this.current(generation)) throw new Error("Remote connection changed");
-						try {
-							const result = await target.invoke(method, args);
-							if (!this.current(generation)) throw new Error("Remote connection changed");
-							if (environment && method === "deleteSession")
-								taskNotificationObserver.delete(environment, (args as { sessionId: string }).sessionId);
-							if (environment && method === "closeSession" && (result as { closed: boolean }).closed)
-								taskNotificationObserver.unload(environment, (args as { sessionId: string }).sessionId);
-							return result;
-						} catch (error) {
-							if (error instanceof RemoteMutationUnknownError && environment) this.track(error, environment);
-							throw error;
-						}
-					},
-				});
-				this.connection = target;
-				this.retryCount = 0;
-				this.update({
-					state: "connected",
-					connectionId: record.connectionId,
-					alias: record.alias,
-					environment,
-					instanceId: info.instanceId,
-					preflight: probe,
-				});
-			});
-			return this.status;
+			await bridge.bind(record, probe, connection);
+			return slot.status;
 		} catch (error) {
 			await connection?.disconnect();
-			if (!this.current(generation)) return this.status;
-			this.fail(error, generation);
-			this.scheduleRetry(message(error).includes(`already controlled by ${this.clientTag}`));
+			if (!slot.current(generation)) return slot.status;
+			slot.fail(error, generation);
+			this.scheduleRetry(remoteErrorMessage(error).includes(`already controlled by ${slot.clientTag}`));
 			throw error;
 		}
 	}
-	private fail(error: unknown, generation: number): void {
-		if (!this.current(generation)) return;
-		this.installation = undefined;
-		this.update({
-			...this.status,
-			state: "error",
-			phase: undefined,
-			installation: undefined,
-			targetConfirmation: undefined,
-			error: message(error),
-			errorKind: identityError(error) ? "identity" : sshFailureKind(error),
-		});
-	}
+
 	private scheduleRetry(ownBusy = false): void {
-		if (!this.autoConnect || this.retryCount >= 5 || (!ownBusy && this.status.errorKind !== "network"))
+		const { slot } = this;
+		if (!slot.autoConnect || slot.retryCount >= 5 || (!ownBusy && slot.status.errorKind !== "network"))
 			return;
-		const delay = ownBusy ? 22_000 : Math.min(1000 * 2 ** this.retryCount, 16_000);
-		this.retryCount++;
-		const command = this.command();
-		this.update({ ...this.status, state: "reconnecting", retryAt: Date.now() + delay });
-		this.retryTimer = setTimeout(() => {
-			this.retryTimer = undefined;
-			if (this.autoConnect && command.generation === this.generation)
+		const delay = ownBusy ? 22_000 : Math.min(1000 * 2 ** slot.retryCount, 16_000);
+		slot.retryCount++;
+		const command = slot.command();
+		slot.update({ ...slot.status, state: "reconnecting", retryAt: Date.now() + delay });
+		slot.retryTimer = setTimeout(() => {
+			slot.retryTimer = undefined;
+			if (slot.autoConnect && command.generation === slot.generation)
 				void this.start(command, true, false).catch(() => {});
 		}, delay);
 	}
+
 	startAutoConnect(authorize: () => Promise<void>): void {
-		this.authorize = authorize;
-		void this.ensure().then(() => {
-			const snapshot = this.catalog.snapshot();
+		const { slot } = this;
+		slot.authorize = authorize;
+		void slot.ensure().then(() => {
+			const snapshot = slot.catalog.snapshot();
 			const record = snapshot.records.find(
 				(item) => item.connectionId === snapshot.lastSuccessfulConnectionId,
 			);
 			if (
 				!snapshot.error &&
-				this.autoConnect &&
-				!isRemoteConnectionBusy(this.status) &&
-				!this.connection &&
+				slot.autoConnect &&
+				!isRemoteConnectionBusy(slot.status) &&
+				!slot.connection &&
 				record?.binding?.target
 			)
 				void this.start(
-					{ epoch: this.epoch, generation: this.generation, connectionId: record.connectionId },
+					{ epoch: slot.epoch, generation: slot.generation, connectionId: record.connectionId },
 					true,
 					false,
 				).catch(() => {});
 		});
 	}
+
 	stopService(command: RemoteRecordCommand): Promise<RemoteConnectionStatus> {
-		return this.trackWork(command.generation, this.stop(command));
+		const { slot } = this;
+		return slot.trackWork(command.generation, this.stop(command));
 	}
+
 	private async stop(command: RemoteRecordCommand): Promise<RemoteConnectionStatus> {
-		await this.ensure();
-		const { target, generation } = await this.serial(() => {
-			this.assert(command);
+		const { slot } = this;
+		await slot.ensure();
+		const { target, generation } = await slot.serial(() => {
+			slot.assert(command);
 			if (
-				command.connectionId !== this.status.connectionId ||
-				!this.connection ||
-				this.status.state !== "connected"
+				command.connectionId !== slot.status.connectionId ||
+				!slot.connection ||
+				slot.status.state !== "connected"
 			)
 				throw new Error("Connect before explicitly stopping the service");
-			this.autoConnect = false;
-			const target = this.connection;
-			this.update({ ...this.status, state: "stopping" });
-			return { target, generation: this.generation };
+			slot.autoConnect = false;
+			const target = slot.connection;
+			slot.update({ ...slot.status, state: "stopping" });
+			return { target, generation: slot.generation };
 		});
 		try {
 			await target.stopService();
-			return await this.serial(async () => {
-				if (generation !== this.generation) return this.status;
-				this.clearTransport();
-				await this.closing;
-				this.unconfirmedStops.delete(this.maintenanceKey(this.catalog.record(command.connectionId)));
-				this.release();
-				return this.update({ ...this.status, serviceStopped: true, stopUnconfirmed: false });
+			return await slot.serial(async () => {
+				if (generation !== slot.generation) return slot.status;
+				slot.clearTransport();
+				await slot.closing;
+				slot.setStopUnconfirmed(slot.catalog.record(command.connectionId), false);
+				slot.release();
+				return slot.update({ ...slot.status, serviceStopped: true, stopUnconfirmed: false });
 			});
 		} catch (error) {
-			await this.serial(async () => {
-				if (generation !== this.generation) return;
-				this.unconfirmedStops.add(this.maintenanceKey(this.catalog.record(command.connectionId)));
-				this.clearTransport();
-				await this.closing;
-				this.release();
-				this.update({
-					...this.status,
+			await slot.serial(async () => {
+				if (generation !== slot.generation) return;
+				slot.setStopUnconfirmed(slot.catalog.record(command.connectionId), true);
+				slot.clearTransport();
+				await slot.closing;
+				slot.release();
+				slot.update({
+					...slot.status,
 					state: "error",
 					stopUnconfirmed: true,
 					errorKind: "other",
@@ -800,9 +370,11 @@ export class RemoteConnectionManager {
 			throw error;
 		}
 	}
+
 	async authGuide(environment: EnvironmentRef) {
-		await this.ensure();
-		const record = this.catalog
+		const { slot } = this;
+		await slot.ensure();
+		const record = slot.catalog
 			.snapshot()
 			.records.find(
 				(item) =>
@@ -818,39 +390,13 @@ export class RemoteConnectionManager {
 			agentDir: record.binding.canonicalAgentDir,
 		};
 	}
-	private track(error: RemoteMutationUnknownError, environment: EnvironmentRef): void {
-		const reference = error.operation;
-		const id = `${reference.instanceId}:${reference.epoch}:${reference.sequence}`;
-		this.uncertain.set(id, { id, environment, operation: reference, createdAt: error.createdAt });
-		if (this.uncertain.size > 128) {
-			const oldest = this.uncertain.keys().next().value;
-			if (oldest) this.uncertain.delete(oldest);
-			this.operationsTruncated = true;
-		}
-		this.update(this.status);
+
+	checkOperation(id: string): Promise<MutationReceipt> {
+		return this.slot.checkOperation(id);
 	}
-	async checkOperation(id: string): Promise<MutationReceipt> {
-		const record = this.uncertain.get(id),
-			target = this.connection,
-			generation = this.generation;
-		if (!record) return { state: "unknown" };
-		if (
-			!target ||
-			this.status.state !== "connected" ||
-			!this.status.environment ||
-			!sameEnvironment(record.environment, this.status.environment)
-		)
-			throw new Error("Reconnect to the original environment before checking the remote operation");
-		const receipt = await target.queryReceipt(record.operation);
-		if (this.uncertain.has(id)) {
-			this.uncertain.set(id, { ...record, receipt });
-			if (generation === this.generation) this.update(this.status);
-		}
-		return receipt;
-	}
+
 	dismissOperation(id: string): void {
-		this.uncertain.delete(id);
-		this.update(this.status);
+		this.slot.dismissOperation(id);
 	}
 }
 

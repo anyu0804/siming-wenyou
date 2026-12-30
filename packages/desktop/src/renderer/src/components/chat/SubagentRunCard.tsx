@@ -31,9 +31,9 @@ function SubagentRunRow({ run, index }: { run: SubagentRunUi; index: number }) {
 				if (!clickable || !run.sessionFile) return;
 				void withSessionSlide("push", () => openSubagentSession(run.sessionFile as string));
 			}}
-			className={`flex w-fit items-center gap-2.5 py-1 text-left ${
-				clickable ? "cursor-pointer rounded-md hover:bg-hover" : "cursor-default"
-			} px-1.5 transition-colors`}
+			className={`flex w-fit items-center gap-2.5 rounded-xl border border-border/65 bg-surface/85 px-2.5 py-1.5 text-left shadow-soft transition-[background-color,border-color] ${
+				clickable ? "cursor-pointer hover:border-border-strong hover:bg-surface" : "cursor-default"
+			}`}
 		>
 			<span className="truncate text-ui-13 font-semibold text-ink">{label}</span>
 			<span className="subagent-slot">

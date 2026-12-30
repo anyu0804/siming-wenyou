@@ -3,6 +3,7 @@ import {
 	composerDocumentText,
 	displayImagesFromDetails,
 	extractSubagentRuns,
+	extractWenyouToolSummary,
 	type ImageInput,
 	isReferenceImage,
 	modelGenerationStats,
@@ -353,6 +354,8 @@ export function toSessionMessages(
 						const patch = (raw.details as { patch?: unknown } | undefined)?.patch;
 						if (typeof patch === "string" && patch.length > 0) tool.diff = patch;
 					}
+					const wenyouSummary = extractWenyouToolSummary(tool.name, raw.details);
+					if (wenyouSummary) tool.wenyou = wenyouSummary;
 					// show_image：图片从 details 提取为独立图片消息（紧随其 assistant 消息之后）
 					if (tool.name === "show_image" && !tool.isError) {
 						const shown = showImageFromDetails(raw.details);

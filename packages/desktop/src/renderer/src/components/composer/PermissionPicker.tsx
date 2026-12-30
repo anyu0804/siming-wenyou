@@ -75,7 +75,7 @@ export function PermissionPicker() {
 			{open && !gateOff && (
 				<div
 					data-composer-overlay=""
-					className="absolute bottom-full left-0 z-30 mb-1 w-64 rounded-xl bg-surface p-1 shadow-pop"
+					className="absolute bottom-full left-0 z-30 mb-1.5 w-64 rounded-xl border border-border/75 bg-surface p-1 shadow-pop"
 				>
 					{MODES.map((m) => {
 						const selected = mode === m;

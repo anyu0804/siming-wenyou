@@ -1151,6 +1151,7 @@ describe("NtqqGroupBindDialog 日期抽取与 Token 预估", () => {
 		piMocks.wenyouNtqqGetCampaignBindings.mockResolvedValueOnce([]);
 		useWenyouCanvasStore.setState({ cwd: "/mock/world", createWorldDialogOpen: false });
 		await act(async () => root.render(<NtqqGroupBindDialog onClose={vi.fn()} />));
+		await act(async () => vi.dynamicImportSettled());
 		const button = (label: string) =>
 			[...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === label)!;
 		const gid = document.querySelector<HTMLInputElement>('input[placeholder="手动输入群号"]')!;
@@ -1196,6 +1197,7 @@ describe("NtqqGroupBindDialog 日期抽取与 Token 预估", () => {
 		await act(async () => {
 			root.render(<NtqqGroupBindDialog onClose={onClose} />);
 		});
+		await act(async () => vi.dynamicImportSettled());
 
 		const dialog = document.body.querySelector('[role="dialog"]');
 		expect(dialog).not.toBeNull();

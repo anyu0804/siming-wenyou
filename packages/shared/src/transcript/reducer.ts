@@ -9,6 +9,7 @@ import {
 	emptyStreaming,
 	extractEditPatch,
 	extractExecutionDelta,
+	extractExecutionOutput,
 	extractShowImage,
 	findLastIndex,
 	newMessageId,
@@ -27,6 +28,7 @@ import type {
 	UIMessage,
 	UIToolCall,
 } from "./types";
+import { extractWenyouToolSummary } from "./wenyou-tool-summary";
 
 /** 追加一条消息（messages 展开微样板收敛；输入 state 其余字段原样保留） */
 function appendMessage(state: SessionTranscriptState, message: UIMessage): SessionTranscriptState {
@@ -564,12 +566,19 @@ export function reduceEvent(state: SessionTranscriptState, event: SessionEvent):
 			}
 			// edit 工具成功 → 存 unified patch（turn-diff chip / diff 侧栏数据源）
 			const editPatch = event.toolName === "edit" && !event.isError ? extractEditPatch(event.result) : null;
+			const wenyouSummary = extractWenyouToolSummary(
+				event.toolName,
+				(event.result as { details?: unknown } | null | undefined)?.details,
+			);
+			const endOutput = extractExecutionOutput(event.result);
 			const tools = patchStreamingTool(streaming.tools, event.toolCallId, (t) => ({
 				...t,
 				state: (event.isError ? "error" : "done") as "error" | "done",
 				// 执行结束时刻（轮次计时 deriveTurnTimings 的结束分量）
 				endedAt: Date.now(),
+				...(!t.output && endOutput ? { output: endOutput } : {}),
 				...(editPatch ? { diff: editPatch } : {}),
+				...(wenyouSummary ? { wenyou: wenyouSummary } : {}),
 			}));
 			// show_image：图片先入 pendingImages 缓冲，turn_end 固化时排在 assistant 消息之后
 			const shown = event.toolName === "show_image" && !event.isError ? extractShowImage(event.result) : null;

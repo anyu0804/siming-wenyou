@@ -120,7 +120,9 @@ nav.tabs button {
 nav.tabs button[aria-selected="true"] { color: var(--accent); font-weight: 600; }
 nav.tabs .glyph { font-size: 17px; line-height: 1; }
 .policy {
-	--serif: "Source Han Serif SC", "思源宋体", "Noto Serif CJK SC", "Noto Serif SC", serif;
+	--serif:
+		"Source Han Serif SC", "思源宋体", "Noto Serif CJK SC", "Noto Serif SC", "Songti SC", "STSong",
+		"SimSun", "宋体", serif;
 	font-family: var(--serif);
 }
 .doc {

@@ -1,12 +1,14 @@
 import type { AgentSessionEvent as PiAgentSessionEvent } from "@earendil-works/pi-coding-agent";
 
 export type { CompactionPause } from "@earendil-works/pi-coding-agent";
+export type { ImageInput } from "./display-image";
 
 import type { ComposerDocument } from "./composer-document";
-import type { DisplayImage } from "./display-image";
+import type { DisplayImage, ImageInput } from "./display-image";
 import type { ModelGenerationStats } from "./model-generation";
 import type { SkillInvocationDisplay } from "./skill-invocation";
 import type { SubagentRunData } from "./subagent";
+import type { WenyouToolSummary } from "./transcript/wenyou-tool-summary";
 
 /**
  * 临时会话工作区快照（跨重启保留）：有序的会话文件路径 + 最后查看的那一个。
@@ -175,6 +177,8 @@ export interface SessionToolCall {
 	output: string;
 	/** unified patch（仅 edit 工具成功时从 toolResult.details.patch 提取；历史回放 diff 侧栏用） */
 	diff?: string;
+	/** 文游工具白名单展示摘要（供历史回放渲染去工程化结果行） */
+	wenyou?: WenyouToolSummary;
 	/** 工具执行结束时刻（jsonl toolResult entry 的 timestamp；历史回放轮次计时用） */
 	endedAt?: number;
 	isError: boolean;
@@ -269,12 +273,6 @@ export interface AvailableModel {
 	thinkingLevels?: string[];
 	/** 是否支持图片输入（多模态）；未提供时按支持处理（未知不拦截，fail-open） */
 	imageInput?: boolean;
-}
-
-/** 随消息附带的图片（pi ImageContent；data 为纯 base64，不含 data URL 前缀） */
-export interface ImageInput {
-	data: string;
-	mimeType: string;
 }
 
 /** 斜杠命令来源 */
@@ -534,7 +532,7 @@ export interface SessionEventEnvelope {
 
 /** Consistent per-session capture; sequence is the boundary for subsequent onEvent increments. */
 export interface SessionHistoryPage {
-	messages: import("./transcript").UIMessage[];
+	messages: import("./transcript/types").UIMessage[];
 	history: import("./session-history").SessionHistoryWindow;
 }
 export interface SessionNavigationEntry {
@@ -555,7 +553,7 @@ export interface SessionBaseline {
 	hydrationToken: string;
 	meta: SessionMeta;
 	sequence: number;
-	transcript: import("./transcript").SessionTranscriptState;
+	transcript: import("./transcript/types").SessionTranscriptState;
 	permissionMode: PermissionMode;
 }
 export interface LoadedSessionSummary {

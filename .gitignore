@@ -4,10 +4,15 @@
 /openspec/
 /_legacy_stage0_backup
 /.percho-clone-staging
+# 工作区根目录的本机交付件（演示、设计稿与回合地图）
+/output/
+/*-第[0-9]*回合行政区划/
 .tmp/
 .tmp-build/
 .env
 .env.local
+.stitch.json
+.stitch/
 worlds/
 
 # 依赖

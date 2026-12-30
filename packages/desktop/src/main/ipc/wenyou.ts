@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, type Stats } from "node:fs";
-import { copyFile, mkdir, open, realpath, stat, unlink } from "node:fs/promises";
+import { copyFile, mkdir, open, readFile, realpath, stat, unlink, writeFile } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 import { basename, extname, isAbsolute, join, relative, resolve } from "node:path";
 import {
@@ -13,6 +13,7 @@ import {
 	parseChatExport,
 	type PiBackend,
 	resolveRealPathInsideWorkspace,
+	retargetPolicyDocxFont,
 } from "@percho/backend";
 import { IpcChannels, WENYOU_CHANNELS, WENYOU_DESKTOP_CHANNELS } from "@percho/shared";
 import { app, BrowserWindow, dialog, shell } from "electron";
@@ -43,17 +44,23 @@ const CHAT_EXPORT_LIMIT_BYTES = 64 * 1024 * 1024;
 const CHAT_PREVIEW_COUNT = 4;
 const CHAT_COUNT_LIMIT_BYTES = 512 * 1024;
 
+function truncateCodePoints(value: string, limit: number, suffix = ""): string {
+	if (value.length <= limit) return value;
+	let count = 0;
+	let result = "";
+	for (const point of value) {
+		if (count === limit) return result + suffix;
+		result += point;
+		count++;
+	}
+	return value;
+}
+
 // A large JSON export may end mid-record in the bounded preview buffer. Only
 // show complete objects from the messages array, never count partial lines.
 function chatPreviewText(bytes: Buffer, ext: string, truncated: boolean): string {
-	if (!truncated) return decodeChatTextBuffer(bytes);
-	let text: string;
-	try {
-		text = new TextDecoder("utf-8", { fatal: true }).decode(bytes, { stream: true });
-	} catch {
-		text = decodeChatTextBuffer(bytes);
-	}
-	if (ext === ".json") {
+	const text = decodeChatTextBuffer(bytes, { truncated });
+	if (truncated && ext === ".json") {
 		const start = /(?:^\s*|"(?:messages|records)"\s*:\s*)\[/.exec(text);
 		if (start) {
 			const body = text.slice(start.index + start[0].length);
@@ -204,7 +211,7 @@ export function registerWenyouIpc(backend: PiBackend): void {
 	});
 
 	registerInvokeHandlers(WENYOU_DESKTOP_CHANNELS, {
-		wenyouExportDocxDialog: async ({ cwd, relPath, defaultName }) => {
+		wenyouExportDocxDialog: async ({ cwd, relPath, defaultName, font }) => {
 			const normalized = normalizeVaultPath(relPath);
 			if (isPrivateVaultPath(normalized) || extname(normalized).toLowerCase() !== ".docx") {
 				throw new Error("仅允许导出工作区内非私有目录的 .docx 文书文件");
@@ -230,7 +237,12 @@ export function registerWenyouIpc(backend: PiBackend): void {
 				? await dialog.showSaveDialog(window, options)
 				: await dialog.showSaveDialog(options);
 			if (result.canceled || !result.filePath) return null;
-			await copyFile(sourceReal, result.filePath);
+			if (font === "simsun") {
+				const raw = await readFile(sourceReal);
+				await writeFile(result.filePath, retargetPolicyDocxFont(raw, "simsun"));
+			} else {
+				await copyFile(sourceReal, result.filePath);
+			}
 			return result.filePath;
 		},
 
@@ -291,7 +303,7 @@ export function registerWenyouIpc(backend: PiBackend): void {
 					const ext = extname(name).toLowerCase();
 					const truncated = bytesRead !== meta.size;
 					const content = chatPreviewText(bytes.subarray(0, bytesRead), ext, truncated);
-					const preview = content.trim().slice(0, 1200);
+					const preview = truncateCodePoints(content.trim(), 1200);
 					if (!preview || preview.includes("\0")) throw new Error("所选文件不是可读的群聊文本");
 					const remaining = Math.min(CHAT_PREVIEW_COUNT - messages.length, Math.ceil(CHAT_PREVIEW_COUNT / paths.length));
 					if (truncated) totalCount = undefined;
@@ -303,15 +315,15 @@ export function registerWenyouIpc(backend: PiBackend): void {
 						for (const { record } of parsed.slice(0, remaining)) {
 							const { sender, timestamp, text } = record;
 							messages.push({
-								sender: sender.slice(0, 80),
-								timestamp: timestamp.slice(0, 40),
-								text: text.length > 300 ? text.slice(0, 300) + "…" : text,
+								sender: truncateCodePoints(sender, 80),
+								timestamp: truncateCodePoints(timestamp, 40),
+								text: truncateCodePoints(text, 300, "…"),
 							});
 						}
 					}
 					files.push({ path, file: meta });
 					if (previews.length < CHAT_PREVIEW_COUNT) {
-						previews.push(paths.length === 1 ? preview : name + "\n" + preview.slice(0, 300));
+						previews.push(paths.length === 1 ? preview : name + "\n" + truncateCodePoints(preview, 300));
 					}
 				} finally {
 					await input.close();

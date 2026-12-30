@@ -1,4 +1,7 @@
-import { deflateRawSync } from "node:zlib";
+import { deflateRawSync, inflateRawSync } from "node:zlib";
+import type { PolicyDocxFont } from "@percho/shared";
+
+export type { PolicyDocxFont };
 
 export interface PolicyDocxInput {
 	title: string;
@@ -6,6 +9,8 @@ export interface PolicyDocxInput {
 	subtitle?: string;
 	createdAt?: string;
 	author?: string;
+	/** Word 字体槽位：默认思源宋体（Source Han Serif SC），可选系统宋体（SimSun）兼容版 */
+	font?: PolicyDocxFont;
 }
 
 const CRC32_TABLE = (() => {
@@ -49,8 +54,19 @@ function stripFrontmatter(markdown: string): string {
 	return rest.slice(closeMatch.index + closeMatch[0].length).replace(/^\n+/, "");
 }
 
-const POLICY_FONT = "Source Han Serif SC";
-const POLICY_FONTS_XML = `<w:rFonts w:ascii="${POLICY_FONT}" w:hAnsi="${POLICY_FONT}" w:eastAsia="${POLICY_FONT}" w:cs="${POLICY_FONT}"/>`;
+const POLICY_FONT_NAMES: Record<PolicyDocxFont, string> = {
+	"source-han-serif": "Source Han Serif SC",
+	simsun: "SimSun",
+};
+
+function resolvePolicyFontName(font: PolicyDocxFont = "source-han-serif"): string {
+	return POLICY_FONT_NAMES[font] ?? POLICY_FONT_NAMES["source-han-serif"];
+}
+
+function buildPolicyFontsXml(font: PolicyDocxFont = "source-han-serif"): string {
+	const name = resolvePolicyFontName(font);
+	return `<w:rFonts w:ascii="${name}" w:hAnsi="${name}" w:eastAsia="${name}" w:cs="${name}"/>`;
+}
 
 interface InlineRun {
 	text: string;
@@ -86,6 +102,7 @@ function parseInlineRuns(text: string): InlineRun[] {
 
 function renderRunsXml(
 	runs: InlineRun[],
+	fontsXml: string,
 	opts: { szHalfPts?: number; bold?: boolean; color?: string } = {},
 ): string {
 	const sz = opts.szHalfPts ?? 21; // 10.5pt 五号
@@ -94,7 +111,7 @@ function renderRunsXml(
 			const isBold = opts.bold || run.bold;
 			const isItalic = run.italic;
 			const rPr = [
-				POLICY_FONTS_XML,
+				fontsXml,
 				isBold ? "<w:b/><w:bCs/>" : "",
 				isItalic ? "<w:i/><w:iCs/>" : "",
 				opts.color ? `<w:color w:val="${opts.color}"/>` : "",
@@ -105,13 +122,14 @@ function renderRunsXml(
 		.join("");
 }
 
-function buildBodyParagraphsXml(input: PolicyDocxInput): string {
+function buildBodyParagraphsXml(input: PolicyDocxInput, fontsXml: string): string {
 	const blocks: string[] = [];
 
 	// 标题段：居中 15pt (30 half-points)，粗体；清零继承首行缩进并遵守 OOXML CT_PPr 顺序
 	blocks.push(
 		`<w:p><w:pPr><w:keepNext/><w:spacing w:before="120" w:after="200" w:line="300" w:lineRule="auto"/><w:ind w:firstLine="0" w:firstLineChars="0"/><w:jc w:val="center"/></w:pPr>${renderRunsXml(
 			[{ text: input.title.trim() }],
+			fontsXml,
 			{ szHalfPts: 30, bold: true },
 		)}</w:p>`,
 	);
@@ -120,6 +138,7 @@ function buildBodyParagraphsXml(input: PolicyDocxInput): string {
 		blocks.push(
 			`<w:p><w:pPr><w:keepNext/><w:spacing w:before="0" w:after="200" w:line="300" w:lineRule="auto"/><w:ind w:firstLine="0" w:firstLineChars="0"/><w:jc w:val="center"/></w:pPr>${renderRunsXml(
 				[{ text: input.subtitle.trim() }],
+				fontsXml,
 				{ szHalfPts: 20, color: "555555" },
 			)}</w:p>`,
 		);
@@ -136,6 +155,7 @@ function buildBodyParagraphsXml(input: PolicyDocxInput): string {
 		blocks.push(
 			`<w:p><w:pPr><w:spacing w:before="0" w:after="100" w:line="300" w:lineRule="auto"/><w:ind w:firstLineChars="200" w:firstLine="420"/></w:pPr>${renderRunsXml(
 				parseInlineRuns(joined),
+				fontsXml,
 			)}</w:p>`,
 		);
 	};
@@ -159,6 +179,7 @@ function buildBodyParagraphsXml(input: PolicyDocxInput): string {
 			blocks.push(
 				`<w:p><w:pPr><w:keepNext/><w:spacing w:before="180" w:after="100" w:line="300" w:lineRule="auto"/><w:ind w:firstLineChars="200" w:firstLine="420"/></w:pPr>${renderRunsXml(
 					parseInlineRuns(headingText),
+					fontsXml,
 					{ szHalfPts: sz, bold: true },
 				)}</w:p>`,
 			);
@@ -171,6 +192,7 @@ function buildBodyParagraphsXml(input: PolicyDocxInput): string {
 			blocks.push(
 				`<w:p><w:pPr><w:spacing w:before="0" w:after="80" w:line="300" w:lineRule="auto"/><w:ind w:firstLineChars="200" w:firstLine="420"/></w:pPr>${renderRunsXml(
 					parseInlineRuns(bulletMatch[1].trim()),
+					fontsXml,
 				)}</w:p>`,
 			);
 			continue;
@@ -184,6 +206,7 @@ function buildBodyParagraphsXml(input: PolicyDocxInput): string {
 			blocks.push(
 				`<w:p><w:pPr><w:spacing w:before="0" w:after="80" w:line="300" w:lineRule="auto"/><w:ind w:firstLineChars="200" w:firstLine="420"/></w:pPr>${renderRunsXml(
 					parseInlineRuns(trimmed),
+					fontsXml,
 				)}</w:p>`,
 			);
 			continue;
@@ -229,13 +252,13 @@ function buildDocumentRelsXml(): string {
 	].join("");
 }
 
-function buildStylesXml(): string {
+function buildStylesXml(fontsXml: string): string {
 	return [
 		'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
 		'<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">',
 		"<w:docDefaults>",
 		"<w:rPrDefault><w:rPr>",
-		POLICY_FONTS_XML,
+		fontsXml,
 		'<w:sz w:val="21"/><w:szCs w:val="21"/>',
 		'<w:lang w:val="en-US" w:eastAsia="zh-CN"/>',
 		"</w:rPr></w:rPrDefault>",
@@ -247,7 +270,7 @@ function buildStylesXml(): string {
 		'<w:style w:type="paragraph" w:default="1" w:styleId="Normal">',
 		'<w:name w:val="Normal"/>',
 		'<w:pPr><w:spacing w:line="300" w:lineRule="auto"/><w:ind w:firstLineChars="200" w:firstLine="420"/></w:pPr>',
-		`<w:rPr>${POLICY_FONTS_XML}<w:sz w:val="21"/><w:szCs w:val="21"/></w:rPr>`,
+		`<w:rPr>${fontsXml}<w:sz w:val="21"/><w:szCs w:val="21"/></w:rPr>`,
 		"</w:style>",
 		"</w:styles>",
 	].join("");
@@ -276,12 +299,12 @@ function buildAppPropsXml(): string {
 	].join("");
 }
 
-function buildDocumentXml(input: PolicyDocxInput): string {
+function buildDocumentXml(input: PolicyDocxInput, fontsXml: string): string {
 	return [
 		'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
 		'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">',
 		"<w:body>",
-		buildBodyParagraphsXml(input),
+		buildBodyParagraphsXml(input, fontsXml),
 		'<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1800" w:bottom="1440" w:left="1800" w:header="851" w:footer="992" w:gutter="0"/></w:sectPr>',
 		"</w:body>",
 		"</w:document>",
@@ -370,7 +393,7 @@ export function buildZipBuffer(entries: readonly ZipEntry[], date = new Date()):
 /**
  * 免 Python 纯 Node 生成中文国策规范 .docx：
  * - 标题居中 15pt
- * - 正文思源宋体 10.5pt（五号）、首行缩进 2 字符（firstLineChars="200"）、1.25 倍行距（line="300"）
+ * - 正文默认思源宋体（或可选系统宋体 SimSun 兼容版）10.5pt（五号）、首行缩进 2 字符（firstLineChars="200"）、1.25 倍行距（line="300"）
  * - docProps/core.xml creator 默认为空字符串，可由 author 参数指定
  */
 export function buildPolicyDocx(input: PolicyDocxInput): Buffer {
@@ -378,6 +401,7 @@ export function buildPolicyDocx(input: PolicyDocxInput): Buffer {
 	const createdIso = Number.isNaN(createdDate.getTime())
 		? new Date().toISOString()
 		: createdDate.toISOString();
+	const fontsXml = buildPolicyFontsXml(input.font);
 
 	const entries: ZipEntry[] = [
 		{ name: "[Content_Types].xml", data: Buffer.from(buildContentTypesXml(), "utf8") },
@@ -388,9 +412,89 @@ export function buildPolicyDocx(input: PolicyDocxInput): Buffer {
 		},
 		{ name: "docProps/app.xml", data: Buffer.from(buildAppPropsXml(), "utf8") },
 		{ name: "word/_rels/document.xml.rels", data: Buffer.from(buildDocumentRelsXml(), "utf8") },
-		{ name: "word/styles.xml", data: Buffer.from(buildStylesXml(), "utf8") },
-		{ name: "word/document.xml", data: Buffer.from(buildDocumentXml(input), "utf8") },
+		{ name: "word/styles.xml", data: Buffer.from(buildStylesXml(fontsXml), "utf8") },
+		{ name: "word/document.xml", data: Buffer.from(buildDocumentXml(input, fontsXml), "utf8") },
 	];
 
 	return buildZipBuffer(entries, Number.isNaN(createdDate.getTime()) ? new Date() : createdDate);
+}
+
+function readZipEntries(buf: Buffer): ZipEntry[] {
+	// 从末尾定位 EOCD（0x06054b50），通过中央目录读取每项精确尺寸与偏移，兼容含数据描述符的第三方 .docx
+	let eocdOffset = -1;
+	const minOffset = Math.max(0, buf.length - 65557);
+	for (let pos = buf.length - 22; pos >= minOffset; pos -= 1) {
+		if (buf.readUInt32LE(pos) === 0x06054b50) {
+			eocdOffset = pos;
+			break;
+		}
+	}
+	if (eocdOffset < 0) {
+		throw new Error("无效的 Word (.docx) 压缩包：缺少中央目录结束标记");
+	}
+	const entryCount = buf.readUInt16LE(eocdOffset + 10);
+	const centralSize = buf.readUInt32LE(eocdOffset + 12);
+	const centralOffset = buf.readUInt32LE(eocdOffset + 16);
+	if (centralOffset + centralSize > buf.length) {
+		throw new Error("无效的 Word (.docx) 压缩包：中央目录越界");
+	}
+
+	const entries: ZipEntry[] = [];
+	let cursor = centralOffset;
+	for (let i = 0; i < entryCount; i += 1) {
+		if (cursor + 46 > buf.length || buf.readUInt32LE(cursor) !== 0x02014b50) {
+			throw new Error("无效的 Word (.docx) 压缩包：中央目录条目损坏");
+		}
+		const method = buf.readUInt16LE(cursor + 10);
+		const crc = buf.readUInt32LE(cursor + 16);
+		const compSize = buf.readUInt32LE(cursor + 20);
+		const uncompSize = buf.readUInt32LE(cursor + 24);
+		const nameLen = buf.readUInt16LE(cursor + 28);
+		const extraLen = buf.readUInt16LE(cursor + 30);
+		const commentLen = buf.readUInt16LE(cursor + 32);
+		const localHeaderOffset = buf.readUInt32LE(cursor + 42);
+		const name = buf.subarray(cursor + 46, cursor + 46 + nameLen).toString("utf8");
+		cursor += 46 + nameLen + extraLen + commentLen;
+
+		if (localHeaderOffset + 30 > buf.length || buf.readUInt32LE(localHeaderOffset) !== 0x04034b50) {
+			throw new Error(`无效的 Word (.docx) 压缩包：本地文件头损坏（${name}）`);
+		}
+		const localNameLen = buf.readUInt16LE(localHeaderOffset + 26);
+		const localExtraLen = buf.readUInt16LE(localHeaderOffset + 28);
+		const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+		if (dataStart + compSize > buf.length) {
+			throw new Error(`无效的 Word (.docx) 压缩包：条目数据越界（${name}）`);
+		}
+		const compData = buf.subarray(dataStart, dataStart + compSize);
+		let raw: Buffer;
+		if (method === 0) {
+			raw = Buffer.from(compData);
+		} else if (method === 8) {
+			raw = inflateRawSync(compData);
+		} else {
+			throw new Error(`不支持的 Word (.docx) 压缩方式：${method}`);
+		}
+		if (raw.length !== uncompSize || computeCrc32(raw) !== crc) {
+			throw new Error(`Word (.docx) 条目校验失败（${name}）`);
+		}
+		entries.push({ name, data: raw });
+	}
+	return entries;
+}
+
+const KNOWN_POLICY_FONT_ATTR_RE =
+	/\b(w:(?:ascii|hAnsi|eastAsia|cs))="(?:Source Han Serif SC|思源宋体|Noto Serif CJK SC|Noto Serif SC|SimSun|宋体)"/g;
+
+/** 将已有国策 .docx 的字体名称槽位重映射为指定字体（例如导出系统宋体 SimSun 兼容版），不改正文与段落排版 */
+export function retargetPolicyDocxFont(docxBuffer: Buffer, font: PolicyDocxFont): Buffer {
+	const targetFont = resolvePolicyFontName(font);
+	const entries = readZipEntries(docxBuffer).map((entry) => {
+		if (entry.name !== "word/styles.xml" && entry.name !== "word/document.xml") {
+			return entry;
+		}
+		const xml = entry.data.toString("utf8");
+		const rewritten = xml.replace(KNOWN_POLICY_FONT_ATTR_RE, `$1="${targetFont}"`);
+		return { name: entry.name, data: Buffer.from(rewritten, "utf8") };
+	});
+	return buildZipBuffer(entries);
 }

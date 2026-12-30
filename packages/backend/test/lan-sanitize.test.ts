@@ -6,6 +6,37 @@ import {
 } from "@percho/shared";
 import { describe, expect, it } from "vitest";
 import { sanitizeSessionEvent, sanitizeSessionMessage } from "../src/lan/sanitize";
+import { toSessionMessages } from "../src/session/messages";
+
+it.each([
+	["publish_briefing", "markdownPath"],
+	["write_policy_docx", "docxPath"],
+	["write_canon_markdown", "path"],
+	["inspect_map", "relPath"],
+] as const)("LAN 实时结果与历史工具摘要都移除 %s 的 %s", (action, key) => {
+	const name = `wenyou_${action}`;
+	const path = `private-map/${key}.txt`;
+	const details = { wenyouAction: action, [key]: path };
+	const live = sanitizeSessionEvent({
+		type: "tool_execution_end",
+		toolName: name,
+		toolCallId: "tc",
+		result: { content: [], details },
+		isError: false,
+	});
+	expect(live).toMatchObject({ result: { details: { wenyouAction: action } } });
+	expect(live).not.toHaveProperty(`result.details.${key}`);
+	expect(details[key]).toBe(path);
+
+	const [local] = toSessionMessages([
+		{ role: "assistant", content: [{ type: "toolCall", name, id: "tc", arguments: {} }] },
+		{ role: "toolResult", toolCallId: "tc", content: [], details },
+	]);
+	const history = sanitizeSessionMessage(local!);
+	expect(history).toMatchObject({ tools: [{ name, wenyou: { action } }] });
+	expect(history).not.toHaveProperty(`tools.0.wenyou.${key}`);
+	expect(local).toHaveProperty(`tools.0.wenyou.${key}`, path);
+});
 
 describe("sanitizeSessionMessage", () => {
 	it.each(["user", "image"] as const)("%s中的内联/引用混合只保留占位，不泄露来源、entry或摘要", (role) => {

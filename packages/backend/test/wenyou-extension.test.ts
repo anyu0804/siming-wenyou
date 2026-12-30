@@ -33,6 +33,45 @@ function readDocxCoreXml(buf: Buffer): string {
 }
 
 describe("makeWenyouExtension 11 工具注册与画布事件闭环", () => {
+	it("局势书与国策工具只回传落盘后已隐藏账号的标题和轮次", async () => {
+		const cwd = await mkdtemp(join(tmpdir(), "wenyou-safe-titles-"));
+		tempDirs.push(cwd);
+		const service = new WenyouService();
+		await service.initCampaign(cwd);
+		const tools = new Map<string, ToolDefinition<any, any, any>>();
+		const ext = makeWenyouExtension({ service, cwd });
+		const pi = {
+			registerTool: (tool: ToolDefinition<any, any, any>) => tools.set(tool.name, tool),
+			on: () => {},
+		} as unknown as ExtensionAPI;
+		if (typeof ext === "function") await ext(pi);
+		else await ext.factory(pi);
+		const account = "9".repeat(15);
+		const labels = { title: `军报 QQ ${account}`, turnLabel: `春 QQ号：${account}` };
+		const ctx = { cwd } as never;
+		const briefing = await tools.get("wenyou_publish_briefing")!.execute(
+			"b",
+			{
+				...labels,
+				headline: "守备",
+				progressItems: [],
+				diplomacySummary: "无",
+				intelChecks: [],
+				strategicJudgment: "待命",
+			},
+			undefined,
+			undefined,
+			ctx,
+		);
+		const policy = await tools
+			.get("wenyou_write_policy_docx")!
+			.execute("p", { ...labels, content: "守备" }, undefined, undefined, ctx);
+		for (const { details } of [briefing, policy]) {
+			expect(details).toMatchObject({ title: "军报 QQ 〔已隐藏〕", turnLabel: "春 QQ号：〔已隐藏〕" });
+			expect(JSON.stringify(details)).not.toContain(account);
+		}
+	});
+
 	it("注册全部 11 个核心文游工具、无静态门禁/无 kind 标签/无 headline 截断并联动发射画布事件", async () => {
 		const root = await mkdtemp(join(tmpdir(), "wenyou-ext-"));
 		tempDirs.push(root);

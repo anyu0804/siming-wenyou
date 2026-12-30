@@ -86,9 +86,8 @@ test('exportBattlePng: 没有真实 Canvas 时明确失败，不能返回伪造�
   await assert.rejects(exportBattlePng(syntheticWorkspace, 'valley'), /需要浏览器 Canvas/);
 });
 
-test('drawBattleToContext: 使用 Mock Canvas 上下文验证完整绘制流程被调用', () => {
-  const drawCalls = [];
-  const mockCtx = {
+function recordingContext(drawCalls) {
+	return {
     fillRect: (...args) => drawCalls.push({ method: 'fillRect', args }),
     strokeRect: (...args) => drawCalls.push({ method: 'strokeRect', args }),
     beginPath: () => drawCalls.push({ method: 'beginPath' }),
@@ -107,6 +106,32 @@ test('drawBattleToContext: 使用 Mock Canvas 上下文验证完整绘制流程�
     set textAlign(v) {},
   };
 
+}
+
+test("BUG-01：PNG 假设和来源的第 90 个码点可以是扩展 B 汉字", () => {
+	const ws = structuredClone(syntheticWorkspace);
+	const field = structuredClone(syntheticBattlefield);
+	const source = ws.battle.sources[0];
+	const entry = { sourceId: source.id, basis: "assumption", excerpt: "", note: "测试" };
+	field.name.evidence = [entry];
+	const { assumptions } = collectBattlefieldEvidence(field, ws, []);
+	const prefix = `明确假设 (${assumptions.length}项): `;
+	const title = "引述文献来源: ";
+	entry.excerpt = "甲".repeat(89 - prefix.length) + "𠮷野";
+	source.title = "乙".repeat(89 - title.length) + "𠮷野";
+	const calls = [];
+	drawBattleToContext(recordingContext(calls), ws, field, [], 1600, 1000, 40);
+	for (const start of [prefix, title]) {
+		const actual = calls.find((c) => c.method === "fillText" && c.args[0].startsWith(start)).args[0];
+		assert.equal(actual.isWellFormed(), true);
+		assert.equal(Array.from(actual).length, 90);
+		assert.ok(actual.endsWith("𠮷"));
+	}
+});
+
+test('drawBattleToContext: 使用 Mock Canvas 上下文验证完整绘制流程被调用', () => {
+	const drawCalls = [];
+	const mockCtx = recordingContext(drawCalls);
   const deps = syntheticWorkspace.battle.deployments;
   drawBattleToContext(mockCtx, syntheticWorkspace, syntheticBattlefield, deps, 1600, 1000, 40);
 

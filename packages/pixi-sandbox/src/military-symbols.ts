@@ -5,6 +5,7 @@ import type {
   EchelonTierSpec,
   CustomBadgeConfig,
 } from './battle-contract';
+import { truncateCodePoints } from "./text-truncation";
 
 export type {
   BadgeCultureStyle,
@@ -219,7 +220,7 @@ export function renderUnitSymbolToContext(
     ctx.font = 'bold 9.5px "Microsoft YaHei", sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    const truncatedName = unitName.length > 7 ? `${unitName.slice(0, 6)}…` : unitName;
+    const truncatedName = truncateCodePoints(unitName, 7, "…");
     ctx.fillText(truncatedName, 27, 5);
 
     // 下行：兵力副标题

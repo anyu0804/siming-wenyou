@@ -39,3 +39,4 @@ export {
 	type UIMessage,
 	type UIToolCall,
 } from "./types";
+export { extractWenyouToolSummary, type WenyouToolSummary } from "./wenyou-tool-summary";
