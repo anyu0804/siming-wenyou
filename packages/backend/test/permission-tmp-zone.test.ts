@@ -106,6 +106,31 @@ describe("isRmSegment", () => {
 });
 
 describe("rmSegmentExempt（spec §5.3 边界语义表）", () => {
+	it.each([
+		`${TMP_ROOT}/$TARGET`,
+		`"${TMP_ROOT}/$TARGET"`,
+		`${TMP_ROOT}/{a/b,../../nonexistent-canary-dir}`,
+		`"${TMP_ROOT}/$(echo ../../nonexistent-canary-dir)"`,
+		`${TMP_ROOT}/*/../..`,
+		`"${TMP_ROOT}/"**/../file`,
+		`${TMP_ROOT}/\`pwd\``,
+		`${TMP_ROOT}/~`,
+	])("不豁免含展开或 glob 父目录的目标 %#", (target) => {
+		expect(rmSegmentExempt(`rm -rf ${target}`, PROJECT)).toBe(false);
+	});
+
+	it("保留单引号字面字符和非路径段的双点", () => {
+		expect(rmSegmentExempt(`rm '${TMP_ROOT}/$literal{a,b}' ${TMP_ROOT}/..notes.md`, PROJECT)).toBe(true);
+	});
+
+	it("反斜杠转义引号/展开在临时目录 cwd 下也不豁免（防 POSIX \\'$(id)\\' 绕过）", () => {
+		expect(rmSegmentExempt("rm -rf \\'$(echo ../../etc)\\'", TMP_ROOT)).toBe(false);
+		expect(rmSegmentExempt("rm -rf \\'`pwd`\\'", TMP_ROOT)).toBe(false);
+		expect(rmSegmentExempt("rm -rf \\'$TARGET\\'", TMP_ROOT)).toBe(false);
+		expect(rmSegmentExempt("rm -rf \\\\'$TARGET'", TMP_ROOT)).toBe(false);
+		expect(rmSegmentExempt(`rm -rf "${TMP_ROOT}/a\\"$(id)"`, PROJECT)).toBe(false);
+	});
+
 	it("绝对路径直接判；flag 全跳过；尾斜杠", () => {
 		expect(rmSegmentExempt(`rm ${TMP_ROOT}/a.ts`, PROJECT)).toBe(true);
 		expect(rmSegmentExempt(`rm -rf ${TMP_ROOT}/dir/`, PROJECT)).toBe(true);

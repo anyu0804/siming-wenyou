@@ -71,7 +71,8 @@ function functionMap(version: number): boolean[][] {
 		[size - 8, 0],
 	];
 	for (const [baseRow, baseColumn] of corners) {
-		for (let row = 0; row < 8; row++) for (let column = 0; column < 8; column++) mark(baseRow + row, baseColumn + column);
+		for (let row = 0; row < 8; row++)
+			for (let column = 0; column < 8; column++) mark(baseRow + row, baseColumn + column);
 	}
 	for (let index = 0; index < size; index++) {
 		mark(6, index);
@@ -81,7 +82,8 @@ function functionMap(version: number): boolean[][] {
 		const count = Math.floor(version / 7) + 2;
 		const step = Math.ceil((version * 4 + 4) / (count * 2 - 2)) * 2;
 		const positions = [6];
-		for (let position = size - 7; positions.length < count; position -= step) positions.splice(1, 0, position);
+		for (let position = size - 7; positions.length < count; position -= step)
+			positions.splice(1, 0, position);
 		for (const centerRow of positions) {
 			for (const centerColumn of positions) {
 				const onFinder =
@@ -295,7 +297,7 @@ describe("零依赖 QR 编码器", () => {
 		const svg = Buffer.from(dataUrl.slice("data:image/svg+xml;base64,".length), "base64").toString("utf8");
 		const matrix = encodeQrMatrix("http://192.168.1.100:7331/?t=0123456789ab");
 		const dimension = (matrix.size + 8) * 8;
-		expect(svg.startsWith("<svg xmlns=\"http://www.w3.org/2000/svg\"")).toBe(true);
+		expect(svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg"')).toBe(true);
 		expect(svg).toContain(`width="${dimension}"`);
 		expect(svg).toContain(`viewBox="0 0 ${dimension} ${dimension}"`);
 		expect(svg).toContain('fill="#ffffff"');
@@ -326,7 +328,7 @@ describe("零依赖 QR 编码器", () => {
 
 	it("手机观察页保留 doc-view 挂载、settlement 筛选与单例 watchdog", () => {
 		const html = renderMobileObserverHtml();
-		expect(html).toContain('docView.id = "doc-view"');
+		expect(html).toContain('id="doc-view"');
 		expect(html).toContain('["settlement", "数值结算"]');
 		expect(html).toContain("if (!state.watchdog)");
 		expect(html).not.toContain("innerHTML");

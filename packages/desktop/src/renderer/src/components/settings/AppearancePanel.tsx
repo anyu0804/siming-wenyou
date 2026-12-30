@@ -8,12 +8,14 @@ import { ChevronDownIcon, MonitorIcon, MoonIcon, SunIcon } from "../icons";
 import { SelectionMenu } from "../ui/SelectionMenu";
 import { SettingsSwitchRow } from "./SettingsSwitchRow";
 
-/** 档位名（四个档位通用）：小 / 默认 / 大 / 更大 —— 与档位数组下标一一对应 */
+/** 档位名与档位数组下标一一对应 */
 const PRESET_LABEL_KEYS = [
 	"settings.fontSizePreset12",
 	"settings.fontSizePresetDefault",
 	"settings.fontSizePresetLarge",
 	"settings.fontSizePresetLarger",
+	"settings.fontSizePresetExtraLarge",
+	"settings.fontSizePresetDouble",
 ] as const;
 
 /** 数值触发器 + 档位列表；复用带键盘导航、视口定位的设置选择菜单。 */
@@ -137,7 +139,7 @@ function AppearanceBasics() {
 			<div>
 				<h3 className="text-ui-13 font-medium text-ink">{t("settings.fontSize")}</h3>
 				<p className="mt-0.5 text-ui-11 leading-relaxed text-ink-faint">{t("settings.fontSizeHint")}</p>
-				<div className="mt-3 flex items-center justify-between gap-4">
+				<div className="mt-3 flex flex-wrap items-center justify-between gap-4">
 					<span className="text-ui-13 text-ink-2">{t("settings.fontSizeUi")}</span>
 					<FontSizeSelect
 						label={t("settings.fontSizeUi")}
@@ -146,7 +148,7 @@ function AppearanceBasics() {
 						onChange={setUiFontSize}
 					/>
 				</div>
-				<div className="mt-3 flex items-center justify-between gap-4">
+				<div className="mt-3 flex flex-wrap items-center justify-between gap-4">
 					<span className="text-ui-13 text-ink-2">{t("settings.fontSizeCode")}</span>
 					<FontSizeSelect
 						label={t("settings.fontSizeCode")}

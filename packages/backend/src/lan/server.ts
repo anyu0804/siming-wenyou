@@ -75,6 +75,17 @@ function bearerToken(req: IncomingMessage): string | null {
 	return header.slice("Bearer ".length).trim() || null;
 }
 
+function matchesIfNoneMatch(header: string | string[] | undefined, etag: string): boolean {
+	if (!header) return false;
+	const value = Array.isArray(header) ? header.join(",") : header;
+	if (value.trim() === "*") return true;
+	const opaqueTag = etag.replace(/^W\//, "");
+	for (const match of value.matchAll(/(?:^|,)\s*(?:W\/)?("[^"]*")\s*(?=,|$)/g)) {
+		if (match[1] === opaqueTag) return true;
+	}
+	return false;
+}
+
 /** GET /api/sessions/:id/transcript → 会话 id（不匹配返回 null）。 */
 function matchTranscriptRoute(pathname: string): string | null {
 	const match = /^\/api\/sessions\/([^/]+)\/transcript$/.exec(pathname);
@@ -130,7 +141,9 @@ export function isAllowedCanonRelPath(relPath: string): boolean {
 	const normalized = normalizeRelPath(relPath);
 	if (!normalized || isForbiddenWenyouRelPath(normalized)) return false;
 	if (extname(normalized).toLowerCase() !== ".md") return false;
-	return WENYOU_CANON_PREFIXES.some((prefix) => normalized.startsWith(prefix) && normalized.length > prefix.length);
+	return WENYOU_CANON_PREFIXES.some(
+		(prefix) => normalized.startsWith(prefix) && normalized.length > prefix.length,
+	);
 }
 
 /** 读 JSON body（上限 16KB，超限/解析失败返回错误）。 */
@@ -202,11 +215,14 @@ interface SseClient {
  * 全部只读、全部脱敏；`worldKey` 是服务端生成的稳定短键，绝不等于本机绝对路径。
  */
 export interface LanWenyouProvider {
-	listWorlds(): Promise<LanWenyouWorldBrief[]>;
+	listWorlds(refresh?: boolean): Promise<LanWenyouWorldBrief[]>;
 	getOverview(worldKey: string): Promise<LanWenyouOverview | null>;
 	readCanonDoc(worldKey: string, relPath: string): Promise<{ relPath: string; content: string } | null>;
 	lookupSource(worldKey: string, sourceId: string, window?: number): Promise<SourceContextWindow | null>;
-	resolveMapAsset(worldKey: string, relPath: string): Promise<{ absPath: string; contentType: string } | null>;
+	resolveMapAsset(
+		worldKey: string,
+		relPath: string,
+	): Promise<{ absPath: string; contentType: string } | null>;
 }
 
 export interface LanObserverServerOptions {
@@ -445,7 +461,7 @@ export class LanObserverServer {
 		const provider = this.options.wenyou;
 		if (!provider) return this.sendJson(res, 404, { error: "not found" });
 		if (path === "/api/wenyou/worlds") {
-			const worlds = await provider.listWorlds();
+			const worlds = await provider.listWorlds(url.searchParams.get("refresh") === "1");
 			return this.sendJson(res, 200, { worlds });
 		}
 		const worldKey = (url.searchParams.get("world") ?? "").trim();
@@ -499,26 +515,26 @@ export class LanObserverServer {
 			this.audit(req, "wenyou-asset", normalized.slice(0, 120), "denied: unresolved");
 			return this.sendJson(res, 403, { error: "asset not allowed" });
 		}
-		let size = 0;
-		try {
-			const info = await stat(asset.absPath);
-			if (!info.isFile()) throw new Error("not a file");
-			size = info.size;
-		} catch {
-			return this.sendJson(res, 404, { error: "asset not found" });
-		}
+		const info = await stat(asset.absPath).catch(() => null);
+		if (!info?.isFile()) return this.sendJson(res, 404, { error: "asset not found" });
+		const etag = `W/"${info.size}-${info.mtimeMs}"`;
 		const csp =
 			contentType === "image/svg+xml"
 				? "default-src 'none'; style-src 'unsafe-inline'; sandbox"
 				: "default-src 'none'; sandbox";
-		res.writeHead(200, {
-			"Content-Type": contentType,
-			"Content-Length": String(size),
-			"Cache-Control": "no-store",
+		const headers = {
+			ETag: etag,
+			"Cache-Control": "private, no-cache",
 			"X-Content-Type-Options": "nosniff",
 			// 沙箱隔离 origin 并禁用脚本执行：SVG 矢量态势图与位图均无法在同源执行脚本
 			"Content-Security-Policy": csp,
-		});
+		};
+		if (matchesIfNoneMatch(req.headers["if-none-match"], etag)) {
+			res.writeHead(304, headers);
+			res.end();
+			return;
+		}
+		res.writeHead(200, { ...headers, "Content-Type": contentType, "Content-Length": String(info.size) });
 		const stream = createReadStream(asset.absPath);
 		stream.on("error", () => res.destroy());
 		stream.pipe(res);

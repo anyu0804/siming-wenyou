@@ -4,6 +4,61 @@ import { type RowKind, RowPositions, type RowShape } from "./row-positions";
 const row = (key: string, kind: RowKind = "other"): RowShape => ({ key, kind });
 
 describe("RowPositions", () => {
+	it("does not read the stable 1,000-row prefix even when the tail grows or shrinks", () => {
+		let reads = 0;
+		const history = new Proxy(
+			Array.from({ length: 1000 }, (_, index) => row(`history-${index}`)),
+			{
+				get(target, key, receiver) {
+					if (typeof key === "string" && /^\d+$/.test(key)) reads++;
+					return Reflect.get(target, key, receiver);
+				},
+			},
+		);
+		const positions = new RowPositions(8);
+		const tail = Array.from({ length: 40 }, (_, index) => row(`tail-${index}`, "assistant"));
+		positions.syncSegments(history, tail.slice(0, 1));
+		expect(reads).toBeGreaterThanOrEqual(1000);
+		positions.setHeight("history-999", 100);
+		positions.setHeight("tail-0", 300);
+		reads = 0;
+		for (const count of [1, 25, 40, 2, 1]) {
+			positions.syncSegments(history, tail.slice(0, count));
+			expect(positions.total()).toBe(999 * 56 + 108 + 300 + (count - 1) * 228);
+			expect(positions.indexAt(positions.offsetOf(1000 + count - 1))).toBe(1000 + count - 1);
+			expect(positions.indexOfKey(`tail-${count}`)).toBe(-1);
+		}
+		expect(reads).toBe(0);
+		positions.syncSegments(history, [row("tail-0", "user")]);
+		expect(positions.heightOf(1000)).toBe(72);
+		expect(positions.isMeasured("tail-0")).toBe(false);
+		positions.syncSegments([row("older"), ...history], tail);
+		expect(positions.heightOf(1000)).toBe(100);
+		positions.sync([]);
+		positions.syncSegments(history, []);
+		expect(positions.total()).toBe(56000 - 8);
+	});
+
+	it("compares full sync and segmented sync over the same 1,000-row stream", () => {
+		const history = Array.from({ length: 1000 }, (_, index) => row(`turn-${index}`));
+		const full = new RowPositions(8);
+		const segmented = new RowPositions(8);
+		full.sync(history);
+		segmented.syncSegments(history, []);
+		const frames = Array.from({ length: 1000 }, () => [row("reply", "assistant")]);
+		const start = performance.now();
+		for (const tail of frames) full.sync(history.concat(tail));
+		const split = performance.now();
+		for (const tail of frames) segmented.syncSegments(history, tail);
+		const end = performance.now();
+		console.info(
+			`1000 frames: full ${(split - start).toFixed(2)}ms, segmented ${(end - split).toFixed(2)}ms`,
+		);
+		expect(segmented.offsetOf(1000)).toBe(full.offsetOf(1000));
+		expect(segmented.total()).toBe(full.total());
+		expect(segmented.indexOfKey("reply")).toBe(1000);
+	});
+
 	it("handles an empty list", () => {
 		const positions = new RowPositions(8);
 		expect(positions.count).toBe(0);

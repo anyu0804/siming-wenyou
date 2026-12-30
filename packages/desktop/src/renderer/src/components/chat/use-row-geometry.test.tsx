@@ -6,6 +6,65 @@ import { RowPositions } from "./row-positions";
 import { useRowGeometry } from "./use-row-geometry";
 import { windowFor } from "./virtual-window";
 
+function StreamingProbe({ id, text, tick = 0 }: { id: string; text: string; tick?: number }) {
+	const positions = useMemo(() => new RowPositions(8), []);
+	const content = useRef<HTMLDivElement>(null);
+	const scroll = useRef<HTMLDivElement>(null);
+	const rows = [{ key: id, kind: "assistant" as const, text }];
+	positions.sync(rows);
+	useRowGeometry(content, scroll, positions, "1", rows, tick, false, vi.fn(), vi.fn());
+	return (
+		<div ref={scroll}>
+			<div ref={content} data-column="">
+				<div key={id} data-chat-row-key={id}>
+					<div>{text}</div>
+				</div>
+			</div>
+		</div>
+	);
+}
+
+it("skips target reconciliation and reading snapshots until a mounted key changes", async () => {
+	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	const observe = vi.fn();
+	const unobserve = vi.fn();
+	vi.stubGlobal(
+		"ResizeObserver",
+		class {
+			observe = observe;
+			unobserve = unobserve;
+			disconnect() {}
+		},
+	);
+	vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 100, 50));
+	const host = document.createElement("div");
+	document.body.append(host);
+	const root = createRoot(host);
+	try {
+		await act(() => root.render(<StreamingProbe id="a" text="one" />));
+		const column = host.querySelector("[data-column]")!;
+		const scans = vi.spyOn(column, "querySelectorAll");
+		const reads = vi.spyOn(column.parentElement!, "getBoundingClientRect");
+		observe.mockClear();
+		await act(() => root.render(<StreamingProbe id="a" text="one two" />));
+		await act(() => root.render(<StreamingProbe id="a" text="one two" tick={1} />));
+		expect(column.textContent).toBe("one two");
+		expect(scans).not.toHaveBeenCalled();
+		expect(reads).not.toHaveBeenCalled();
+		expect(observe).not.toHaveBeenCalled();
+		await act(() => root.render(<StreamingProbe id="b" text="other" />));
+		expect(scans).toHaveBeenCalled();
+		expect(reads).toHaveBeenCalled();
+		expect(observe).toHaveBeenCalledOnce();
+		expect(unobserve).toHaveBeenCalledOnce();
+	} finally {
+		await act(() => root.unmount());
+		host.remove();
+		vi.restoreAllMocks();
+		vi.unstubAllGlobals();
+	}
+});
+
 it("reconnects mounted rows after StrictMode and A → B → A; ignores disconnected observers", async () => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	const observers: MockObserver[] = [];
@@ -45,7 +104,7 @@ it("reconnects mounted rows after StrictMode and A → B → A; ignores disconne
 			return p;
 		}, [session]);
 		current = positions;
-		useRowGeometry(content, scroll, positions, "1", session, 0, 1, 0, false, changed, () => {});
+		useRowGeometry(content, scroll, positions, "1", [{ key: session }], 0, false, changed, () => {});
 		return (
 			<div ref={scroll}>
 				<div ref={content}>
@@ -141,9 +200,7 @@ it("keeps a middle anchor mounted across a large prefix invalidation", async () 
 			scroll,
 			positions,
 			"1",
-			rows,
-			window.start,
-			window.end,
+			rows.slice(window.start, window.end),
 			tick,
 			false,
 			() => setTick((n) => n + 1),
@@ -255,9 +312,7 @@ it("pins the same row until restoration after the old scroll maximum clamps pref
 			scroll,
 			positions,
 			"1",
-			rows,
-			start,
-			end,
+			rows.slice(start, end),
 			tick,
 			false,
 			() => {
@@ -360,8 +415,6 @@ it("releases a pending reading anchor without restoring it during a jump", async
 			positions,
 			"1",
 			rows,
-			0,
-			1,
 			Number(jumping),
 			false,
 			() => {},
@@ -445,8 +498,6 @@ it("restores the last stable offset when CSS reflows before the version changes"
 			positions,
 			version,
 			rows,
-			0,
-			1,
 			tick,
 			false,
 			() => setTick((n) => n + 1),
@@ -535,9 +586,7 @@ it("refreshes on container resize and invalidates offscreen heights on column wi
 			scroll,
 			positions,
 			"1",
-			positions,
-			0,
-			1,
+			[{ key: "visible" }],
 			tick,
 			true,
 			() => setTick((n) => n + 1),

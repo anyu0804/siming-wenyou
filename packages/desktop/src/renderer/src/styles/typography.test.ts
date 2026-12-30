@@ -1,7 +1,15 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { FONT_SIZE_TOKENS } from "@percho/shared";
+import {
+	CODE_FONT_SIZE_PRESETS,
+	clampCodeFontSize,
+	clampUiFontSize,
+	codeFontScale,
+	FONT_SIZE_TOKENS,
+	UI_FONT_SIZE_PRESETS,
+	uiFontScale,
+} from "@percho/shared";
 import { describe, expect, it } from "vitest";
 
 /**
@@ -34,6 +42,17 @@ function walk(dir: string, out: string[] = []): string[] {
 }
 
 describe("字号 token（typography.css）", () => {
+	it("保留默认像素值，并允许界面与代码通过档位放大到 200%", () => {
+		expect(UI_FONT_SIZE_PRESETS).toEqual([12, 13, 15, 17, 20, 26]);
+		expect(CODE_FONT_SIZE_PRESETS).toEqual([11, 12.5, 14, 16, 20, 25]);
+		expect(uiFontScale(13)).toBe(1);
+		expect(codeFontScale(12.5)).toBe(1);
+		expect(clampUiFontSize(100)).toBe(26);
+		expect(clampCodeFontSize(100)).toBe(25);
+		expect(uiFontScale(26)).toBe(2);
+		expect(codeFontScale(25)).toBe(2);
+	});
+
 	it("token 集合与 px 值一一对应，没有多写也没有少写", () => {
 		const matches = [
 			...typography.matchAll(

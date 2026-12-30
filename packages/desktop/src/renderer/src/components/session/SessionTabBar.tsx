@@ -229,7 +229,7 @@ function SessionTab({
 	);
 }
 
-/** 顶栏：macOS hiddenInset 红绿灯在左（预留 pl-20）；Windows 系统按钮覆盖层在右（预留 pr-[140px]）；
+/** 顶栏：macOS hiddenInset 红绿灯在左；Windows 系统按钮覆盖层在右；
  *  Linux 原生框架两侧均不预留。会话 tab 从左排开，可拖拽排序（浏览器标签式） */
 export function SessionTabBar({ deskHeaderRef }: { deskHeaderRef?: Ref<HTMLDivElement> }) {
 	const t = useT();
@@ -353,12 +353,18 @@ export function SessionTabBar({ deskHeaderRef }: { deskHeaderRef?: Ref<HTMLDivEl
 	}, [activeSessionId]);
 
 	// macOS 左侧为红绿灯留 80px；Windows 右侧为窗口按钮覆盖层留 140px（3 × 46px 取整）
-	const chromePadding =
-		platform === "darwin" ? "pl-20 pr-3" : platform === "win32" ? "pl-3 pr-[140px]" : "pl-3 pr-3";
+	const chromeProps = {
+		"aria-label": t("tabbar.label"),
+		style: {
+			paddingLeft: platform === "darwin" ? "calc(80px / var(--window-zoom-factor, 1))" : undefined,
+			paddingRight: platform === "win32" ? "calc(140px / var(--window-zoom-factor, 1))" : undefined,
+		},
+	};
 
 	return (
-		<div
-			className={`${dragging ? "" : "drag-region"} flex h-12 shrink-0 items-center gap-1 bg-canvas ${chromePadding}`}
+		<header
+			{...chromeProps}
+			className={`${dragging ? "" : "drag-region"} flex h-12 min-w-0 shrink-0 items-center gap-1 bg-canvas px-3`}
 		>
 			{/* 左栏开合（右栏 diff 图标的镜像）：开态底色区分；左栏收起后展开也靠它，设置入口就在左栏里 */}
 			<button
@@ -503,6 +509,6 @@ export function SessionTabBar({ deskHeaderRef }: { deskHeaderRef?: Ref<HTMLDivEl
 					onCancel={() => setRenaming(null)}
 				/>
 			)}
-		</div>
+		</header>
 	);
 }

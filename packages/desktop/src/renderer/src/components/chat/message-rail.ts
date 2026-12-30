@@ -76,6 +76,14 @@ export function railNodes(
 		if (firstEntryId === undefined && entryId) firstEntryId = entryId;
 		loaded.push({ key: row.key, excerpt: excerptOf(message).excerpt, index, entryId });
 	});
+	return withNavigation(loaded, navigation, firstEntryId);
+}
+
+function withNavigation(
+	loaded: RailNode[],
+	navigation: readonly SessionNavigationEntry[] | null,
+	firstEntryId: string | undefined,
+) {
 	if (!navigation?.length) return loaded;
 	// 已加载首条在索引中的位置之前，才是未加载部分；找不到（索引过期或非持久消息）就不补，避免错位
 	const cut =
@@ -91,11 +99,48 @@ export function railNodes(
 	return [...unloaded, ...loaded];
 }
 
+const markerBases = new WeakMap<readonly RailNode[], readonly RailNode[]>();
+
+export function createTurnRail(
+	history: readonly ChatRow[],
+	navigation: readonly SessionNavigationEntry[] | null,
+) {
+	const loaded = railNodes(history, null);
+	const firstId = loaded.find((node) => node.entryId)?.entryId;
+	const prefix = withNavigation(loaded, navigation, firstId);
+	let base: RailNode[] = prefix;
+	let previous: readonly RailNode[] = prefix;
+	return (current: readonly ChatRow[]): readonly RailNode[] => {
+		const tail = railNodes(current, null)[0];
+		if (!tail) return prefix;
+		tail.index += history.length;
+		const last = previous.at(-1);
+		if (
+			!last ||
+			last.key !== tail.key ||
+			last.index !== tail.index ||
+			last.entryId !== tail.entryId ||
+			last.excerpt !== tail.excerpt
+		) {
+			const head = firstId ? prefix : withNavigation(loaded, navigation, tail.entryId);
+			base = [...head, tail];
+			previous = base;
+		} else if (last.reply !== tail.reply) {
+			const tailKey = String(base.length - 1);
+			previous = new Proxy(base, {
+				get: (target, key, receiver) => (key === tailKey ? tail : Reflect.get(target, key, receiver)),
+			});
+			markerBases.set(previous, base);
+		}
+		return previous;
+	};
+}
+
 /**
  * 比较刻度实际渲染的内容：流式回复变化不重绘，重装后的标题和加载状态仍须更新。
  */
 export function sameMarkers(a: readonly RailNode[], b: readonly RailNode[]): boolean {
-	if (a === b) return true;
+	if (a === b || (markerBases.get(a) ?? a) === (markerBases.get(b) ?? b)) return true;
 	if (a.length !== b.length) return false;
 	for (let i = 0; i < a.length; i++) {
 		const left = a[i];
@@ -136,8 +181,8 @@ export function turnsInView(
 		}
 		return found;
 	};
-	const firstLoaded = nodes.findIndex((node) => node.index >= 0);
-	if (firstLoaded < 0) return null;
+	const firstLoaded = owner(-1) + 1;
+	if (firstLoaded >= nodes.length) return null;
 	// 视口在首条已加载用户消息之前（首屏是更早的助手回复）：归到第一个已加载节点
 	const from = Math.max(firstLoaded, owner(firstRow));
 	const to = Math.max(from, owner(lastRow));

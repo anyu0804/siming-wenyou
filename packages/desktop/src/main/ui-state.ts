@@ -12,6 +12,7 @@ import {
 } from "@percho/shared";
 import { app } from "electron";
 import { WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH } from "./window-bounds";
+import { clampWindowZoom } from "./window-zoom";
 
 const log = createLogger("ui-state");
 
@@ -19,8 +20,10 @@ function uiStateFilePath(): string {
 	return join(app.getPath("userData"), "ui-state.json");
 }
 
+type DesktopUiState = UiState & { windowZoomFactor: number };
+
 /** 旧版（2026-09 前）文件字段：读取时迁移进 lastUsed*，下次保存随 normalize 重建自然清除 */
-type UiStateFileShape = Partial<UiState> & {
+type UiStateFileShape = Partial<DesktopUiState> & {
 	currentModel?: { provider: string; modelId: string } | null;
 	thinkingLevel?: string;
 };
@@ -115,7 +118,7 @@ function windowBounds(value: unknown): Rect | null {
 }
 
 /** 字段校验 + 默认值填充（旧版本文件缺 theme/background 时补齐） */
-function normalize(parsed: UiStateFileShape): UiState {
+function normalize(parsed: UiStateFileShape): DesktopUiState {
 	const model = parsed.lastUsedModel ?? parsed.currentModel;
 	const level = parsed.lastUsedThinkingLevel ?? parsed.thinkingLevel;
 	const theme =
@@ -154,6 +157,7 @@ function normalize(parsed: UiStateFileShape): UiState {
 		uiFontSize: clampUiFontSize(parsed.uiFontSize),
 		codeFontSize: clampCodeFontSize(parsed.codeFontSize),
 		windowBounds: windowBounds(parsed.windowBounds),
+		windowZoomFactor: clampWindowZoom(parsed.windowZoomFactor),
 		expandedGroups,
 		// 显式布尔优先（含显式 false 配空数组）；缺字段/脏值才按清洗后的记录是否非空推断
 		expandedGroupsTouched:
@@ -171,7 +175,7 @@ function normalize(parsed: UiStateFileShape): UiState {
 }
 
 /** 读取持久化 UI 状态；文件缺失/损坏返回 null（读损坏回退语义保持，不阻塞启动） */
-export async function loadUiState(): Promise<UiState | null> {
+export async function loadUiState(): Promise<DesktopUiState | null> {
 	const parsed = await uiStateStore().read();
 	if (!parsed) return null;
 	const model = parsed.lastUsedModel ?? parsed.currentModel;
@@ -181,7 +185,7 @@ export async function loadUiState(): Promise<UiState | null> {
 }
 
 /** 持久化 UI 状态（与现有内容浅合并后原子写，调用方传补丁即可；失败不吞，UiStateSave 是 handle） */
-export async function saveUiState(patch: Partial<UiState>): Promise<void> {
+export async function saveUiState(patch: Partial<DesktopUiState>): Promise<void> {
 	try {
 		// 单次 update：读改写整体在 per-path 队列内串行（并发 patch 不互相覆盖）
 		await uiStateStore().update((draft) => normalize({ ...(draft ?? {}), ...patch }));

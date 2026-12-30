@@ -1,6 +1,7 @@
 import type { TrustRequest } from "@percho/shared";
 import { environmentEntityRef, LOCAL_ENVIRONMENT } from "@percho/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { getPi } from "./api";
 import { CornerStack } from "./components/chat/CornerStack";
 import { EmptyState } from "./components/chat/EmptyState";
@@ -8,6 +9,7 @@ import { MessageList } from "./components/chat/MessageList";
 import { SubagentBackButton } from "./components/chat/SubagentBackButton";
 import { TodoPanel } from "./components/chat/TodoPanel";
 import { WelcomeOnboardingDialog } from "./components/onboarding/WelcomeOnboardingDialog";
+import { SkipLinks, type WorkspacePane } from "./components/SkipLinks";
 import { DockSlot } from "./components/session/DockSlot";
 import { SessionMediaMaintenanceDialog } from "./components/session/SessionMediaMaintenanceDialog";
 import { SessionRail } from "./components/session/SessionRail";
@@ -21,7 +23,7 @@ import { WenyouCanvas } from "./components/wenyou/WenyouCanvas";
 import { getExecutionApi } from "./environment-api";
 import { useSessionEventBridge } from "./hooks/use-session-event-bridge";
 import { useWenyouBridge } from "./hooks/use-wenyou-bridge";
-import { useI18nStore } from "./i18n";
+import { useI18nStore, useT } from "./i18n";
 import { selectActiveCwd } from "./lib/active-cwd";
 import { initDailyDir } from "./lib/daily";
 import { useSessionGc } from "./lib/use-session-gc";
@@ -32,6 +34,7 @@ import {
 	invalidateChannelSubscriptionQueries,
 	syncActiveSession,
 } from "./stores/channel-subscriptions";
+import { COMPOSER_FOCUS_EVENT } from "./stores/drafts";
 import { startEnvironmentUiPersistence } from "./stores/environment-ui-restore";
 import { useInteractionStore } from "./stores/interactions";
 import { useNavigationPersistenceStatus } from "./stores/navigation-persistence-status";
@@ -150,7 +153,49 @@ export default function App() {
 		useInteractionStore.getState().removeTrust(requestId);
 	};
 
-	const desk = useWenyouCanvasStore((s) => s.open && s.maximized && s.overview?.initialized);
+	const translate = useT();
+	const canvasOpen = useWenyouCanvasStore((state) => state.open);
+	const desk = useWenyouCanvasStore((state) =>
+		Boolean(state.open && state.maximized && state.overview?.initialized),
+	);
+	const [narrow, setNarrow] = useState(() => window.matchMedia("(max-width: 760px)").matches);
+	const [pane, setPane] = useState<WorkspacePane>(desk ? "canvas" : "chat");
+	const singlePane = narrow && canvasOpen;
+	useEffect(() => {
+		const media = window.matchMedia("(max-width: 760px)");
+		const sync = () => setNarrow(media.matches);
+		media.addEventListener("change", sync);
+		sync();
+		return () => media.removeEventListener("change", sync);
+	}, []);
+	useEffect(() => {
+		if (!singlePane) return;
+		setPane(desk ? "canvas" : "chat");
+		const reveal = () => flushSync(() => setPane("chat"));
+		window.addEventListener(COMPOSER_FOCUS_EVENT, reveal, true);
+		const unsubscribe = useWenyouCanvasStore.subscribe((next, previous) => {
+			if (
+				(next.searchModeOpen && !previous.searchModeOpen) ||
+				(next.pendingRulingsOpen && !previous.pendingRulingsOpen) ||
+				(next.sourceDrawer.open && !previous.sourceDrawer.open) ||
+				next.activeTab !== previous.activeTab
+			)
+				setPane("canvas");
+		});
+		return () => {
+			unsubscribe();
+			window.removeEventListener(COMPOSER_FOCUS_EVENT, reveal, true);
+		};
+	}, [singlePane, desk]);
+	const selectPane = (next: WorkspacePane) => {
+		flushSync(() => {
+			if (singlePane) setPane(next);
+			const preferences = useUiPreferencesStore.getState();
+			if (window.matchMedia("(max-width: 1140px)").matches && !preferences.sidebarCollapsed) {
+				preferences.toggleSidebarCollapsed();
+			}
+		});
+	};
 	const [deskHeaderHost, setDeskHeaderHost] = useState<HTMLDivElement | null>(null);
 	const bgImage = useThemeStore((s) => s.background.image);
 	const bgDim = useThemeStore((s) => s.background.dim);
@@ -164,18 +209,38 @@ export default function App() {
 				</>
 			)}
 			<div className="relative z-10 flex h-full flex-col">
-				<SessionTabBar deskHeaderRef={desk ? setDeskHeaderHost : undefined} />
-				<div className="wy-workspace relative flex min-h-0 flex-1" data-layout={desk ? "desk" : "chat"}>
+				<SkipLinks desk={desk} canvasOpen={canvasOpen} onSelect={selectPane} />
+				<SessionTabBar deskHeaderRef={desk && !narrow ? setDeskHeaderHost : undefined} />
+				{singlePane && (
+					<fieldset className="wy-pane-switch text-ui-13" aria-label={translate("wenyou.paneSwitcher")}>
+						{(["canvas", "chat"] as const).map((choice) => (
+							<button
+								key={choice}
+								type="button"
+								aria-controls={choice === "canvas" ? "wenyou-canvas" : "main-content"}
+								aria-pressed={pane === choice}
+								onClick={() => selectPane(choice)}
+							>
+								{translate(choice === "canvas" ? "wenyou.canvasPane" : "wenyou.chatPane")}
+							</button>
+						))}
+					</fieldset>
+				)}
+				<div
+					className="wy-workspace relative flex min-h-0 min-w-0 flex-1"
+					data-layout={desk ? "desk" : "chat"}
+				>
 					<Sidebar />
 					{/* 聊天页容器：会话推/出过渡的动画主体（lib/session-page-slide.ts 认 data-session-page 找它，
 					   用 data-session-id 判定「新内容已上屏」）。顶栏与左栏不在此容器内 ⇒ 导航时保持静态 */}
 					<div
 						className="relative flex min-w-0 flex-1 flex-col"
 						data-session-page=""
+						inert={singlePane && pane !== "chat"}
 						data-session-id={activeSessionId ?? ""}
 					>
 						<SessionRail />
-						<main className="relative min-h-0 flex-1">
+						<main id="main-content" tabIndex={-1} className="relative min-h-0 min-w-0 flex-1">
 							{showEmpty ? <EmptyState /> : <MessageList />}
 							<div ref={todoSlotHostRef} style={{ display: "contents" }}>
 								<TodoPanel />
@@ -189,7 +254,10 @@ export default function App() {
 						</main>
 						<DockSlot sessionId={activeSessionId} hideComposer={showEmpty} />
 					</div>
-					<WenyouCanvas headerHost={desk ? deskHeaderHost : null} />
+					<WenyouCanvas
+						headerHost={desk && !narrow ? deskHeaderHost : null}
+						inactive={singlePane && pane !== "canvas"}
+					/>
 				</div>
 			</div>
 			<SettingsDialog />

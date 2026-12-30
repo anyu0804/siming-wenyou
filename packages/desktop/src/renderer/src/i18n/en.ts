@@ -34,6 +34,11 @@ export const en: Messages = {
 		removeAction: "Remove shortcut",
 	},
 	wenyou: {
+		skipCanvas: "Skip to world canvas",
+		skipChat: "Skip to chat",
+		paneSwitcher: "Switch workspace pane",
+		canvasPane: "Canvas",
+		chatPane: "Chat",
 		workbenchLabel: "Campaign Desk",
 		toggleCanvas: "Toggle Wenyou Campaign Canvas",
 		setting: "Setting",
@@ -317,6 +322,7 @@ export const en: Messages = {
 		confirm: "Quit",
 	},
 	tabbar: {
+		label: "Sessions and workbench",
 		newSession: "New session",
 		pickProjectFirst: "Pick a project directory first",
 		untitled: "New session",
@@ -841,6 +847,8 @@ export const en: Messages = {
 		fontSizePresetDefault: "Default",
 		fontSizePresetLarge: "Large",
 		fontSizePresetLarger: "Larger",
+		fontSizePresetExtraLarge: "Extra large",
+		fontSizePresetDouble: "Double (200%)",
 		themeLight: "Light",
 		themeDark: "Dark",
 		themeSystem: "System",

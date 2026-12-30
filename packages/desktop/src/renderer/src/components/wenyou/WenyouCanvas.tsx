@@ -279,12 +279,21 @@ function InitCampaignGuide({
 }
 
 function CanvasHeader({ host, children }: { host: HTMLElement | null; children: ReactNode }) {
-	const header = <header className="wy-head">{children}</header>;
-	return host ? createPortal(header, host) : header;
+	return host ? (
+		createPortal(<div className="wy-head">{children}</div>, host)
+	) : (
+		<header className="wy-head">{children}</header>
+	);
 }
 
 /** 右侧并排可拖拽「文游动态画布」 */
-export function WenyouCanvas({ headerHost = null }: { headerHost?: HTMLElement | null }) {
+export function WenyouCanvas({
+	headerHost = null,
+	inactive = false,
+}: {
+	headerHost?: HTMLElement | null;
+	inactive?: boolean;
+}) {
 	const open = useWenyouCanvasStore((s) => s.open);
 	const maximized = useWenyouCanvasStore((s) => s.maximized);
 	const width = useWenyouCanvasStore((s) => s.width);
@@ -359,6 +368,9 @@ export function WenyouCanvas({ headerHost = null }: { headerHost?: HTMLElement |
 	return (
 		<aside
 			ref={asideRef}
+			id="wenyou-canvas"
+			tabIndex={-1}
+			inert={inactive}
 			data-wenyou-canvas=""
 			className={`wenyou-canvas relative flex min-h-0 flex-col bg-canvas ${resizing ? "is-resizing" : ""}`}
 			style={{ "--wenyou-canvas-width": `${renderWidth}px` } as CSSProperties}
@@ -383,6 +395,11 @@ export function WenyouCanvas({ headerHost = null }: { headerHost?: HTMLElement |
 								type="button"
 								aria-pressed={!searchModeOpen && activeTab === tab.id}
 								aria-label={tab.label}
+								aria-describedby={
+									tab.id === "briefing" && activeTab !== "briefing" && overview.unreportedCount > 0
+										? "wy-unreported"
+										: undefined
+								}
 								title={tab.label}
 								onClick={() => setActiveTab(tab.id)}
 							>
@@ -402,8 +419,13 @@ export function WenyouCanvas({ headerHost = null }: { headerHost?: HTMLElement |
 								<span className="wy-nav-full">{tab.label}</span>
 								<span className="wy-nav-short">{tab.short}</span>
 								{tab.id === "briefing" && activeTab !== "briefing" && overview.unreportedCount > 0 && (
-									<span className="wy-nav-unread text-ui-13 text-ink-dim" title="尚未写入局势书的消息">
-										+{overview.unreportedCount}
+									<span
+										id="wy-unreported"
+										className="wy-nav-unread text-ui-13 text-ink-dim"
+										title="尚未写入局势书的消息"
+									>
+										<span className="sr-only">尚未写入局势书的消息：{overview.unreportedCount}</span>
+										<span aria-hidden="true">+{overview.unreportedCount}</span>
 									</span>
 								)}
 							</button>

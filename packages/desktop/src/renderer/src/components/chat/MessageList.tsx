@@ -1,4 +1,4 @@
-import { buildChatRows, type ChatRow, isAgentWorking } from "@percho/shared";
+import { buildChatRows, type ChatRow, isAgentWorking, type SessionNavigationEntry } from "@percho/shared";
 import {
 	type CSSProperties,
 	type MouseEvent,
@@ -21,6 +21,7 @@ import {
 import { useSessionsStore } from "../../stores/sessions";
 import { selectTranscript, useTranscriptStore } from "../../stores/transcript";
 import { useUiPreferencesStore } from "../../stores/ui-preferences";
+import { sessionTitle } from "../session/session-status";
 import { SessionViewContext } from "../ui/DeferredDetails";
 import { CenterOrb } from "./CenterOrb";
 import { CompactionPauseNote } from "./CompactionPauseNote";
@@ -29,7 +30,7 @@ import { thumbnailService } from "./history-image/history-image-service";
 import { MessageItem } from "./MessageItem";
 import { MessageRail } from "./MessageRail";
 import { MetaGroup } from "./MetaGroup";
-import { type RailNode, railNodes, turnsInView } from "./message-rail";
+import { createTurnRail, type RailNode, turnsInView } from "./message-rail";
 import { RetryNote } from "./RetryNote";
 import { type RowKind, RowPositions } from "./row-positions";
 import { SelectionToolbar } from "./SelectionToolbar";
@@ -79,6 +80,9 @@ const rowShape = (row: ChatRow) => ({ key: row.key, kind: rowKind(row) });
 export function MessageList() {
 	const t = useT();
 	const activeSessionId = useSessionsStore((s) => s.activeSessionId);
+	const session = useSessionsStore((state) =>
+		state.sessions.find((item) => item.sessionId === activeSessionId),
+	);
 	const transcript = useTranscriptStore((s) => selectTranscript(s, activeSessionId));
 	const streaming = transcript.streaming;
 	const historyGeneration = transcript.history?.generation ?? transcript.baselineRevision;
@@ -214,14 +218,15 @@ export function MessageList() {
 			),
 		[currentMessages, streaming, transcript.agentActive, transcript.compacting, sessionId],
 	);
-	const rows = useMemo(() => historyRows.concat(currentRows), [historyRows, currentRows]);
+	const rowKeyAt = (index: number) =>
+		(index < historyRows.length ? historyRows[index] : currentRows[index - historyRows.length])?.key;
 
 	// 索引只属于当前会话和历史来源；切换或换代即释放。
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 会话和来源代次决定索引身份
 	const positions = useMemo(() => new RowPositions(ROW_GAP), [activeSessionId, historyGeneration]);
 	const historyShapes = useMemo(() => historyRows.map(rowShape), [historyRows]);
 	useMemo(
-		() => positions.sync(historyShapes.concat(currentRows.map(rowShape))),
+		() => positions.syncSegments(historyShapes, currentRows.map(rowShape)),
 		[positions, historyShapes, currentRows],
 	);
 
@@ -258,8 +263,14 @@ export function MessageList() {
 	);
 	const topSpacer = positions.offsetOf(start);
 	const bottomSpacer =
-		end > 0 && end < rows.length ? positions.total() - positions.offsetOf(end) + ROW_GAP : 0;
-	const rendered = rows.slice(start, end);
+		end > 0 && end < positions.count ? positions.total() - positions.offsetOf(end) + ROW_GAP : 0;
+	const rendered = historyRows.slice(start, end);
+	if (end > historyRows.length) {
+		const first = Math.max(0, start - historyRows.length);
+		for (let index = first; index < Math.min(currentRows.length, end - historyRows.length); index++) {
+			rendered.push(currentRows[index]!);
+		}
+	}
 	const windowRef = useRef({ start, end });
 	windowRef.current = normalWindow;
 	void layoutTick;
@@ -303,9 +314,7 @@ export function MessageList() {
 		scrollRef,
 		positions,
 		`${uiFontSize}:${codeFontSize}`,
-		rows,
-		start,
-		end,
+		rendered,
 		layoutTick,
 		following,
 		() => {
@@ -374,7 +383,7 @@ export function MessageList() {
 			restoreRowAnchor(contentRef.current, scrollRef.current, anchorRef.current);
 		anchorRef.current = null;
 		scheduleLayout();
-	}, [rows[0]?.key, historyGeneration]);
+	}, [rowKeyAt(0), historyGeneration]);
 
 	const handleScroll = () => {
 		const el = scrollRef.current;
@@ -406,7 +415,7 @@ export function MessageList() {
 	};
 
 	// —— Minimap ——
-	const [navigationEntries, setNavigationEntries] = useState<Parameters<typeof railNodes>[1]>(null);
+	const [navigationEntries, setNavigationEntries] = useState<readonly SessionNavigationEntry[] | null>(null);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 会话/历史代次变化才重取全历史索引
 	useEffect(() => {
 		setNavigationEntries(null);
@@ -419,7 +428,11 @@ export function MessageList() {
 			live = false;
 		};
 	}, [activeSessionId, historyGeneration]);
-	const nodes = useMemo(() => railNodes(rows, navigationEntries), [rows, navigationEntries]);
+	const turnRail = useMemo(
+		() => createTurnRail(historyRows, navigationEntries),
+		[historyRows, navigationEntries],
+	);
+	const nodes = useMemo(() => turnRail(currentRows), [turnRail, currentRows]);
 	const [railTick, setRailTick] = useState(0);
 	void railTick;
 	const viewTop = Math.max(0, viewportRef.current.top);
@@ -524,7 +537,7 @@ export function MessageList() {
 			queue();
 		};
 		if (node.index >= 0) {
-			const key = rows[node.index]?.key;
+			const key = rowKeyAt(node.index);
 			if (key) start(key);
 			else finish();
 			return;
@@ -563,8 +576,8 @@ export function MessageList() {
 		return () => document.removeEventListener("keydown", onReadingKey);
 	}, [cancelIntent]);
 
-	const railKeys = useRef({ nodes, inView, jump: jumpToNode });
-	railKeys.current = { nodes, inView, jump: jumpToNode };
+	const railKeys = useRef({ nodes, inView, jump: jumpToNode, rowKeyAt });
+	railKeys.current = { nodes, inView, jump: jumpToNode, rowKeyAt };
 	useEffect(() => {
 		const onKey = (event: KeyboardEvent) => {
 			if (event.defaultPrevented || !event.altKey || event.shiftKey || event.ctrlKey || event.metaKey) return;
@@ -573,7 +586,7 @@ export function MessageList() {
 			if (target instanceof HTMLElement && target.isContentEditable && target.textContent) return;
 			if ((target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement) && target.value)
 				return;
-			const { nodes: list, inView: view, jump } = railKeys.current;
+			const { nodes: list, inView: view, jump, rowKeyAt } = railKeys.current;
 			if (list.length === 0) return;
 			const current = view?.from ?? list.length - 1;
 			let next = current;
@@ -581,7 +594,7 @@ export function MessageList() {
 			else {
 				const scroller = scrollRef.current;
 				const start = list[current];
-				const key = start && start.index >= 0 ? rows[start.index]?.key : undefined;
+				const key = start && start.index >= 0 ? rowKeyAt(start.index) : undefined;
 				const node = key
 					? contentRef.current?.querySelector(`:scope > [data-chat-row-key="${CSS.escape(key)}"]`)
 							?.firstElementChild
@@ -602,7 +615,7 @@ export function MessageList() {
 		};
 		document.addEventListener("keydown", onKey);
 		return () => document.removeEventListener("keydown", onKey);
-	}, [positions, rowTop, rows]);
+	}, [positions, rowTop]);
 
 	const renderRow = (row: ChatRow): ReactNode => {
 		if (row.kind === "turnDiff") {
@@ -637,6 +650,9 @@ export function MessageList() {
 	return (
 		<SessionViewContext.Provider value={activeSessionId}>
 			<div className="relative h-full">
+				<h1 className="sr-only">
+					{session ? sessionTitle(session, t("tabbar.untitled"), t("projects.daily")) : t("tabbar.untitled")}
+				</h1>
 				{centerOrbEnabled && <CenterOrb visible={shownWorking} />}
 				<div
 					ref={attachScroller}

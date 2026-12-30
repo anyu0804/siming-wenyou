@@ -11,7 +11,7 @@ export async function workspaceKey(cwd: string): Promise<string> {
 	return normalize(await realpath(resolve(cwd)).catch(() => resolve(cwd)));
 }
 
-interface FileVersion {
+export interface FileVersion {
 	fingerprint: string;
 	size: number;
 	mtimeMs: number;
@@ -35,7 +35,7 @@ async function sample(path: string, size: number): Promise<string> {
 	}
 }
 
-async function version(path: string, sampled: boolean, maxBytes: number): Promise<FileVersion> {
+export async function fileVersion(path: string, sampled = true, maxBytes = Infinity): Promise<FileVersion> {
 	const info = await stat(path, { bigint: true });
 	const size = Number(info.size);
 	if (!info.isFile() || size > maxBytes) throw new Error("不是可读取的常规文件或文件过大");
@@ -47,9 +47,9 @@ async function version(path: string, sampled: boolean, maxBytes: number): Promis
 	};
 }
 
-export async function fileFingerprint(path: string): Promise<string> {
+export async function fileFingerprint(path: string, sampled = true): Promise<string> {
 	try {
-		return (await version(path, true, Infinity)).fingerprint;
+		return (await fileVersion(path, sampled)).fingerprint;
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return "missing";
 		throw error;
@@ -91,16 +91,38 @@ export class ParsedFileCache<T> {
 		}
 	}
 
+	private charge(slot: Entry<T>, value: T, size: number) {
+		slot.cost = (this.estimate?.(value) ?? size * 4) + 256;
+		this.bytes += slot.cost;
+		for (const [oldest, entry] of this.entries) {
+			if (this.entries.size <= this.capacity && this.bytes <= this.byteBudget) break;
+			if (entry.cost) this.drop(oldest);
+		}
+	}
+
+	publish(realPath: string, info: FileVersion, value: T): void {
+		const key = normalize(realPath);
+		this.drop(key);
+		const slot = { ...info, variant: "", cost: 0, value: Promise.resolve(value) };
+		this.entries.set(key, slot);
+		this.charge(slot, value, info.size);
+	}
+
 	async read(
 		path: string,
-		parse: (raw: string, info: FileVersion) => T,
-		options: { maxBytes?: number; variant?: string; realPath?: boolean } = {},
+		parse: (raw: string, info: FileVersion) => T | Promise<T>,
+		options: {
+			maxBytes?: number;
+			variant?: string;
+			realPath?: boolean;
+			readRaw?: (target: string, info: FileVersion) => Promise<string>;
+		} = {},
 		attempt = 0,
 	): Promise<T> {
 		const target = options.realPath ? path : await realpath(path);
 		const key = normalize(target);
 		const variant = options.variant ?? "";
-		const probe = () => version(target, this.sampled, options.maxBytes ?? Infinity);
+		const probe = () => fileVersion(target, this.sampled, options.maxBytes);
 		for (; attempt < 5; attempt++) {
 			const observed = this.entries.get(key);
 			let info: FileVersion;
@@ -120,19 +142,14 @@ export class ParsedFileCache<T> {
 			if (observed !== current) continue;
 			this.drop(key);
 			const load = async (): Promise<T> => {
-				const raw = await readFile(target, "utf8");
+				const raw = await (options.readRaw?.(target, info) ?? readFile(target, "utf8"));
+				const value = await parse(raw, info);
 				if ((await probe()).fingerprint !== info.fingerprint || this.entries.get(key) !== slot) {
 					// A rename during read must not put old bytes under the new version.
 					if (this.entries.get(key) === slot) this.drop(key);
 					return this.read(path, parse, options, attempt + 1);
 				}
-				const value = parse(raw, info);
-				slot.cost = (this.estimate?.(value) ?? info.size * 4) + 256;
-				this.bytes += slot.cost;
-				for (const [oldest, entry] of this.entries) {
-					if (this.entries.size <= this.capacity && this.bytes <= this.byteBudget) break;
-					if (entry.cost) this.drop(oldest);
-				}
+				this.charge(slot, value, info.size);
 				return value;
 			};
 			const slot: Entry<T> = { ...info, variant, cost: 0, value: load() };

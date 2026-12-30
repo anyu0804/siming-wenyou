@@ -116,6 +116,7 @@ export class WenyouService {
 	private readonly withWorkspaceLock = serializeWorkspace;
 	private readonly digests: DigestService;
 	private readonly exposedPullWindows = new Map<string, Set<string>>();
+	private readonly searches = new Map<string, AbortController>();
 
 	constructor(
 		private readonly emitCanvasEvent?: (event: WenyouCanvasEvent) => void,
@@ -321,7 +322,20 @@ export class WenyouService {
 			listSessions?: (cwd: string) => Promise<SessionInfo[]>;
 		},
 	): Promise<WenyouGlobalSearchResult> {
-		return searchWenyouWorld(cwd, options);
+		const key = normalizeWorkspaceKey(cwd);
+		this.searches.get(key)?.abort();
+		const controller = new AbortController();
+		this.searches.set(key, controller);
+		try {
+			const result = await searchWenyouWorld(cwd, { ...options, signal: controller.signal });
+			controller.signal.throwIfAborted();
+			return result;
+		} catch (error) {
+			if (!controller.signal.aborted) throw error;
+			return { query: options.query, scope: options.scope ?? "all", totalMatched: 0, hits: [] };
+		} finally {
+			if (this.searches.get(key) === controller) this.searches.delete(key);
+		}
 	}
 
 	async readLightweightStatusLine(cwd: string): Promise<string | null> {

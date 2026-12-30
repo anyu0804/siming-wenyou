@@ -55,7 +55,7 @@ interface WorldEntry {
  */
 export function createLanWenyouProvider(options: LanWenyouProviderOptions): LanWenyouProvider {
 	const worlds = new Map<string, WorldEntry>();
-	let indexedAt = 0;
+	let indexedAt: number | undefined;
 
 	async function refreshIndex(): Promise<void> {
 		const candidates = await collectCandidateCwds(options);
@@ -75,7 +75,7 @@ export function createLanWenyouProvider(options: LanWenyouProviderOptions): LanW
 	}
 
 	async function ensureIndexed(force = false): Promise<void> {
-		if (!force && worlds.size > 0 && Date.now() - indexedAt < 30_000) return;
+		if (!force && indexedAt !== undefined && Date.now() - indexedAt < 30_000) return;
 		await refreshIndex();
 	}
 
@@ -88,30 +88,18 @@ export function createLanWenyouProvider(options: LanWenyouProviderOptions): LanW
 		return worlds.get(worldKey) ?? null;
 	}
 
-	async function listWorlds(): Promise<LanWenyouWorldBrief[]> {
-		await ensureIndexed(true);
-		const keys = [...worlds.keys()].slice(0, MAX_WORLDS);
-		const briefs = await Promise.all(
-			keys.map(async (worldKey): Promise<LanWenyouWorldBrief | null> => {
-				const entry = worlds.get(worldKey);
-				if (!entry) return null;
-				const overview = await safeOverview(options, entry);
-				if (!overview) return null;
-				const pendingRulings = await buildPendingRulings(options, entry, overview);
-				return {
-					worldKey,
-					cwd: scrubText(basename(entry.cwd), entry),
-					worldTitle: overview.worldTitle,
-					...(overview.currentEra ? { currentEra: overview.currentEra } : {}),
-					unreportedCount: overview.unreportedCount,
-					pendingRulingCount: pendingRulings.filter((item) => item.status === "pending").length,
-					briefingCount: overview.briefings.length,
-					policyCount: overview.policies.length,
-					mapCount: overview.maps.length,
-				};
+	async function listWorlds(refresh = false): Promise<LanWenyouWorldBrief[]> {
+		await ensureIndexed(refresh);
+		const entries = [...worlds.entries()].slice(0, MAX_WORLDS);
+		return Promise.all(
+			entries.map(async ([worldKey, entry]) => {
+				const manifest = await options.backend.wenyou.readManifest(entry.cwd).catch(() => null);
+				const cwd = basename(entry.cwd);
+				const worldTitle = typeof manifest?.title === "string" && manifest.title ? manifest.title : cwd;
+				const currentEra = typeof manifest?.currentEra === "string" ? manifest.currentEra : undefined;
+				return scrubBrief({ worldKey, cwd, worldTitle, ...(currentEra ? { currentEra } : {}) }, entry);
 			}),
 		);
-		return briefs.filter((brief): brief is LanWenyouWorldBrief => brief !== null).map(scrubBrief);
 	}
 
 	async function getOverview(worldKey: string): Promise<LanWenyouOverview | null> {
@@ -370,7 +358,9 @@ async function buildPendingRulings(
 				detail: typeof item.detail === "string" ? item.detail : "",
 				...(typeof item.faction === "string" ? { faction: item.faction } : {}),
 				...(typeof item.turnLabel === "string" ? { turnLabel: item.turnLabel } : {}),
-				sourceRefs: Array.isArray(item.sourceRefs) ? item.sourceRefs.filter((ref) => typeof ref === "string") : [],
+				sourceRefs: Array.isArray(item.sourceRefs)
+					? item.sourceRefs.filter((ref) => typeof ref === "string")
+					: [],
 				createdAt: typeof item.createdAt === "string" ? item.createdAt : new Date(0).toISOString(),
 				status: item.status === "resolved" || item.status === "dismissed" ? item.status : "pending",
 				...(typeof item.resolutionNote === "string" ? { resolutionNote: item.resolutionNote } : {}),
@@ -506,8 +496,7 @@ function scrubText(text: string, entry: WorldEntry): string {
 	return out;
 }
 
-function scrubBrief(brief: LanWenyouWorldBrief): LanWenyouWorldBrief {
-	const entry: WorldEntry = { cwd: "", realCwd: "" };
+function scrubBrief(brief: LanWenyouWorldBrief, entry: WorldEntry): LanWenyouWorldBrief {
 	return {
 		...brief,
 		cwd: scrubText(brief.cwd, entry),

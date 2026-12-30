@@ -42,9 +42,11 @@ beforeEach(() => {
  * token 那侧（`calc(px * var(...))`）由 `styles/typography.test.ts` 守着。
  */
 describe("档位定义", () => {
-	it("两行档位各自 4 档，且都在 clamp 上下界内（面板上每档都可选，不会被夹）", () => {
-		expect(UI_FONT_SIZE_PRESETS).toHaveLength(4);
-		expect(CODE_FONT_SIZE_PRESETS).toHaveLength(4);
+	it("两行档位各自 6 档（含 200% 档），且都在 clamp 上下界内（面板上每档都可选，不会被夹）", () => {
+		expect(UI_FONT_SIZE_PRESETS).toHaveLength(6);
+		expect(CODE_FONT_SIZE_PRESETS).toHaveLength(6);
+		expect(UI_FONT_SIZE_PRESETS.at(-1)).toBe(UI_FONT_SIZE_BASE * 2);
+		expect(CODE_FONT_SIZE_PRESETS.at(-1)).toBe(CODE_FONT_SIZE_BASE * 2);
 		for (const px of UI_FONT_SIZE_PRESETS) {
 			expect(px).toBeGreaterThanOrEqual(UI_FONT_SIZE_MIN);
 			expect(px).toBeLessThanOrEqual(UI_FONT_SIZE_MAX);
@@ -127,8 +129,10 @@ describe("monaco 代码块度量（spec D4.4）", () => {
 		expect(monacoLineHeightFor(12, "darwin")).toBe(18);
 	});
 
-	it("四档取整：darwin 11 / 12 / 13 / 15px（11.5→11 走 round）", () => {
-		expect(CODE_FONT_SIZE_PRESETS.map((px) => monacoFontSizeFor(px, "darwin"))).toEqual([11, 12, 13, 15]);
+	it("六档取整：darwin 11 / 12 / 13 / 15 / 19 / 24px（含 200% 档）", () => {
+		expect(CODE_FONT_SIZE_PRESETS.map((px) => monacoFontSizeFor(px, "darwin"))).toEqual([
+			11, 12, 13, 15, 19, 24,
+		]);
 	});
 
 	it("行高按平台黄金比：darwin 1.5 / 其他 1.35，且不低于 monaco 的下限 8", () => {
@@ -139,11 +143,13 @@ describe("monaco 代码块度量（spec D4.4）", () => {
 	});
 
 	it("非 darwin 档位按 14 基准换算（切换平台不会退回默认字号）", () => {
-		expect(CODE_FONT_SIZE_PRESETS.map((px) => monacoFontSizeFor(px, "linux"))).toEqual([12, 14, 16, 18]);
+		expect(CODE_FONT_SIZE_PRESETS.map((px) => monacoFontSizeFor(px, "linux"))).toEqual([
+			12, 14, 16, 18, 22, 28,
+		]);
 	});
 
 	it("脏档位走同一套 clamp（不会算出离谱字号）", () => {
 		expect(monacoFontSizeFor(Number.NaN, "darwin")).toBe(12);
-		expect(monacoFontSizeFor(999, "darwin")).toBe(Math.round((12 * 20) / 12.5));
+		expect(monacoFontSizeFor(999, "darwin")).toBe(Math.round((12 * CODE_FONT_SIZE_MAX) / 12.5));
 	});
 });

@@ -1,5 +1,6 @@
 import { mkdir, mkdtemp, readFile, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { WENYOU_ACTIVE_SANDBOX_FILE } from "@percho/shared";
 import { afterEach, expect, it, vi } from "vitest";
 import { buildBurgGrid } from "../src/wenyou/burg-grid";
@@ -23,18 +24,45 @@ import * as vault from "../src/wenyou/vault-paths";
 const io = vi.hoisted(() => ({
 	afterRead: undefined as undefined | (() => Promise<void>),
 	cursorWrites: 0,
+	exportReads: 0,
+	sessionReads: 0,
+	sessionOpens: 0,
+	yields: 0,
+	archiveRewrites: 0,
+	appended: [] as string[],
 }));
 const reads = vi.hoisted(() => ({ evidence: 0, briefing: 0, cursors: 0, map: 0 }));
+vi.mock("node:timers/promises", async (importOriginal) => {
+	const timers = await importOriginal<typeof import("node:timers/promises")>();
+	return {
+		...timers,
+		setImmediate: (...args: Parameters<typeof timers.setImmediate>) => {
+			io.yields++;
+			return timers.setImmediate(...args);
+		},
+	};
+});
 vi.mock("node:fs/promises", async (importOriginal) => {
 	const fs = await importOriginal<typeof import("node:fs/promises")>();
 	return {
 		...fs,
+		open: async (...args: Parameters<typeof fs.open>) => {
+			if (String(args[0]).includes("session-fixture-")) io.sessionOpens++;
+			return fs.open(...args);
+		},
+		appendFile: async (...args: Parameters<typeof fs.appendFile>) => {
+			if (String(args[0]).endsWith("evidence.jsonl")) io.appended.push(String(args[1]));
+			await fs.appendFile(...args);
+		},
 		rename: async (...args: Parameters<typeof fs.rename>) => {
+			if (String(args[1]).endsWith("evidence.jsonl")) io.archiveRewrites++;
 			if (String(args[1]).endsWith("cursors.json")) io.cursorWrites++;
 			await fs.rename(...args);
 		},
 		readFile: async (...args: Parameters<typeof fs.readFile>) => {
 			const file = String(args[0]);
+			if (file.includes("00-群聊收集")) io.exportReads++;
+			if (file.includes("session-fixture-")) io.sessionReads++;
 			if (file.endsWith("evidence.jsonl")) reads.evidence++;
 			if (file.endsWith("cursors.json")) reads.cursors++;
 			if (file.endsWith("briefing.json")) reads.briefing++;
@@ -76,6 +104,184 @@ function record(i: number) {
 		lineIndex: i,
 	};
 }
+
+function sessionLine(text: string, timestamp: number) {
+	return JSON.stringify({
+		type: "message",
+		message: { role: "user", content: [{ type: "text", text }], timestamp },
+	});
+}
+
+it("reuses 50 actual JSONL sessions, yields on cold parse and invalidates only one edit", async () => {
+	const cwd = await workspace();
+	const service = new WenyouService();
+	const dir = join(cwd, "sessions");
+	await mkdir(dir);
+	const manager = SessionManager.create(cwd, dir);
+	vi.spyOn(SessionManager, "create").mockReturnValue(manager);
+	const epoch = Date.UTC(2026, 0, 1);
+	const paths = Array.from({ length: 50 }, (_, index) => join(dir, `session-fixture-${index}.jsonl`));
+	await Promise.all(
+		paths.map((path, index) => {
+			const time = epoch + index * 100_000;
+			const lines = [
+				JSON.stringify({ type: "session", version: 3, cwd, id: `case-${index}`, timestamp: new Date(time) }),
+				JSON.stringify({ type: "session_info", name: `议事记录 ${index}` }),
+				...Array.from({ length: 400 }, (_, row) =>
+					sessionLine(row ? `北港第 ${row} 批抵达` : "Cargo", time + row),
+				),
+			];
+			return writeFile(path, lines.join("\n"));
+		}),
+	);
+	const search = (query: string) => service.globalSearch(cwd, { scope: "sessions", query });
+	const initial = io.sessionReads;
+	const yieldsBefore = io.yields;
+	let last = performance.now();
+	let maxLag = 0;
+	const timer = setInterval(() => {
+		const now = performance.now();
+		maxLag = Math.max(maxLag, now - last);
+		last = now;
+	}, 2);
+	const cold = await search("cargo 北港").finally(() => clearInterval(timer));
+	expect(cold.totalMatched).toBe(50);
+	expect(io.yields - yieldsBefore).toBeGreaterThanOrEqual(50);
+	expect(cold.hits.map((hit) => hit.sessionId)).toEqual(paths.map((_, index) => `case-${49 - index}`));
+	expect(io.sessionReads - initial).toBe(50);
+	const parse = vi.spyOn(JSON, "parse");
+	const start = performance.now();
+	const warm = await search("北港 399");
+	const elapsed = performance.now() - start;
+	const parsedLines = parse.mock.calls.filter(([raw]) => raw.includes('"type":"message"'));
+	parse.mockRestore();
+	expect(warm.totalMatched).toBe(50);
+	expect(parsedLines).toHaveLength(0);
+	expect(io.sessionReads - initial).toBe(50);
+	console.log(`50 sessions warm=${elapsed.toFixed(2)}ms cold max interval=${maxLag.toFixed(2)}ms`);
+	await writeFile(paths[0]!, `\n${sessionLine("专属更新", epoch + 9_000_000)}`, { flag: "a" });
+	expect((await search("专属更新")).hits.map((hit) => hit.sessionId)).toEqual(["case-0"]);
+	expect(io.sessionReads - initial).toBe(51);
+}, 30_000);
+
+it("bounds oversized session tails and supersedes only older searches in the same workspace", async () => {
+	const cwd = await workspace();
+	const service = new WenyouService();
+	const path = join(cwd, "session-fixture-large.jsonl");
+	const modified = new Date();
+	const sessions = [
+		{
+			path,
+			id: "large",
+			cwd,
+			created: modified,
+			modified,
+			messageCount: 2,
+			firstMessage: "",
+			allMessagesText: "",
+		},
+	];
+	await writeFile(
+		path,
+		[sessionLine("旧记录", 1), " ".repeat(8 * 1024 * 1024), sessionLine("尾部", 2)].join("\n"),
+	);
+	const initial = io.sessionOpens;
+	const readsBefore = io.sessionReads;
+	let release!: () => void;
+	const wait = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const stale = service.globalSearch(cwd, {
+		query: "尾部",
+		scope: "sessions",
+		listSessions: async () => {
+			await wait;
+			return sessions;
+		},
+	});
+	await service.globalSearch(cwd, { query: "最新", scope: "sessions", listSessions: async () => [] });
+	release();
+	expect((await stale).hits).toEqual([]);
+	expect(io.sessionOpens).toBe(initial);
+	const search = (query: string) =>
+		service.globalSearch(cwd, { query, scope: "sessions", listSessions: async () => sessions });
+	expect((await search("尾部")).totalMatched).toBe(1);
+	expect((await search("旧记录")).totalMatched).toBe(0);
+	expect(io.sessionOpens - initial).toBe(1);
+	expect(io.sessionReads).toBe(readsBefore);
+});
+
+it("skips ten unchanged exports and appends one line without a rewrite or cold snapshot", async () => {
+	const cwd = await workspace();
+	const paths = Array.from({ length: 10 }, (_, index) => join(cwd, "00-群聊收集", `batch-${index}.json`));
+	for (const [index, path] of paths.entries()) {
+		await writeFile(
+			path,
+			JSON.stringify(Array.from({ length: 5000 }, (_, row) => record(5000 * index + row))),
+		);
+	}
+	const pull = () => pullQqGroupsIncremental(cwd, undefined, false);
+	const first = await pull();
+	expect(first.newlyIngested).toBe(50_000);
+	const before = await evidenceSnapshot(cwd);
+	const exportsBefore = io.exportReads;
+	const rewrites = io.archiveRewrites;
+	const archiveReads = reads.evidence;
+	const appends = io.appended.length;
+	const start = performance.now();
+	const unchanged = await pull();
+	const idleMs = performance.now() - start;
+	expect(unchanged.cursors).toEqual(first.cursors);
+	expect(unchanged.skippedDuplicates).toBe(50_000);
+	expect(io.exportReads).toBe(exportsBefore);
+	const appendStart = performance.now();
+	await ingestExternalMessages(cwd, [record(50_000)]);
+	const after = await evidenceSnapshot(cwd);
+	console.log(
+		`50k idle=${idleMs.toFixed(2)}ms append+read=${(performance.now() - appendStart).toFixed(2)}ms`,
+	);
+	expect(before.records).toHaveLength(50_000);
+	expect(before.byGroup.get("group-0")).toHaveLength(12_500);
+	expect(after.bySourceId.get("msg-50000")).toBe(after.byGroup.get("group-0")?.at(-1));
+	expect(after.groupPosition[50_000]).toBe(12_500);
+	expect(Object.isFrozen(after.records[50_000])).toBe(true);
+	await writeFile(paths[0]!, JSON.stringify([record(0), record(50_001)]));
+	const changed = await pull();
+	expect(changed.totalEvidenceCount).toBe(50_002);
+	expect((await evidenceSnapshot(cwd)).records.at(-1)?.sourceId).toBe("msg-50001");
+	expect(io.exportReads - exportsBefore).toBe(1);
+	expect(io.archiveRewrites).toBe(rewrites);
+	expect(io.appended.slice(appends).map((line) => JSON.parse(line).sourceId)).toEqual([
+		"msg-50000",
+		"msg-50001",
+	]);
+	expect(reads.evidence).toBe(archiveReads);
+}, 60_000);
+
+it("does not advance partial multi-group marks and rescans on archive replacement or deletion", async () => {
+	const cwd = await workspace();
+	const file = evidenceJsonlPath(cwd);
+	const source = join(cwd, "00-群聊收集", "groups.jsonl");
+	await writeFile(source, [record(0), record(1)].map((row) => JSON.stringify(row)).join("\n"));
+	expect((await pullQqGroupsIncremental(cwd, "group-0")).totalEvidenceCount).toBe(1);
+	expect((await pullQqGroupsIncremental(cwd)).newlyIngested).toBe(1);
+	const initial = io.exportReads;
+	const filtered = await pullQqGroupsIncremental(cwd, "group-1");
+	expect(filtered.skippedDuplicates).toBe(1);
+	expect(filtered.unreportedMessages.map((item) => item.sourceId)).toEqual(["msg-1"]);
+	expect(io.exportReads).toBe(initial);
+	await writeFile(file, JSON.stringify(record(0)));
+	expect((await pullQqGroupsIncremental(cwd)).newlyIngested).toBe(1);
+	expect(
+		(await readFile(file, "utf8"))
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line).sourceId),
+	).toEqual(["msg-0", "msg-1"]);
+	await rm(file);
+	expect((await pullQqGroupsIncremental(cwd)).newlyIngested).toBe(2);
+	expect(io.exportReads - initial).toBe(2);
+});
 
 it("20,000 records + 150 documents reuse the same full parses across APIs", async () => {
 	const cwd = await workspace();

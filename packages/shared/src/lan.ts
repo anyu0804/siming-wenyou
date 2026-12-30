@@ -174,11 +174,11 @@ export interface LanWenyouWorldBrief {
 	cwd: string;
 	worldTitle: string;
 	currentEra?: string;
-	unreportedCount: number;
-	pendingRulingCount: number;
-	briefingCount: number;
-	policyCount: number;
-	mapCount: number;
+	unreportedCount?: number;
+	pendingRulingCount?: number;
+	briefingCount?: number;
+	policyCount?: number;
+	mapCount?: number;
 }
 
 /** 待裁定事项（由局势书 pending_roll/blocked/未定案草案或 pending-rulings.json 聚合）。 */
@@ -241,7 +241,14 @@ export interface LanWenyouOverview {
 		content: string;
 	}>;
 	canonDocs: Array<{ relPath: string; title: string; kind: "setting" | "chronicle"; excerpt?: string }>;
-	maps: Array<{ id: string; name: string; relPath: string; yearLabel?: string; theater?: string; mobileUrl: string }>;
+	maps: Array<{
+		id: string;
+		name: string;
+		relPath: string;
+		yearLabel?: string;
+		theater?: string;
+		mobileUrl: string;
+	}>;
 	/** 结构化世界真相源（clock 已过滤 visibility=secret 的暗线，避免敏感暗线外泄）。 */
 	worldState?: {
 		currentEra: string;

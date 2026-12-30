@@ -373,11 +373,11 @@ describe("字号档位（uiFontSize / codeFontSize）", () => {
 
 	it("越界夹到上下界（手改 json 也不会把界面搞坏）", async () => {
 		writeFileSync(file(), JSON.stringify({ uiFontSize: 99, codeFontSize: 1 }));
-		expect((await loadUiState())?.uiFontSize).toBe(19);
+		expect((await loadUiState())?.uiFontSize).toBe(26);
 		expect((await loadUiState())?.codeFontSize).toBe(9);
 		writeFileSync(file(), JSON.stringify({ uiFontSize: 0, codeFontSize: 100 }));
 		expect((await loadUiState())?.uiFontSize).toBe(11);
-		expect((await loadUiState())?.codeFontSize).toBe(20);
+		expect((await loadUiState())?.codeFontSize).toBe(25);
 	});
 
 	it("保存补丁能写回并读回（重启后保持）", async () => {

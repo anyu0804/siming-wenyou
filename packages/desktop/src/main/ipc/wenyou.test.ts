@@ -3,8 +3,8 @@
 import { mkdir, mkdtemp, readFile, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildPolicyDocx, pullQqGroupsIncremental, type PiBackend } from "@percho/backend";
 import { inflateRawSync } from "node:zlib";
+import { buildPolicyDocx, type PiBackend, pullQqGroupsIncremental } from "@percho/backend";
 import type { PiApi } from "@percho/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -60,23 +60,23 @@ afterEach(async () => {
 
 describe("本机私聊预览", () => {
 	it("拒绝非本机窗口和子框架，取消不会读取，只放行用户本次确认的范围", async () => {
-		const previewPrivate = vi.fn().mockResolvedValue({messages:[],truncated:false});
-		registerWenyouIpc({wenyou:{ntqq:{previewPrivate}}} as unknown as PiBackend);
+		const previewPrivate = vi.fn().mockResolvedValue({ messages: [], truncated: false });
+		registerWenyouIpc({ wenyou: { ntqq: { previewPrivate } } } as unknown as PiBackend);
 		const { wenyouNtqqPreviewPrivate: call } = electronMocks.registerInvokeHandlers.mock.lastCall![1];
 		const end = Math.floor(Date.now() / 1000);
-		const args = {peer:"10001",start:end-3600,end};
+		const args = { peer: "10001", start: end - 3600, end };
 		const mainFrame = {};
-		const sender = {mainFrame,isDestroyed:()=>false};
+		const sender = { mainFrame, isDestroyed: () => false };
 		await expect(call(args)).rejects.toThrow("本机");
-		await expect(call(args,{sender,senderFrame:{}})).rejects.toThrow("本机");
-		const event = {sender,senderFrame:mainFrame};
+		await expect(call(args, { sender, senderFrame: {} })).rejects.toThrow("本机");
+		const event = { sender, senderFrame: mainFrame };
 		expect(previewPrivate).not.toHaveBeenCalled();
-		electronMocks.fromWebContents.mockReturnValue({isFocused:()=>true});
-		electronMocks.showMessageBox.mockResolvedValueOnce({response:0});
-		await expect(call(args,event)).resolves.toBeNull();
+		electronMocks.fromWebContents.mockReturnValue({ isFocused: () => true });
+		electronMocks.showMessageBox.mockResolvedValueOnce({ response: 0 });
+		await expect(call(args, event)).resolves.toBeNull();
 		expect(previewPrivate).not.toHaveBeenCalled();
-		electronMocks.showMessageBox.mockResolvedValueOnce({response:1});
-		await expect(call(args,event)).resolves.toEqual({messages:[],truncated:false});
+		electronMocks.showMessageBox.mockResolvedValueOnce({ response: 1 });
+		await expect(call(args, event)).resolves.toEqual({ messages: [], truncated: false });
 		expect(previewPrivate).toHaveBeenCalledExactlyOnceWith(args);
 	});
 });
@@ -142,16 +142,23 @@ describe("main/ipc/wenyou chat export", () => {
 		electronMocks.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [source] });
 		registerWenyouIpc({} as PiBackend);
 		const handlers = electronMocks.registerInvokeHandlers.mock.lastCall![1] as Pick<
-			PiApi, "wenyouPickChatExport" | "wenyouCreateWorldDir" | "wenyouStageChatExport"
+			PiApi,
+			"wenyouPickChatExport" | "wenyouCreateWorldDir" | "wenyouStageChatExport"
 		>;
 		const selection = await handlers.wenyouPickChatExport();
 		expect(selection?.name).toBe("示例主群.json");
 		expect(selection?.preview).toContain(record.text);
-		expect(selection?.messages).toEqual([expect.objectContaining({ sender: record.sender, text: record.text })]);
+		expect(selection?.messages).toEqual([
+			expect.objectContaining({ sender: record.sender, text: record.text }),
+		]);
 		expect(selection).not.toHaveProperty("path");
 		const id = selection!.id;
 		await expect(handlers.wenyouStageChatExport({ cwd: parentDir, id })).rejects.toThrow("重新选择");
-		const { cwd } = await handlers.wenyouCreateWorldDir({ parentDir, worldTitle: "测试世界", chatExportId: id });
+		const { cwd } = await handlers.wenyouCreateWorldDir({
+			parentDir,
+			worldTitle: "测试世界",
+			chatExportId: id,
+		});
 		const inbox = join(cwd, "00-群聊收集");
 		await mkdir(inbox);
 		await mkdir(join(cwd, ".wenyou"));
@@ -170,27 +177,42 @@ describe("main/ipc/wenyou chat export", () => {
 		const names = ["100000101.json", "100000102.json"];
 		const sources = names.map((name) => join(parentDir, name));
 		for (const [i, path] of sources.entries()) {
-			await writeFile(path, JSON.stringify({ groupId: names[i]!.slice(0, -5), messages: [
-				{ sender: "GM", timestamp: "2024-01-01 10:00:00", text: "Example ruling " + i },
-			] }));
+			await writeFile(
+				path,
+				JSON.stringify({
+					groupId: names[i]!.slice(0, -5),
+					messages: [{ sender: "GM", timestamp: "2024-01-01 10:00:00", text: "Example ruling " + i }],
+				}),
+			);
 		}
 		electronMocks.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: sources });
 		registerWenyouIpc({} as PiBackend);
 		const handlers = electronMocks.registerInvokeHandlers.mock.lastCall![1] as Pick<
-			PiApi, "wenyouPickChatExport" | "wenyouCreateWorldDir" | "wenyouStageChatExport"
+			PiApi,
+			"wenyouPickChatExport" | "wenyouCreateWorldDir" | "wenyouStageChatExport"
 		>;
 		const picked = (await handlers.wenyouPickChatExport())!;
-		expect(electronMocks.showOpenDialog).toHaveBeenCalledWith(expect.objectContaining({ properties: ["openFile", "multiSelections"] }));
+		expect(electronMocks.showOpenDialog).toHaveBeenCalledWith(
+			expect.objectContaining({ properties: ["openFile", "multiSelections"] }),
+		);
 		expect(picked.preview).toContain(names[0]);
 		expect(picked.preview).toContain(names[1]);
-		const { cwd } = await handlers.wenyouCreateWorldDir({ parentDir, worldTitle: "Batch", chatExportId: picked.id });
+		const { cwd } = await handlers.wenyouCreateWorldDir({
+			parentDir,
+			worldTitle: "Batch",
+			chatExportId: picked.id,
+		});
 		const inbox = join(cwd, "00-群聊收集");
 		await mkdir(inbox);
 		await writeFile(sources[1]!, (await readFile(sources[1]!, "utf8")) + "\n");
 		await expect(handlers.wenyouStageChatExport({ cwd, id: picked.id })).rejects.toThrow("预览后发生变化");
 		await expect(readFile(join(inbox, names[0]!), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
 		const retry = (await handlers.wenyouPickChatExport())!;
-		const second = await handlers.wenyouCreateWorldDir({ parentDir, worldTitle: "Batch retry", chatExportId: retry.id });
+		const second = await handlers.wenyouCreateWorldDir({
+			parentDir,
+			worldTitle: "Batch retry",
+			chatExportId: retry.id,
+		});
 		await mkdir(join(second.cwd, "00-群聊收集"));
 		await handlers.wenyouStageChatExport({ cwd: second.cwd, id: retry.id });
 		const result = await pullQqGroupsIncremental(second.cwd);
@@ -206,7 +228,8 @@ describe("main/ipc/wenyou chat export", () => {
 		await writeFile(files[1]!, 'bad line\n{"sender":"甲","text":"发言"}');
 		registerWenyouIpc({} as PiBackend);
 		const { wenyouPickChatExport: pick } = electronMocks.registerInvokeHandlers.mock.lastCall![1] as Pick<
-			PiApi, "wenyouPickChatExport"
+			PiApi,
+			"wenyouPickChatExport"
 		>;
 		const sample = await pick({ files });
 		expect(electronMocks.showOpenDialog).not.toHaveBeenCalled();
@@ -238,10 +261,15 @@ describe("main/ipc/wenyou chat export", () => {
 		electronMocks.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [source] });
 		registerWenyouIpc({} as PiBackend);
 		const handlers = electronMocks.registerInvokeHandlers.mock.lastCall![1] as Pick<
-			PiApi, "wenyouPickChatExport" | "wenyouCreateWorldDir" | "wenyouStageChatExport"
+			PiApi,
+			"wenyouPickChatExport" | "wenyouCreateWorldDir" | "wenyouStageChatExport"
 		>;
 		const id = (await handlers.wenyouPickChatExport())!.id;
-		const { cwd } = await handlers.wenyouCreateWorldDir({ parentDir, worldTitle: "测试世界", chatExportId: id });
+		const { cwd } = await handlers.wenyouCreateWorldDir({
+			parentDir,
+			worldTitle: "测试世界",
+			chatExportId: id,
+		});
 		const inbox = join(cwd, "00-群聊收集");
 		await mkdir(inbox);
 		await writeFile(source, "发生变化的示例消息");
@@ -300,15 +328,15 @@ describe("main/ipc/wenyou trashMapAssetDialogInWorkspace", () => {
 
 	it("拦截私有目录、路径穿越与非地图扩展名，并仅对 active-sandbox.json 允许静默移入回收站", async () => {
 		const cwd = await makeWorkspace();
-		await expect(
-			trashMapAssetDialogInWorkspace({ cwd, relPath: "private/secret.png" }),
-		).rejects.toThrow(/私有目录/);
-		await expect(
-			trashMapAssetDialogInWorkspace({ cwd, relPath: "../outside.png" }),
-		).rejects.toThrow(/私有目录/);
-		await expect(
-			trashMapAssetDialogInWorkspace({ cwd, relPath: "05-沙盘与图集/notes.txt" }),
-		).rejects.toThrow(/扩展名/);
+		await expect(trashMapAssetDialogInWorkspace({ cwd, relPath: "private/secret.png" })).rejects.toThrow(
+			/私有目录/,
+		);
+		await expect(trashMapAssetDialogInWorkspace({ cwd, relPath: "../outside.png" })).rejects.toThrow(
+			/私有目录/,
+		);
+		await expect(trashMapAssetDialogInWorkspace({ cwd, relPath: "05-沙盘与图集/notes.txt" })).rejects.toThrow(
+			/扩展名/,
+		);
 
 		const silentRes = await trashMapAssetDialogInWorkspace({
 			cwd,
@@ -322,6 +350,20 @@ describe("main/ipc/wenyou trashMapAssetDialogInWorkspace", () => {
 });
 
 describe("main/ipc/wenyou wenyouExportDocxDialog 字体兼容导出", () => {
+	it("宋体兼容导出在解包前拒绝超过 32 MiB 的源文件", async () => {
+		const cwd = await mkdtemp(join(tmpdir(), "siming-export-limit-"));
+		tempDirs.push(cwd);
+		const relPath = "oversized.docx";
+		await writeFile(join(cwd, relPath), "");
+		await truncate(join(cwd, relPath), 32 * 1024 * 1024 + 1);
+		registerWenyouIpc({} as unknown as PiBackend);
+		const { wenyouExportDocxDialog: exportDocx } = electronMocks.registerInvokeHandlers.mock.lastCall![1];
+		const target = join(cwd, "out.docx");
+		electronMocks.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: target });
+		await expect(exportDocx({ cwd, relPath, font: "simsun" })).rejects.toThrow(/32 MiB/);
+		await expect(readFile(target)).rejects.toMatchObject({ code: "ENOENT" });
+	});
+
 	function unzipXml(buf: Buffer): Map<string, string> {
 		const out = new Map<string, string>();
 		let offset = 0;
@@ -358,9 +400,7 @@ describe("main/ipc/wenyou wenyouExportDocxDialog 字体兼容导出", () => {
 
 		const defaultTarget = join(cwd, "out-default.docx");
 		electronMocks.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: defaultTarget });
-		await expect(
-			exportDocx({ cwd, relPath, defaultName: "001-春修水利.docx" }),
-		).resolves.toBe(defaultTarget);
+		await expect(exportDocx({ cwd, relPath, defaultName: "001-春修水利.docx" })).resolves.toBe(defaultTarget);
 		expect(await readFile(defaultTarget)).toEqual(sourceBuf);
 
 		const simsunTarget = join(cwd, "out-simsun.docx");

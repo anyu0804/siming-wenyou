@@ -11,7 +11,10 @@ import type {
 } from "@percho/shared";
 
 import {
+	appendEvidenceRecords,
+	atomicWriteUtf8,
 	cursorsJsonPath,
+	type EvidenceSnapshot,
 	evidenceJsonlPath,
 	evidenceSnapshot,
 	groupedEvidence,
@@ -28,6 +31,7 @@ import {
 	normalizeDateBound,
 	normalizeEvidenceTimestamp,
 } from "./evidence-time";
+import { fileFingerprint } from "./file-cache";
 import {
 	computeEvidenceFingerprint,
 	inferGroupMeta,
@@ -161,7 +165,17 @@ interface ChronoOrderState {
 	existingInverted: boolean;
 }
 
+const orderStates = new WeakMap<readonly EvidenceMessageRecord[], ChronoOrderState>();
+
 function buildChronoOrderState(existing: readonly EvidenceMessageRecord[]): ChronoOrderState {
+	const previous = orderStates.get(existing);
+	if (previous) {
+		return {
+			...previous,
+			lastGroupTs: new Map(previous.lastGroupTs),
+			lastGroupRowid: new Map(previous.lastGroupRowid),
+		};
+	}
 	const state: ChronoOrderState = {
 		hasGlobal: false,
 		lastGlobalTs: "",
@@ -170,29 +184,7 @@ function buildChronoOrderState(existing: readonly EvidenceMessageRecord[]): Chro
 		existingInverted: false,
 	};
 	for (const rec of existing) {
-		const rowid = extractNtqqRowid(rec.sourceId);
-		if (state.hasGlobal && compareEvidenceTimestamps(rec.timestamp, state.lastGlobalTs) < 0) {
-			state.existingInverted = true;
-		}
-		if (!state.hasGlobal || compareEvidenceTimestamps(rec.timestamp, state.lastGlobalTs) > 0) {
-			state.hasGlobal = true;
-			state.lastGlobalTs = rec.timestamp;
-		}
-		const prevGroupTs = state.lastGroupTs.get(rec.groupId);
-		if (prevGroupTs !== undefined) {
-			const prevRow = state.lastGroupRowid.get(rec.groupId) ?? null;
-			const cmp = compareRecordOrder(rec.timestamp, rowid, prevGroupTs, prevRow, true);
-			if (cmp < 0) {
-				state.existingInverted = true;
-			} else if (cmp > 0) {
-				state.lastGroupTs.set(rec.groupId, rec.timestamp);
-				if (rowid !== null) state.lastGroupRowid.set(rec.groupId, rowid);
-				else state.lastGroupRowid.delete(rec.groupId);
-			}
-		} else {
-			state.lastGroupTs.set(rec.groupId, rec.timestamp);
-			if (rowid !== null) state.lastGroupRowid.set(rec.groupId, rowid);
-		}
+		if (observeIncomingOrder(state, rec.groupId, rec.timestamp, rec.sourceId)) state.existingInverted = true;
 	}
 	return state;
 }
@@ -305,28 +297,118 @@ export async function ingestExternalMessages(cwd: string, items: readonly Extern
 	return withEvidenceWriteLock(cwd, () => ingestMessages(cwd, items));
 }
 
-async function ingestMessages(
+interface ExportMark {
+	fingerprint: string;
+	counts: Record<string, number>;
+	headerName?: string;
+	headerRole?: GroupRole;
+}
+
+function marksPath(cwd: string) {
+	return join(cwd, ".wenyou", "ingest-watermarks.json");
+}
+
+async function loadMarks(cwd: string, fingerprint: string): Promise<Map<string, ExportMark>> {
+	if (fingerprint === "missing") return new Map();
+	try {
+		const state = JSON.parse(await readFile(marksPath(cwd), "utf8"));
+		if (state.version !== 1 || state.evidence !== fingerprint) return new Map();
+		const marks = new Map(Object.entries<ExportMark>(state.files));
+		for (const mark of marks.values()) {
+			if (
+				typeof mark.fingerprint !== "string" ||
+				(mark.headerName !== undefined && typeof mark.headerName !== "string") ||
+				(mark.headerRole !== undefined &&
+					!["main", "dice", "cabinet", "diplomacy", "other"].includes(mark.headerRole)) ||
+				!mark.counts ||
+				typeof mark.counts !== "object" ||
+				Array.isArray(mark.counts) ||
+				Object.values(mark.counts).some((count) => !Number.isSafeInteger(count) || count < 0)
+			)
+				return new Map();
+		}
+		return marks;
+	} catch {
+		return new Map();
+	}
+}
+
+async function saveMarks(cwd: string, evidence: string, marks: Map<string, ExportMark>) {
+	await atomicWriteUtf8(
+		marksPath(cwd),
+		JSON.stringify({ version: 1, evidence, files: Object.fromEntries(marks) }),
+	);
+}
+
+export async function offlineFilesNeedIngest(cwd: string): Promise<boolean> {
+	const files = await listCollectFiles(join(cwd, "00-群聊收集"));
+	if (!files.length) return false;
+	const marks = await loadMarks(cwd, await fileFingerprint(evidenceJsonlPath(cwd)));
+	for (const file of files) {
+		const mark = marks.get(file.relPath);
+		if (!mark || mark.fingerprint !== (await fileFingerprint(file.absPath, false))) return true;
+	}
+	return false;
+}
+
+function ingestBatch(snapshot: EvidenceSnapshot) {
+	const added: EvidenceMessageRecord[] = [];
+	const ids = new Set<string>();
+	let fingerprints: Set<string> | undefined;
+	const used = (id: string) => snapshot.bySourceId.has(id) || ids.has(id);
+	function add(item: Omit<EvidenceMessageRecord, "lineIndex">, explicit: boolean) {
+		let sourceId = item.sourceId;
+		if (explicit) {
+			if (used(sourceId)) return false;
+		} else {
+			if (!fingerprints) {
+				fingerprints = new Set(snapshot.records.map((record) => record.fingerprint));
+				for (const record of added) fingerprints.add(record.fingerprint);
+			}
+			if (fingerprints.has(item.fingerprint)) return false;
+			let suffix = 2;
+			while (used(sourceId)) sourceId = `${item.sourceId}-${suffix++}`;
+		}
+		fingerprints?.add(item.fingerprint);
+		ids.add(sourceId);
+		added.push({ ...item, sourceId, lineIndex: snapshot.records.length + added.length });
+		return true;
+	}
+	return { added, add };
+}
+
+async function commitBatch(
 	cwd: string,
-	items: readonly ExternalEvidenceMessageInput[],
-): Promise<{
-	newlyIngested: number;
-	skippedDuplicates: number;
-	totalEvidenceCount: number;
-	perGroupCounts: Record<string, { newlyIngested: number; skippedDuplicates: number }>;
-	cursors: GroupCursorRecord[];
-}> {
-	const { records: existing } = await evidenceSnapshot(cwd);
-	let cursors = await loadCursors(cwd);
-	const seenFp = new Set(existing.map((r) => r.fingerprint));
-	const usedIds = new Set(existing.map((r) => r.sourceId));
-	const orderState = buildChronoOrderState(existing);
-	let merged: EvidenceMessageRecord[] = [...existing];
+	previous: EvidenceSnapshot,
+	added: EvidenceMessageRecord[],
+	cursors: Record<string, GroupCursorRecord>,
+) {
+	if (!added.length && previous.fingerprint !== "missing") return { snapshot: previous, cursors };
+	const order = buildChronoOrderState(previous.records);
+	let needsChronoSort = order.existingInverted;
+	for (const item of added) {
+		if (observeIncomingOrder(order, item.groupId, item.timestamp, item.sourceId)) needsChronoSort = true;
+	}
+	let snapshot: EvidenceSnapshot;
+	if (needsChronoSort || previous.fingerprint === "missing") {
+		const records = needsChronoSort ? sortEvidenceChronologically(previous.records.concat(added)) : added;
+		if (needsChronoSort) cursors = repairCursorsAfterChronoSort(previous.records, records, cursors);
+		await saveEvidenceRecords(cwd, records);
+		snapshot = await evidenceSnapshot(cwd);
+	} else {
+		snapshot = await appendEvidenceRecords(cwd, previous, added);
+	}
+	if (!needsChronoSort) orderStates.set(snapshot.records, order);
+	return { snapshot, cursors };
+}
+
+async function ingestMessages(cwd: string, items: readonly ExternalEvidenceMessageInput[]) {
+	const previous = await evidenceSnapshot(cwd);
+	const batch = ingestBatch(previous);
 	const sourceFilesByGroup = new Map<string, Set<string>>();
 	const perGroupCounts: Record<string, { newlyIngested: number; skippedDuplicates: number }> = {};
 
-	let newlyIngested = 0;
 	let skippedDuplicates = 0;
-	let needsChronoSort = orderState.existingInverted;
 
 	for (const raw of items) {
 		const text = raw.text.trim();
@@ -347,52 +429,31 @@ async function ingestMessages(
 		perGroupCounts[groupId] = counter;
 
 		const explicitSourceId = raw.sourceId?.trim() || "";
-		if (explicitSourceId) {
-			if (usedIds.has(explicitSourceId)) {
-				skippedDuplicates += 1;
-				counter.skippedDuplicates += 1;
-				continue;
-			}
-		} else if (seenFp.has(fp)) {
-			skippedDuplicates += 1;
-			counter.skippedDuplicates += 1;
-			continue;
+		const accepted = batch.add(
+			{
+				sourceId: explicitSourceId || `qq-${groupId}-${fp.slice(0, 8)}`,
+				groupId,
+				groupName,
+				sender,
+				...(raw.senderId ? { senderId: raw.senderId } : {}),
+				timestamp,
+				text,
+				fingerprint: fp,
+			},
+			Boolean(explicitSourceId),
+		);
+		if (accepted) counter.newlyIngested++;
+		else {
+			skippedDuplicates++;
+			counter.skippedDuplicates++;
 		}
-		let sourceId = explicitSourceId || `qq-${groupId}-${fp.slice(0, 8)}`;
-		if (!explicitSourceId && usedIds.has(sourceId)) {
-			let suffix = 2;
-			while (usedIds.has(`${sourceId}-${suffix}`)) suffix += 1;
-			sourceId = `${sourceId}-${suffix}`;
-		}
-		if (observeIncomingOrder(orderState, groupId, timestamp, sourceId)) {
-			needsChronoSort = true;
-		}
-		seenFp.add(fp);
-		usedIds.add(sourceId);
-		merged.push({
-			sourceId,
-			groupId,
-			groupName,
-			sender,
-			...(raw.senderId ? { senderId: raw.senderId } : {}),
-			timestamp,
-			text,
-			fingerprint: fp,
-			lineIndex: merged.length,
-		});
-		newlyIngested += 1;
-		counter.newlyIngested += 1;
 	}
 
-	if (newlyIngested > 0 && needsChronoSort) {
-		merged = sortEvidenceChronologically(merged);
-		cursors = repairCursorsAfterChronoSort(existing, merged, cursors);
-	}
-
-	if (newlyIngested > 0 || !existsSync(evidenceJsonlPath(cwd))) {
-		await saveEvidenceRecords(cwd, merged);
-	}
-	const updatedCursors = refreshCursorStats(newlyIngested ? merged : existing, cursors, sourceFilesByGroup);
+	const newlyIngested = batch.added.length;
+	const marks = newlyIngested ? await loadMarks(cwd, previous.fingerprint) : undefined;
+	const { snapshot, cursors } = await commitBatch(cwd, previous, batch.added, await loadCursors(cwd));
+	if (marks?.size) await saveMarks(cwd, snapshot.fingerprint, marks);
+	const updatedCursors = refreshCursorStats(snapshot.records, cursors, sourceFilesByGroup);
 	for (const raw of items) {
 		const gid = raw.groupId.trim();
 		const cur = updatedCursors[gid];
@@ -408,7 +469,7 @@ async function ingestMessages(
 	return {
 		newlyIngested,
 		skippedDuplicates,
-		totalEvidenceCount: merged.length,
+		totalEvidenceCount: snapshot.records.length,
 		perGroupCounts,
 		cursors: Object.values(updatedCursors).sort((a, b) => a.groupId.localeCompare(b.groupId)),
 	};
@@ -433,74 +494,74 @@ async function ingestFiles(
 	groupIdFilter: string | undefined,
 	includeMessages: boolean,
 ): Promise<WenyouPullQqResult> {
-	const { records: existing } = await evidenceSnapshot(cwd);
-	let cursors = await loadCursors(cwd);
-	const seenFp = new Set(existing.map((r) => r.fingerprint));
-	const usedIds = new Set(existing.map((r) => r.sourceId));
-	const orderState = buildChronoOrderState(existing);
-	let merged: EvidenceMessageRecord[] = [...existing];
+	const previous = await evidenceSnapshot(cwd);
+	const batch = ingestBatch(previous);
+	const marks = await loadMarks(cwd, previous.fingerprint);
 	const sourceFilesByGroup = new Map<string, Set<string>>();
-
-	let newlyIngested = 0;
 	let skippedDuplicates = 0;
-	let needsChronoSort = orderState.existingInverted;
-
-	const collectDir = join(cwd, "00-群聊收集");
-	const files = await listCollectFiles(collectDir);
+	let dirty = false;
+	const files = await listCollectFiles(join(cwd, "00-群聊收集"));
 	const resolvedHeaderMetaByGroup = new Map<string, { groupName: string; role: GroupRole }>();
-
+	const available = new Set(files.map((file) => file.relPath));
+	for (const path of marks.keys()) {
+		if (!available.has(path)) {
+			marks.delete(path);
+			dirty = true;
+		}
+	}
 	for (const file of files) {
 		const meta = inferGroupMeta(file.relPath);
 		const ext = extname(file.absPath).toLowerCase();
-		// .json / .jsonl 可能在文件内部声明 groupId 或 chatInfo.uin，不能在读取内容前仅凭文件名跳过
 		if (groupIdFilter && ext === ".txt" && meta.groupId !== groupIdFilter) continue;
-		const content = decodeChatTextBuffer(await readFile(file.absPath));
-		const parsed = parseChatExport(content, ext, meta);
-		if (ext === ".txt" && parsed.length > 0 && !isGenericGroupName(meta.groupName)) {
-			resolvedHeaderMetaByGroup.set(meta.groupId, { groupName: meta.groupName, role: meta.role });
-		}
-
-		for (const candidate of parsed) {
-			const item = candidate.record;
-			if (groupIdFilter && item.groupId !== groupIdFilter) continue;
-			const set = sourceFilesByGroup.get(item.groupId) ?? new Set<string>();
-			set.add(`00-群聊收集/${file.relPath}`);
-			sourceFilesByGroup.set(item.groupId, set);
-
-			if (candidate.hasExplicitSourceId) {
-				if (usedIds.has(item.sourceId)) {
-					skippedDuplicates += 1;
+		const fingerprint = await fileFingerprint(file.absPath, false);
+		let mark = marks.get(file.relPath);
+		if (!mark || mark.fingerprint !== fingerprint) {
+			const content = decodeChatTextBuffer(await readFile(file.absPath));
+			const parsed = parseChatExport(content, ext, meta);
+			mark = { fingerprint, counts: Object.create(null) };
+			if (ext === ".txt" && parsed.length && !isGenericGroupName(meta.groupName)) {
+				mark.headerName = meta.groupName;
+				mark.headerRole = meta.role;
+			}
+			let complete = true;
+			for (const candidate of parsed) {
+				const item = candidate.record;
+				if (groupIdFilter && item.groupId !== groupIdFilter) {
+					complete = false;
 					continue;
 				}
-			} else if (seenFp.has(item.fingerprint)) {
-				skippedDuplicates += 1;
-				continue;
+				mark.counts[item.groupId] = (mark.counts[item.groupId] ?? 0) + 1;
+				if (!batch.add(item, candidate.hasExplicitSourceId)) skippedDuplicates++;
 			}
-			let sourceId = item.sourceId;
-			if (!candidate.hasExplicitSourceId && usedIds.has(sourceId)) {
-				let suffix = 2;
-				while (usedIds.has(`${sourceId}-${suffix}`)) suffix += 1;
-				sourceId = `${sourceId}-${suffix}`;
+			if (complete && fingerprint === (await fileFingerprint(file.absPath, false))) {
+				marks.set(file.relPath, mark);
+			} else {
+				marks.delete(file.relPath);
 			}
-			if (observeIncomingOrder(orderState, item.groupId, item.timestamp, sourceId)) {
-				needsChronoSort = true;
+			dirty = true;
+		} else {
+			for (const [gid, count] of Object.entries(mark.counts)) {
+				if (!groupIdFilter || gid === groupIdFilter) skippedDuplicates += count;
 			}
-			seenFp.add(item.fingerprint);
-			usedIds.add(sourceId);
-			merged.push({ ...item, sourceId, lineIndex: merged.length });
-			newlyIngested += 1;
+		}
+		if (mark.headerName) {
+			resolvedHeaderMetaByGroup.set(meta.groupId, {
+				groupName: mark.headerName,
+				role: mark.headerRole ?? meta.role,
+			});
+		}
+		for (const gid of Object.keys(mark.counts)) {
+			if (groupIdFilter && gid !== groupIdFilter) continue;
+			const set = sourceFilesByGroup.get(gid) ?? new Set<string>();
+			set.add(`00-群聊收集/${file.relPath}`);
+			sourceFilesByGroup.set(gid, set);
 		}
 	}
 
-	if (newlyIngested > 0 && needsChronoSort) {
-		merged = sortEvidenceChronologically(merged);
-		cursors = repairCursorsAfterChronoSort(existing, merged, cursors);
-	}
-
-	if (newlyIngested > 0 || !existsSync(evidenceJsonlPath(cwd))) {
-		await saveEvidenceRecords(cwd, merged);
-	}
-	const updatedCursors = refreshCursorStats(newlyIngested ? merged : existing, cursors, sourceFilesByGroup);
+	const newlyIngested = batch.added.length;
+	const { snapshot, cursors } = await commitBatch(cwd, previous, batch.added, await loadCursors(cwd));
+	if (dirty || newlyIngested) await saveMarks(cwd, snapshot.fingerprint, marks);
+	const updatedCursors = refreshCursorStats(snapshot.records, cursors, sourceFilesByGroup);
 	for (const [gid, headerMeta] of resolvedHeaderMetaByGroup) {
 		const cur = updatedCursors[gid];
 		if (!cur) continue;
@@ -517,13 +578,13 @@ async function ingestFiles(
 
 	// 游标已统计未报条数。画布只读摘要时，无需收集、复制整批原文。
 	const unreportedMessages = includeMessages
-		? computeUnreportedMessages(newlyIngested ? merged : existing, updatedCursors, groupIdFilter)
+		? computeUnreportedMessages(snapshot.records, updatedCursors, groupIdFilter)
 		: [];
 	return {
 		cwd,
 		newlyIngested,
 		skippedDuplicates,
-		totalEvidenceCount: merged.length,
+		totalEvidenceCount: snapshot.records.length,
 		unreportedMessages: unreportedMessages.map((record) => ({ ...record })),
 		cursors: Object.values(updatedCursors).sort((a, b) => a.groupId.localeCompare(b.groupId)),
 	};

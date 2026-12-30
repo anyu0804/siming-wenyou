@@ -32,6 +32,11 @@ export const zh = {
 		removeAction: "移除快捷指令",
 	},
 	wenyou: {
+		skipCanvas: "跳到文游画布",
+		skipChat: "跳到对话",
+		paneSwitcher: "切换工作区面板",
+		canvasPane: "画布",
+		chatPane: "对话",
 		workbenchLabel: "文游工作台",
 		toggleCanvas: "展开或收起文游工作台",
 		setting: "设定实册",
@@ -299,6 +304,7 @@ export const zh = {
 		confirm: "退出",
 	},
 	tabbar: {
+		label: "会话与工作台",
 		newSession: "新建卷宗",
 		pickProjectFirst: "请先选择项目目录",
 		untitled: "新卷宗",
@@ -814,6 +820,8 @@ export const zh = {
 		fontSizePresetDefault: "默认",
 		fontSizePresetLarge: "大",
 		fontSizePresetLarger: "更大",
+		fontSizePresetExtraLarge: "特大",
+		fontSizePresetDouble: "两倍（200%）",
 		themeLight: "浅色",
 		themeDark: "深色",
 		themeSystem: "跟随系统",

@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { type Dirent, existsSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { mkdir, open, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { type SessionInfo, SessionManager } from "@earendil-works/pi-coding-agent";
 import type {
 	EvidenceMessageRecord,
@@ -24,7 +25,7 @@ import {
 	isPureMediaOrSystemNoise,
 } from "./chat-digest";
 import { evidenceSnapshot } from "./evidence-store";
-import { fileFingerprint } from "./file-cache";
+import { type FileVersion, fileFingerprint, ParsedFileCache } from "./file-cache";
 import {
 	cursorsJsonPath,
 	evidenceJsonlPath,
@@ -33,6 +34,7 @@ import {
 	matchesDateBound,
 	normalizeDateBound,
 	normalizeEvidenceTimestamp,
+	offlineFilesNeedIngest,
 	pullQqGroupsIncremental,
 } from "./qq-ingest";
 
@@ -73,45 +75,6 @@ async function computeEvidenceCacheFingerprint(cwd: string): Promise<string> {
 	return versions.join("|");
 }
 
-async function collectOfflineFilesNeedingIngest(cwd: string): Promise<boolean> {
-	const collectDir = join(cwd, "00-群聊收集");
-	if (!existsSync(collectDir)) return false;
-
-	const cursors = await loadCursors(cwd);
-	const knownFiles = new Set<string>();
-	for (const cur of Object.values(cursors)) {
-		for (const f of cur.sourceFiles ?? []) knownFiles.add(f);
-	}
-	const curFile = cursorsJsonPath(cwd);
-	const curMtimeMs = existsSync(curFile) ? ((await stat(curFile).catch(() => null))?.mtimeMs ?? 0) : 0;
-
-	async function scanDir(dir: string, relPrefix = ""): Promise<boolean> {
-		let entries: Dirent[];
-		try {
-			entries = await readdir(dir, { withFileTypes: true });
-		} catch {
-			return false;
-		}
-		for (const entry of entries) {
-			const abs = join(dir, entry.name);
-			const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
-			if (entry.isDirectory()) {
-				if (await scanDir(abs, rel)) return true;
-			} else if (entry.isFile()) {
-				const ext = extname(entry.name).toLowerCase();
-				if (ext !== ".txt" && ext !== ".json" && ext !== ".jsonl") continue;
-				const tag = `00-群聊收集/${rel}`;
-				if (!knownFiles.has(tag)) return true;
-				const st = await stat(abs).catch(() => null);
-				if (st && st.mtimeMs > curMtimeMs + 1) return true;
-			}
-		}
-		return false;
-	}
-
-	return scanDir(collectDir);
-}
-
 /**
  * 0 Token 本地世界概况统计：
  * - 若 00-群聊收集/ 存在未入库离线文件，先静默执行离线入库（0 LLM 调用）
@@ -122,8 +85,8 @@ export async function getLocalWorldStats(
 	cwd: string,
 	options?: { since?: string; until?: string },
 ): Promise<WenyouLocalWorldStats> {
-	if (await collectOfflineFilesNeedingIngest(cwd)) {
-		await pullQqGroupsIncremental(cwd);
+	if (await offlineFilesNeedIngest(cwd)) {
+		await pullQqGroupsIncremental(cwd, undefined, false);
 	}
 
 	const hasDateFilter = Boolean(options?.since?.trim() || options?.until?.trim());
@@ -373,9 +336,9 @@ function normalizeDirForCompare(dirPath: string): string {
 	return process.platform === "win32" ? resolved.toLowerCase() : resolved;
 }
 
-async function readSessionFileBounded(filePath: string, maxBytes = MAX_SESSION_FILE_BYTES): Promise<string> {
-	const st = await stat(filePath);
-	if (!st.isFile() || st.size <= 0) return "";
+async function readSessionFileBounded(filePath: string, st: FileVersion): Promise<string> {
+	const maxBytes = MAX_SESSION_FILE_BYTES;
+	if (st.size <= 0) return "";
 	if (st.size <= maxBytes) {
 		return readFile(filePath, "utf8");
 	}
@@ -392,7 +355,12 @@ async function readSessionFileBounded(filePath: string, maxBytes = MAX_SESSION_F
 		}
 		const tailText = buf.subarray(0, readTotal).toString("utf8");
 		const firstNewline = tailText.indexOf("\n");
-		return firstNewline >= 0 ? tailText.slice(firstNewline + 1) : "";
+		if (firstNewline < 0) return "";
+		const head = Buffer.alloc(64 * 1024);
+		const { bytesRead } = await fh.read(head, 0, head.length, 0);
+		const end = head.subarray(0, bytesRead).indexOf(10);
+		const header = end < 0 ? "" : head.toString("utf8", 0, end);
+		return `${header}\n${tailText.slice(firstNewline + 1)}`;
 	} finally {
 		await fh?.close().catch(() => undefined);
 	}
@@ -431,16 +399,55 @@ function mayBeSearchableSessionLine(line: string): boolean {
 	return false;
 }
 
-function parseVisibleSessionMessages(rawJsonl: string): {
-	sessionName?: string;
-	messages: Array<{ role: string; text: string; timestamp?: string }>;
-} {
-	let sessionName: string | undefined;
-	const messages: Array<{ role: string; text: string; timestamp?: string }> = [];
+interface VisibleSessionMessage {
+	text: string;
+	lower: string;
+	timestamp?: string;
+}
 
-	const allLines = rawJsonl.split(/\r?\n/);
-	const startLine =
-		allLines.length > MAX_SESSION_LINES_PER_FILE ? allLines.length - MAX_SESSION_LINES_PER_FILE : 0;
+interface VisibleSession {
+	header?: { id: string; cwd: string; created: number };
+	activity: number;
+	firstMessage: string;
+	sessionName?: string;
+	lowerName?: string;
+	messages: VisibleSessionMessage[];
+	cost: number;
+}
+
+const sessionCache = new ParsedFileCache<VisibleSession>(
+	128,
+	256 * 1024 * 1024,
+	false,
+	(value) => value.cost,
+);
+
+async function parseVisibleSessionMessages(raw: string, info: FileVersion): Promise<VisibleSession> {
+	let sessionName: string | undefined;
+	const messages: VisibleSessionMessage[] = [];
+	let cost = 0;
+	let firstMessage = "";
+	let activity = 0;
+	let header: VisibleSession["header"];
+	const first = raw.slice(0, MAX_SESSION_LINE_CHARS).split("\n", 1)[0];
+	if (first?.includes('"session"')) {
+		try {
+			const entry = JSON.parse(first);
+			if (entry.type === "session" && typeof entry.id === "string" && typeof entry.cwd === "string") {
+				header = { id: entry.id, cwd: entry.cwd, created: Date.parse(entry.timestamp) };
+			}
+		} catch {
+			header = undefined;
+		}
+	}
+	const rawJsonl = info.size > MAX_SESSION_FILE_BYTES ? raw.slice(raw.indexOf("\n") + 1) : raw;
+	let start = rawJsonl.length;
+	for (let count = 0; count < MAX_SESSION_LINES_PER_FILE && start > 0; count++) {
+		start = rawJsonl.lastIndexOf("\n", start - 1);
+	}
+	const head = start >= 0 ? rawJsonl.slice(0, start).split(/\r?\n/, 32) : [];
+	const allLines = head.concat(rawJsonl.slice(start + 1).split(/\r?\n/));
+	const startLine = head.length;
 
 	// 若因行数上限跳过头部，先快速扫描头部几行提取早期 session_info 名称
 	if (startLine > 0) {
@@ -460,7 +467,13 @@ function parseVisibleSessionMessages(rawJsonl: string): {
 		}
 	}
 
+	let chunkChars = 0;
 	for (let i = startLine; i < allLines.length; i += 1) {
+		if ((i - startLine) % 64 === 63 || chunkChars >= 256 * 1024) {
+			await setImmediate();
+			chunkChars = 0;
+		}
+		chunkChars += allLines[i]?.length ?? 0;
 		const trimmed = allLines[i]?.trim();
 		if (!trimmed || !mayBeSearchableSessionLine(trimmed)) continue;
 		let entry: Record<string, unknown>;
@@ -483,7 +496,8 @@ function parseVisibleSessionMessages(rawJsonl: string): {
 			if (!text) continue;
 			const ts =
 				typeof entry.timestamp === "string" ? normalizeEvidenceTimestamp(entry.timestamp) : undefined;
-			messages.push({ role: "custom", text, ...(ts ? { timestamp: ts } : {}) });
+			cost += text.length * 4 + 192;
+			messages.push({ lower: text.toLowerCase(), text, ...(ts ? { timestamp: ts } : {}) });
 			continue;
 		}
 
@@ -493,8 +507,11 @@ function parseVisibleSessionMessages(rawJsonl: string): {
 			if (msg.display === false) continue;
 			const role = typeof msg.role === "string" ? msg.role : "";
 			if (role !== "user" && role !== "assistant") continue;
+			const time = typeof msg.timestamp === "number" ? msg.timestamp : Date.parse(String(entry.timestamp));
+			if (time > activity) activity = time;
 			const text = extractVisibleMessageText(msg.content).trim();
 			if (!text) continue;
+			if (!firstMessage && role === "user") firstMessage = text.replace(/\s+/g, " ").slice(0, 48);
 			const rawTs =
 				typeof msg.timestamp === "number" || typeof msg.timestamp === "string"
 					? msg.timestamp
@@ -502,11 +519,20 @@ function parseVisibleSessionMessages(rawJsonl: string): {
 						? entry.timestamp
 						: undefined;
 			const ts = rawTs !== undefined ? normalizeEvidenceTimestamp(rawTs) : undefined;
-			messages.push({ role, text, ...(ts ? { timestamp: ts } : {}) });
+			cost += text.length * 4 + 192;
+			messages.push({ lower: text.toLowerCase(), text, ...(ts ? { timestamp: ts } : {}) });
 		}
 	}
 
-	return { sessionName, messages };
+	return {
+		header,
+		activity,
+		firstMessage,
+		sessionName,
+		lowerName: sessionName?.toLowerCase(),
+		messages,
+		cost: cost + (sessionName?.length ?? 0) * 4 + (header ? (header.id.length + header.cwd.length) * 2 : 0),
+	};
 }
 
 export interface GlobalSearchOptions {
@@ -516,8 +542,76 @@ export interface GlobalSearchOptions {
 	until?: string;
 	excludeNoise?: boolean;
 	limit?: number;
-	/** 可选依赖注入：用于单元测试模拟历史会话列表，默认调用 SessionManager.list(cwd) */
+	signal?: AbortSignal;
 	listSessions?: (cwd: string) => Promise<SessionInfo[]>;
+}
+
+async function mapSessions<Input, Output>(
+	items: Input[],
+	signal: AbortSignal | undefined,
+	visit: (item: Input) => Promise<Output>,
+) {
+	const results = new Array<Output>(items.length);
+	let next = 0;
+	async function worker() {
+		while (next < items.length) {
+			signal?.throwIfAborted();
+			const index = next++;
+			results[index] = await visit(items[index]!);
+		}
+	}
+	await Promise.all(Array.from({ length: Math.min(6, items.length) }, worker));
+	signal?.throwIfAborted();
+	return results;
+}
+
+type SearchSession = Pick<SessionInfo, "path" | "modified"> &
+	Partial<Pick<SessionInfo, "id" | "firstMessage" | "name">>;
+
+async function listSearchSessions(cwd: string, options: GlobalSearchOptions, allowed: Set<string>) {
+	let sessions: SearchSession[];
+	if (options.listSessions) {
+		sessions = (await options.listSessions(cwd)).filter(
+			(info) => info?.cwd?.trim() && allowed.has(normalizeDirForCompare(info.cwd)),
+		);
+	} else {
+		const dir = SessionManager.create(cwd).getSessionDir();
+		const files = (await readdir(dir, { withFileTypes: true })).filter(
+			(entry) => entry.isFile() && entry.name.endsWith(".jsonl"),
+		);
+		const entries = await mapSessions(files, options.signal, async (entry) => {
+			const path = join(dir, entry.name);
+			const info = await stat(path).catch(() => null);
+			return info ? { path, modified: info.mtime } : null;
+		});
+		sessions = entries.filter((info) => info !== null);
+	}
+	return sessions.sort((left, right) => right.modified.getTime() - left.modified.getTime());
+}
+
+function matchSession(
+	parsed: VisibleSession,
+	lowerTitle: string,
+	terms: string[],
+	modified: string | undefined,
+	inRange: (time?: string) => boolean,
+) {
+	const needed = terms.filter((term) => !lowerTitle.includes(term));
+	const remaining = new Set(needed);
+	let latest: VisibleSessionMessage | undefined;
+	for (let index = parsed.messages.length - 1; index >= 0; index--) {
+		const message = parsed.messages[index]!;
+		const exact = matchesAllTerms(message.lower, needed);
+		if (!exact && (needed.length <= 1 || !terms.some((term) => message.lower.includes(term)))) continue;
+		if (!inRange(message.timestamp || modified)) continue;
+		if (exact) return message;
+		latest ??= message;
+		for (const term of remaining) {
+			if (message.lower.includes(term)) remaining.delete(term);
+		}
+	}
+	if (!needed.length && inRange(modified)) return parsed.messages.at(-1) ?? { text: "", timestamp: modified };
+	return remaining.size === 0 ? latest : undefined;
 }
 
 /**
@@ -572,6 +666,7 @@ export async function searchWenyouWorld(
 
 	// 1. evidence
 	if (scope === "all" || scope === "evidence") {
+		options.signal?.throwIfAborted();
 		const { records } = await evidenceSnapshot(cwd);
 		const roles = options.excludeNoise ? detectSenderRoles(records) : null;
 		const prevByGroup = new Map<string, EvidenceMessageRecord>();
@@ -614,6 +709,7 @@ export async function searchWenyouWorld(
 
 	// 2. briefing_ledger
 	if (scope === "all" || scope === "briefing_ledger") {
+		options.signal?.throwIfAborted();
 		const briefingsDir = join(cwd, "02-局势简报与台账", "briefings");
 		if (existsSync(briefingsDir)) {
 			try {
@@ -692,6 +788,7 @@ export async function searchWenyouWorld(
 
 	// 3. canon_policy
 	if (scope === "all" || scope === "canon_policy") {
+		options.signal?.throwIfAborted();
 		const canonRoots: Array<{ dir: string; label: string }> = [
 			{ dir: "01-设定与国力实册", label: "设定与国力实册" },
 			{ dir: "04-编年史与条约", label: "编年史与条约" },
@@ -747,101 +844,67 @@ export async function searchWenyouWorld(
 
 	// 4. sessions
 	if (scope === "all" || scope === "sessions") {
-		let sessions: SessionInfo[] = [];
-		try {
-			const listFn = options.listSessions ?? ((dir: string) => SessionManager.list(dir));
-			sessions = await listFn(cwd);
-		} catch {
-			sessions = [];
-		}
-
-		// 二次核验归一化工作区路径，防止 SDK 路径 `-` 编码碰撞混入其他目录会话，并限制最多扫描前 50 个最近会话
-		const allowedWorkspaceDirs = new Set<string>([normalizeDirForCompare(cwd)]);
-		try {
-			allowedWorkspaceDirs.add(normalizeDirForCompare(await realpath(resolve(cwd))));
-		} catch {
-			// ignore
-		}
-		const ownSessions = sessions
-			.filter((info) => {
-				if (!info?.cwd || !info.cwd.trim()) return false;
-				return allowedWorkspaceDirs.has(normalizeDirForCompare(info.cwd));
-			})
-			.sort((a, b) => (b.modified?.getTime?.() ?? 0) - (a.modified?.getTime?.() ?? 0))
-			.slice(0, MAX_SESSIONS_TO_SCAN);
-
-		for (const info of ownSessions) {
-			if (!info?.path || !existsSync(info.path)) continue;
-			try {
-				const rawJsonl = await readSessionFileBounded(info.path);
-				if (!rawJsonl) continue;
-				const parsed = parseVisibleSessionMessages(rawJsonl);
+		options.signal?.throwIfAborted();
+		const allowed = new Set([normalizeDirForCompare(cwd)]);
+		const canonical = await realpath(resolve(cwd)).catch(() => cwd);
+		allowed.add(normalizeDirForCompare(canonical));
+		const sessions = await listSearchSessions(cwd, options, allowed).catch(() => []);
+		options.signal?.throwIfAborted();
+		const results = await mapSessions(
+			sessions.slice(0, MAX_SESSIONS_TO_SCAN),
+			options.signal,
+			async (info) => {
+				const parsed = await sessionCache
+					.read(info.path, parseVisibleSessionMessages, {
+						readRaw: readSessionFileBounded,
+					})
+					.catch(() => null);
+				options.signal?.throwIfAborted();
+				if (!parsed) return null;
+				if (!options.listSessions && !parsed.header) return null;
+				if (
+					parsed.header &&
+					(!parsed.header.cwd.trim() || !allowed.has(normalizeDirForCompare(parsed.header.cwd)))
+				) {
+					return null;
+				}
+				const id = info.id || parsed.header?.id;
+				if (!id) return null;
 				const title =
 					parsed.sessionName ||
 					info.name?.trim() ||
 					info.firstMessage?.trim().replace(/\s+/g, " ").slice(0, 48) ||
-					info.id;
-				const modTs = info.modified ? normalizeEvidenceTimestamp(info.modified.getTime()) : undefined;
-
-				let matchedSnippet = "";
-				let matchedTs = modTs;
-				let matched = false;
-
-				// 先检查会话标题直接命中
-				if (matchesAllTerms(title.toLowerCase(), terms) && matchesOptionalDate(modTs)) {
-					matched = true;
-					const latestMsg = parsed.messages[parsed.messages.length - 1];
-					matchedSnippet = latestMsg?.text || title;
-					matchedTs = latestMsg?.timestamp || modTs;
-				}
-
-				// 优先从最新可见用户/助手消息向前查找精确命中片段
-				for (let i = parsed.messages.length - 1; i >= 0; i -= 1) {
-					const m = parsed.messages[i]!;
-					if (!matchesOptionalDate(m.timestamp || modTs)) continue;
-					if (matchesAllTerms(`${title}\n${m.text}`.toLowerCase(), terms)) {
-						matched = true;
-						matchedSnippet = m.text;
-						matchedTs = m.timestamp || modTs;
-						break;
-					}
-				}
-
-				// 多关键词跨条对话兜底匹配（仅在标题+单条未命中但整场对话可见正文包含全部关键词时）
-				if (!matched && terms.length > 1 && parsed.messages.length > 0) {
-					const visibleInRange = parsed.messages.filter((m) => matchesOptionalDate(m.timestamp || modTs));
-					if (visibleInRange.length > 0) {
-						const combined = `${title}\n${visibleInRange.map((m) => m.text).join("\n")}`;
-						if (matchesAllTerms(combined.toLowerCase(), terms)) {
-							matched = true;
-							const hitMsg =
-								[...visibleInRange]
-									.reverse()
-									.find((m) => terms.some((t) => m.text.toLowerCase().includes(t))) ??
-								visibleInRange[visibleInRange.length - 1]!;
-							matchedSnippet = hitMsg.text;
-							matchedTs = hitMsg.timestamp || modTs;
-						}
-					}
-				}
-
-				if (!matched) continue;
-				totalMatched++;
-				if (sessionHits.length >= limit) continue;
-				sessionHits.push(() => ({
-					id: `session:${info.id}`,
+					(options.listSessions ? id : parsed.firstMessage || "(no messages)");
+				const modified = options.listSessions
+					? info.modified.getTime()
+					: parsed.activity || parsed.header?.created || info.modified.getTime();
+				const modTs = normalizeEvidenceTimestamp(modified);
+				const message = matchSession(
+					parsed,
+					parsed.lowerName ?? title.toLowerCase(),
+					terms,
+					modTs,
+					matchesOptionalDate,
+				);
+				if (!message) return null;
+				const timestamp = message.timestamp || modTs;
+				const hit: HitFactory = () => ({
+					id: `session:${id}`,
 					category: "session",
 					title,
 					subtitle: "历史会话",
-					snippet: buildSnippet(matchedSnippet, terms) || title,
-					...(matchedTs ? { timestamp: matchedTs } : {}),
-					sessionId: info.id,
+					snippet: buildSnippet(message.text || title, terms) || title,
+					...(timestamp ? { timestamp } : {}),
+					sessionId: id,
 					sessionFile: info.path,
-				}));
-			} catch {
-				// skip unreadable session jsonl
-			}
-		}
+				});
+				return { modified, hit };
+			},
+		);
+		const matches = results.filter((result) => result !== null);
+		totalMatched += matches.length;
+		matches.sort((left, right) => right.modified - left.modified);
+		for (const match of matches.slice(0, limit)) sessionHits.push(match.hit);
 	}
 
 	let hits: HitFactory[];

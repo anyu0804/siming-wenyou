@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { appendFile, lstat, mkdir, open, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { EvidenceMessageRecord, GroupCursorRecord } from "@percho/shared";
 import { normalizeEvidenceTimestamp } from "./evidence-time";
-import { ParsedFileCache, workspaceKey, workspaceQueue } from "./file-cache";
+import { type FileVersion, fileVersion, ParsedFileCache, workspaceKey, workspaceQueue } from "./file-cache";
 
-async function atomicWriteUtf8(filePath: string, content: string): Promise<void> {
+export async function atomicWriteUtf8(filePath: string, content: string): Promise<void> {
 	await mkdir(dirname(filePath), { recursive: true });
 	const tmp = `${filePath}.tmp-${randomUUID().slice(0, 8)}`;
 	await writeFile(tmp, content, "utf8");
@@ -25,6 +25,7 @@ type RecordList = readonly Readonly<EvidenceMessageRecord>[];
 type Groups = Map<string, RecordList>;
 
 export interface EvidenceSnapshot {
+	readonly fingerprint: string;
 	readonly version: number;
 	readonly records: RecordList;
 	readonly bySourceId: Pick<ReadonlyMap<string, Readonly<EvidenceMessageRecord>>, "get" | "has">;
@@ -77,7 +78,7 @@ function indexView<T>(map: Map<string, T>) {
 	return Object.freeze({ get: map.get.bind(map), has: map.has.bind(map) });
 }
 
-function parseSnapshot(raw: string): EvidenceSnapshot {
+function parseSnapshot(raw: string, info?: FileVersion): EvidenceSnapshot {
 	const records: EvidenceMessageRecord[] = [];
 	for (const line of raw.split(/\r?\n/)) {
 		const trimmed = line.trim();
@@ -102,21 +103,31 @@ function parseSnapshot(raw: string): EvidenceSnapshot {
 		}
 	}
 
-	const bySourceId = new Map<string, EvidenceMessageRecord>();
-	const byGroup = groupRecords(records);
-	const groupPosition: number[] = [];
-	for (const rec of records) {
+	return buildSnapshot(records, info?.fingerprint ?? "missing");
+}
+
+function buildSnapshot(added: EvidenceMessageRecord[], fingerprint: string, previous?: EvidenceSnapshot) {
+	const prior = previous && indexes.get(previous.records);
+	const records = previous ? previous.records.concat(added) : added;
+	const bySourceId = new Map(prior?.bySourceId);
+	const byGroup = new Map(prior?.byGroup);
+	const groupPosition = prior ? [...prior.groupPosition] : [];
+	const changed = new Map<string, EvidenceMessageRecord[]>();
+	for (const rec of added) {
 		Object.freeze(rec);
 		if (!bySourceId.has(rec.sourceId)) bySourceId.set(rec.sourceId, rec);
+		let group = changed.get(rec.groupId);
+		if (!group) {
+			group = [...(byGroup.get(rec.groupId) ?? [])];
+			changed.set(rec.groupId, group);
+		}
+		groupPosition.push(group.length);
+		group.push(rec);
 	}
-	for (const list of byGroup.values()) {
-		list.forEach((rec, i) => {
-			groupPosition[rec.lineIndex] = i;
-		});
-		Object.freeze(list);
-	}
+	for (const [groupId, list] of changed) byGroup.set(groupId, Object.freeze(list));
 	indexes.set(records, { byGroup, bySourceId, groupPosition });
 	return Object.freeze({
+		fingerprint,
 		version: ++generation,
 		records: Object.freeze(records),
 		bySourceId: indexView(bySourceId),
@@ -146,6 +157,39 @@ export async function saveEvidenceRecords(
 	const lines = records.map((rec, idx) => JSON.stringify({ ...rec, lineIndex: idx }));
 	await atomicWriteUtf8(evidenceJsonlPath(cwd), lines.length ? `${lines.join("\n")}\n` : "");
 	snapshots.invalidate(evidenceJsonlPath(cwd));
+}
+
+export async function appendEvidenceRecords(
+	cwd: string,
+	previous: EvidenceSnapshot,
+	added: EvidenceMessageRecord[],
+): Promise<EvidenceSnapshot> {
+	const file = evidenceJsonlPath(await workspaceKey(cwd));
+	const before = await fileVersion(file);
+	if (before.fingerprint !== previous.fingerprint || !(await lstat(file)).isFile()) {
+		throw new Error("群聊证据文件已变更，请重新拉取");
+	}
+	let prefix = "";
+	if (before.size) {
+		const handle = await open(file, "r");
+		try {
+			const last = Buffer.alloc(1);
+			await handle.read(last, 0, 1, before.size - 1);
+			if (last[0] !== 10) prefix = "\n";
+		} finally {
+			await handle.close();
+		}
+	}
+	const lines = `${prefix}${added.map((record) => JSON.stringify(record)).join("\n")}\n`;
+	await appendFile(file, lines, "utf8");
+	const after = await fileVersion(file);
+	if (after.size !== before.size + Buffer.byteLength(lines)) {
+		snapshots.invalidate(file);
+		throw new Error("群聊证据文件已变更，请重新拉取");
+	}
+	const snapshot = buildSnapshot(added, after.fingerprint, previous);
+	snapshots.publish(file, after, snapshot);
+	return snapshot;
 }
 
 export async function loadCursors(cwd: string): Promise<Record<string, GroupCursorRecord>> {

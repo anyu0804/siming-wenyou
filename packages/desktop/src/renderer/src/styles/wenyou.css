@@ -295,29 +295,89 @@
 }
 @container canvas (max-width: 535px) {
 	.wy-identity,
-	.wy-head .wy-refresh,
-	.wy-nav-unread {
+	.wy-nav-short {
 		display: none;
 	}
 	.wy-head {
-		overflow-x: auto;
-		scrollbar-width: thin;
+		padding-inline: 0.25rem;
+		gap: 0.125rem;
+	}
+	.wenyou-canvas :is(.wy-head, .wy-nav, .wy-actions) {
+		max-width: 100%;
+		flex-wrap: wrap;
 	}
 	.wy-nav {
 		flex: none;
 	}
-	.wy-nav-short {
-		display: none;
-	}
 	.wy-nav button {
-		min-width: 2.5rem;
+		min-width: 2rem;
+		padding-inline: 0.375rem;
+		gap: 0.125rem;
 		justify-content: center;
 	}
+	.wy-nav-unread {
+		font-size: calc(11px * var(--fs-ui-scale, 1));
+		font-variant-numeric: tabular-nums;
+		line-height: 1.2;
+	}
+	.wy-actions {
+		flex-shrink: 0;
+		gap: 0;
+	}
 	.wy-head .wy-btn {
-		padding-inline: 0.375rem;
+		min-width: 1.875rem;
+		padding-inline: 0.25rem;
+		gap: 0.125rem;
 	}
 }
+.wy-skip-link {
+	position: fixed;
+	top: 3.25rem;
+	left: 0.5rem;
+	z-index: 100;
+	max-width: calc(100vw - 1rem);
+	padding: 0.5rem 0.75rem;
+	background: var(--color-canvas);
+	color: var(--color-ink);
+	border-radius: 0.5rem;
+	outline: 2px solid var(--color-accent);
+}
+.wy-skip-link:not(:focus) {
+	clip-path: inset(50%);
+	width: 1px;
+	height: 1px;
+	padding: 0;
+	overflow: hidden;
+}
+.wy-pane-switch {
+	display: flex;
+	flex: none;
+	min-width: 0;
+	gap: 0.25rem;
+	padding: 0.125rem 0.375rem;
+	background: var(--color-canvas);
+}
+.wy-pane-switch button {
+	flex: 1;
+	min-width: 0;
+	min-height: 2rem;
+	border-radius: 0.5rem;
+	overflow-wrap: anywhere;
+}
+.wy-pane-switch button[aria-pressed="true"] {
+	background: var(--color-hover);
+	color: var(--color-accent);
+	font-weight: 600;
+}
+.wy-pane-switch button:focus-visible,
+.wy-workspace :is(#main-content, #wenyou-canvas):focus-visible {
+	outline: 2px solid var(--color-accent);
+	outline-offset: -2px;
+}
 /* 留下导航栏的实际宽度，再把其余空间分给案头和对话；切换不卸载编辑器与地图。 */
+.wy-workspace[data-layout="desk"] {
+	reading-flow: flex-visual;
+}
 .wy-workspace[data-layout="desk"] > .wenyou-canvas {
 	flex: 68 1 0;
 	min-width: 0;
@@ -357,7 +417,9 @@
 	border-radius: 0.75rem;
 	background: var(--color-surface);
 	border: 1px solid var(--wy-card-border);
-	box-shadow: 0 1px 3px rgba(60, 44, 20, 0.045), var(--wy-card-sheen);
+	box-shadow:
+		0 1px 3px rgba(60, 44, 20, 0.045),
+		var(--wy-card-sheen);
 	transition:
 		border-color 0.16s ease,
 		box-shadow 0.16s ease;
@@ -394,11 +456,55 @@
 	}
 }
 @media (max-width: 760px) {
-	.wy-workspace[data-layout="desk"] > [data-session-page] {
-		display: none;
+	.wy-workspace > .sidebar:not(.is-collapsed) {
+		position: absolute;
+		inset: 0 auto 0 0;
+		z-index: 25;
 	}
-	.wy-workspace[data-layout="chat"] > .wenyou-canvas {
-		max-width: 55%;
+	.wy-workspace[data-layout] > :is([data-session-page], .wenyou-canvas) {
+		flex: 1 1 0;
+		min-width: 0;
+		width: 100%;
+	}
+	.wy-workspace[data-layout="desk"] > [data-session-page]:has(.wy-home[data-rail="closed"]) {
+		flex: 1 1 0;
+	}
+	.wy-workspace > :is([data-session-page], .wenyou-canvas)[inert] {
+		position: absolute;
+		inset: 0;
+		visibility: hidden;
+	}
+	.wenyou-canvas-resize-handle {
+		visibility: hidden;
+	}
+	[data-session-page] > .approval-composer-enter {
+		max-height: 65%;
+		overflow-y: auto;
+	}
+	.approval-composer-enter > .px-6 {
+		padding-inline: 0.5rem;
+	}
+	.approval-composer-enter .bottom-full:has(img) {
+		position: static;
+	}
+	.wy-composer-shell [data-composer-overlay] {
+		position: fixed;
+		inset: auto 0 0.5rem;
+		margin-inline: auto;
+		max-width: calc(100vw - 1rem);
+		max-height: calc(100dvh - 6rem);
+		overflow-y: auto;
+	}
+	.wy-home .wy-commands {
+		min-width: 0;
+		max-width: 100%;
+		flex-wrap: wrap;
+	}
+	.wy-composer-shell .wy-btn,
+	.wy-launch :is(.wy-btn, .wy-primary) {
+		max-width: 100%;
+		white-space: normal;
+		overflow-wrap: anywhere;
 	}
 }
 .wy-home {
@@ -539,7 +645,9 @@
 	border-radius: 0.9375rem;
 	background: color-mix(in srgb, var(--color-surface) 78%, transparent);
 	border: 1px solid var(--wy-card-border);
-	box-shadow: 0 1px 4px rgba(60, 44, 20, 0.045), var(--wy-card-sheen);
+	box-shadow:
+		0 1px 4px rgba(60, 44, 20, 0.045),
+		var(--wy-card-sheen);
 }
 .wy-home[data-rail="closed"] .wy-commands {
 	flex-direction: column;
@@ -581,11 +689,7 @@
 	font-size: calc(13px * var(--fs-ui-scale, 1));
 	color: var(--color-accent);
 }
-.wy-home[data-adviser="true"] .wy-compose {
-	order: 3;
-}
 .wy-home[data-adviser="true"] .wy-picker {
-	order: 2;
 	margin-top: auto;
 }
 .wy-home[data-adviser="true"] .wy-picker:empty {

@@ -51,6 +51,16 @@ export function EmptyState() {
 		void load();
 	}, [load]);
 	const hasWorld = Boolean(activeCwd) && !isDailyCwd(activeCwd) && initialized;
+	const picker = (
+		<div key="picker" className="wy-picker">
+			<ProjectBranchPicker />
+		</div>
+	);
+	const composer = (
+		<div key="composer" className="wy-compose">
+			<Composer centered />
+		</div>
+	);
 
 	return (
 		<div
@@ -59,7 +69,7 @@ export function EmptyState() {
 			data-rail={rail && !chatOpen ? "closed" : undefined}
 		>
 			{rail && (
-				<div className="wy-commands" role="group" aria-label={t("emptyState.actions")}>
+				<fieldset className="wy-commands" aria-label={t("emptyState.actions")}>
 					<button
 						type="button"
 						className="wy-command"
@@ -108,7 +118,7 @@ export function EmptyState() {
 							</svg>
 						</button>
 					))}
-				</div>
+				</fieldset>
 			)}
 			<div className="wy-home-inner">
 				<div className="text-center">
@@ -157,12 +167,7 @@ export function EmptyState() {
 						</button>
 					</section>
 				)}
-				<div className="wy-compose">
-					<Composer centered />
-				</div>
-				<div className="wy-picker">
-					<ProjectBranchPicker />
-				</div>
+				{desk ? [picker, composer] : [composer, picker]}
 				{hasWorld && !desk && (
 					<div className="wy-cards">
 						{WENYOU_QUICK_CARDS.map((card) => (

@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, type Stats } from "node:fs";
 import { copyFile, mkdir, open, readFile, realpath, stat, unlink, writeFile } from "node:fs/promises";
-import { pipeline } from "node:stream/promises";
 import { basename, extname, isAbsolute, join, relative, resolve } from "node:path";
+import { pipeline } from "node:stream/promises";
 import {
 	assertPathInsideWorkspace,
 	createExecutionHandlers,
@@ -10,8 +10,8 @@ import {
 	inferGroupMeta,
 	isPrivateVaultPath,
 	normalizeVaultPath,
-	parseChatExport,
 	type PiBackend,
+	parseChatExport,
 	resolveRealPathInsideWorkspace,
 	retargetPolicyDocxFont,
 } from "@percho/backend";
@@ -197,7 +197,8 @@ export async function trashMapAssetDialogInWorkspace({
 export function registerWenyouIpc(backend: PiBackend): void {
 	let privatePreviewInFlight = false;
 	let selectedChatExport: {
-		id: string; files: Array<{ path: string; file: Stats }>;
+		id: string;
+		files: Array<{ path: string; file: Stats }>;
 		world?: { cwd: string; real: string; stat: Stats };
 	} | null = null;
 	const executionHandlers = createExecutionHandlers(backend);
@@ -238,7 +239,17 @@ export function registerWenyouIpc(backend: PiBackend): void {
 				: await dialog.showSaveDialog(options);
 			if (result.canceled || !result.filePath) return null;
 			if (font === "simsun") {
-				const raw = await readFile(sourceReal);
+				const handle = await open(sourceReal, "r");
+				let raw: Buffer;
+				try {
+					const source = await handle.stat();
+					if (!source.isFile() || source.size > 32 * 1024 * 1024) {
+						throw new Error("宋体兼容导出仅支持不超过 32 MiB 的 Word 文件");
+					}
+					raw = await handle.readFile();
+				} finally {
+					await handle.close();
+				}
 				await writeFile(result.filePath, retargetPolicyDocxFont(raw, "simsun"));
 			} else {
 				await copyFile(sourceReal, result.filePath);
@@ -265,7 +276,8 @@ export function registerWenyouIpc(backend: PiBackend): void {
 
 		wenyouCreateWorldDir: async (args) => {
 			const source = selectedChatExport;
-			if (args?.chatExportId && source?.id !== args.chatExportId) throw new Error("请重新选择要导入的群聊文件");
+			if (args?.chatExportId && source?.id !== args.chatExportId)
+				throw new Error("请重新选择要导入的群聊文件");
 			const created = await createWorldDirectory({
 				worldTitle: args?.worldTitle,
 				parentDir: args?.parentDir,
@@ -290,7 +302,8 @@ export function registerWenyouIpc(backend: PiBackend): void {
 			for (const path of new Set(paths)) {
 				if (typeof path !== "string" || !isAbsolute(path)) throw new Error("请拖入本机聊天记录文件");
 				const name = basename(path);
-				if (!/\.(txt|jsonl?)$/i.test(name) || /^key[_-]?map\.json$/i.test(name)) throw new Error("请选择 QQ 聊天记录文件（.txt / .json / .jsonl）");
+				if (!/\.(txt|jsonl?)$/i.test(name) || /^key[_-]?map\.json$/i.test(name))
+					throw new Error("请选择 QQ 聊天记录文件（.txt / .json / .jsonl）");
 				if (names.has(name.toLowerCase())) throw new Error("所选文件有重名，请改名后再选");
 				names.add(name.toLowerCase());
 				const input = await open(path, "r");
@@ -305,7 +318,10 @@ export function registerWenyouIpc(backend: PiBackend): void {
 					const content = chatPreviewText(bytes.subarray(0, bytesRead), ext, truncated);
 					const preview = truncateCodePoints(content.trim(), 1200);
 					if (!preview || preview.includes("\0")) throw new Error("所选文件不是可读的群聊文本");
-					const remaining = Math.min(CHAT_PREVIEW_COUNT - messages.length, Math.ceil(CHAT_PREVIEW_COUNT / paths.length));
+					const remaining = Math.min(
+						CHAT_PREVIEW_COUNT - messages.length,
+						Math.ceil(CHAT_PREVIEW_COUNT / paths.length),
+					);
 					if (truncated) totalCount = undefined;
 					if (remaining > 0 || totalCount !== undefined) {
 						const parsed = parseChatExport(content, ext, inferGroupMeta(name));
@@ -349,8 +365,12 @@ export function registerWenyouIpc(backend: PiBackend): void {
 			const realRoot = await realpath(resolve(cwd));
 			const worldStat = await stat(realRoot);
 			const directory = await resolveRealPathInsideWorkspace(cwd, dirName);
-			if (realRoot !== source.world.real || worldStat.dev !== source.world.stat.dev ||
-				worldStat.ino !== source.world.stat.ino || relative(realRoot, directory) !== dirName) {
+			if (
+				realRoot !== source.world.real ||
+				worldStat.dev !== source.world.stat.dev ||
+				worldStat.ino !== source.world.stat.ino ||
+				relative(realRoot, directory) !== dirName
+			) {
 				throw new Error("世界目录已变化，未导入文件");
 			}
 			const staged: string[] = [];
@@ -360,16 +380,24 @@ export function registerWenyouIpc(backend: PiBackend): void {
 					try {
 						const sameFile = async () => {
 							const current = await input.stat();
-							return current.isFile() && current.dev === item.file.dev && current.ino === item.file.ino &&
-								current.size === item.file.size && current.mtimeMs === item.file.mtimeMs &&
-								current.ctimeMs === item.file.ctimeMs;
+							return (
+								current.isFile() &&
+								current.dev === item.file.dev &&
+								current.ino === item.file.ino &&
+								current.size === item.file.size &&
+								current.mtimeMs === item.file.mtimeMs &&
+								current.ctimeMs === item.file.ctimeMs
+							);
 						};
 						if (!(await sameFile())) throw new Error("文件在预览后发生变化，请重新选择");
 						const target = join(directory, basename(item.path));
 						const output = await open(target, "wx");
 						staged.push(target);
 						try {
-							await pipeline(input.createReadStream({ autoClose: false, start: 0, end: item.file.size - 1 }), output.createWriteStream());
+							await pipeline(
+								input.createReadStream({ autoClose: false, start: 0, end: item.file.size - 1 }),
+								output.createWriteStream(),
+							);
 							if (!(await sameFile())) throw new Error("文件在导入时发生变化，请重新选择");
 						} finally {
 							await output.close();
@@ -427,20 +455,29 @@ export function registerWenyouIpc(backend: PiBackend): void {
 			const window = BrowserWindow.fromWebContents(event.sender);
 			if (!window?.isFocused() || privatePreviewInFlight) return null;
 			const { peer, start, end } = args ?? {};
-			if (typeof peer !== "string" || !/^[1-9][0-9]{4,10}$/.test(peer) ||
-				!Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
-				start <= 0 || end <= start || end - start > 604800 ||
-				end > Math.floor(Date.now() / 1000) + 60) {
+			if (
+				typeof peer !== "string" ||
+				!/^[1-9][0-9]{4,10}$/.test(peer) ||
+				!Number.isSafeInteger(start) ||
+				!Number.isSafeInteger(end) ||
+				start <= 0 ||
+				end <= start ||
+				end - start > 604800 ||
+				end > Math.floor(Date.now() / 1000) + 60
+			) {
 				throw new Error("请选择一个联系人及不超过七天的已过去时间");
 			}
 			privatePreviewInFlight = true;
 			try {
 				const time = (ts: number) => new Date(ts * 1000).toLocaleString();
 				const { response } = await dialog.showMessageBox(window, {
-					type: "question", title: "预览 QQ 私聊",
+					type: "question",
+					title: "预览 QQ 私聊",
 					message: "只在这台电脑查看这段私聊？",
 					detail: `联系人 QQ：${peer}\n${time(start)} 至 ${time(end)}\n最多 60 条，不写入世界资料，不发送给模型。`,
-					buttons: ["取消", "查看"], cancelId: 0, defaultId: 0,
+					buttons: ["取消", "查看"],
+					cancelId: 0,
+					defaultId: 0,
 				});
 				if (response !== 1 || event.sender.isDestroyed()) return null;
 				return await backend.wenyou.ntqq.previewPrivate({ peer, start, end });
@@ -466,10 +503,27 @@ export function registerWenyouIpc(backend: PiBackend): void {
 				filters: [
 					{
 						name: "地图与沙盘文件",
-						extensions: ["png", "jpg", "jpeg", "jfif", "webp", "avif", "svg", "gif", "bmp", "tif", "tiff", "json", "map"],
+						extensions: [
+							"png",
+							"jpg",
+							"jpeg",
+							"jfif",
+							"webp",
+							"avif",
+							"svg",
+							"gif",
+							"bmp",
+							"tif",
+							"tiff",
+							"json",
+							"map",
+						],
 					},
 					{ name: "沙盘工程与底图 (.json / .map)", extensions: ["json", "map"] },
-					{ name: "静态地图图片", extensions: ["png", "jpg", "jpeg", "jfif", "webp", "avif", "svg", "gif", "bmp", "tif", "tiff"] },
+					{
+						name: "静态地图图片",
+						extensions: ["png", "jpg", "jpeg", "jfif", "webp", "avif", "svg", "gif", "bmp", "tif", "tiff"],
+					},
 				],
 				properties: ["openFile"],
 			};

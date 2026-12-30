@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
 	ExtensionAPI,
@@ -387,7 +387,7 @@ describe("permission-gate 扩展", () => {
 			expect(isTemporaryPath(fixtureBase)).toBe(false);
 			const isWithin = (parent: string, child: string) => {
 				const rel = relative(parent, child);
-				return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== "..");
+				return !isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`);
 			};
 			expect(isWithin(resolve(tmpdir()), fixtureBase)).toBe(false);
 			expect(isWithin(fixtureBase, resolve(tmpdir()))).toBe(false);
@@ -565,6 +565,22 @@ describe("permission-gate 扩展", () => {
 		}
 	});
 
+	it("临时路径不能通过 shell 展开或 glob 父目录免除确认", async () => {
+		const root = resolve(tmpdir());
+		const { call, confirms } = makeHarness(makeAgentDir(), false);
+		for (const command of [
+			`TARGET=../../nonexistent-canary-dir && rm -rf ${root}/$TARGET`,
+			`TARGET=../../nonexistent-canary-dir && rm -rf "${root}/$TARGET"`,
+			`rm -rf ${root}/{a/b,../../nonexistent-canary-dir}`,
+			`rm -rf "${root}/$(echo ../../nonexistent-canary-dir)"`,
+			`rm -rf ${root}/*/../..`,
+		]) {
+			const before = confirms.length;
+			await expect(call("bash", { command })).resolves.toMatchObject({ block: true });
+			expect(confirms).toHaveLength(before + 1);
+		}
+	});
+
 	it("自保护规则不受临时区影响：tmp 下的 permissions.json 写入仍确认（显式 ask 不被放松）", async () => {
 		const { call, confirms } = makeHarness(makeAgentDir(), false);
 		await expect(call("write", { path: `${resolve(tmpdir())}/permissions.json` })).resolves.toMatchObject({
@@ -700,7 +716,9 @@ describe("permission-gate 扩展", () => {
 			block: true,
 		});
 		// 命令替换与引号里的 cd 不改变外层 cwd：豁免照旧，不弹窗
-		await expect(call("bash", { command: 'git commit -m "a; cd b" && rm -rf important' })).resolves.toBeUndefined();
+		await expect(
+			call("bash", { command: 'git commit -m "a; cd b" && rm -rf important' }),
+		).resolves.toBeUndefined();
 		expect(confirms.map((c) => c.title)).toEqual([
 			"bash: rm -rf important",
 			"bash: rm -rf important",
@@ -758,9 +776,7 @@ describe("permission-gate 扩展", () => {
 		expect(confirms).toHaveLength(5); // deny 不弹窗：确认数不变
 		// temporary=ask 时记忆照常生效（round 4：记忆只对 ask 松绑）：同一命令不再确认
 		writeFileSync(join(dir, "permissions.json"), JSON.stringify({ outside: { temporary: "ask" } }));
-		await expect(
-			call("bash", { command: "case $1 in *) rm -rf important;; esac" }),
-		).resolves.toBeUndefined();
+		await expect(call("bash", { command: "case $1 in *) rm -rf important;; esac" })).resolves.toBeUndefined();
 	});
 
 	it("round 5：{} 占位符 / parallel / case 分支 cd / 变量载荷的 rm 确认（标题定位危险段）；无害 fed 形态放行", async () => {

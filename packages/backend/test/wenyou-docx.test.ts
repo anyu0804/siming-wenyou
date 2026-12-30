@@ -1,10 +1,15 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { WenyouService } from "../src/wenyou/service";
 import { inflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { buildPolicyDocx, computeCrc32, retargetPolicyDocxFont } from "../src/wenyou/docx-builder";
+import {
+	buildPolicyDocx,
+	buildZipBuffer,
+	computeCrc32,
+	retargetPolicyDocxFont,
+} from "../src/wenyou/docx-builder";
+import { WenyouService } from "../src/wenyou/service";
 
 /** 轻量 ZIP 解包验证器（直接校验 PKZIP 本地头、CRC32、DEFLATE 解压） */
 function unzipEntries(buf: Buffer): Map<string, string> {
@@ -31,6 +36,37 @@ function unzipEntries(buf: Buffer): Map<string, string> {
 }
 
 describe("纯 Node 原生 .docx 生成器", () => {
+	it("在读取中央目录条目前拒绝过多条目", () => {
+		const zip = buildZipBuffer(
+			Array.from({ length: 1001 }, (_, index) => ({ name: `${index}.bin`, data: Buffer.alloc(0) })),
+		);
+		expect(() => retargetPolicyDocxFont(zip, "simsun")).toThrow(/条目数.*1000/);
+	});
+
+	it("同时限制声明的条目大小和虚报大小时的实际解压输出", () => {
+		const zip = buildZipBuffer([{ name: "padding.bin", data: Buffer.alloc(34 * 1024 * 1024) }]);
+		expect(() => retargetPolicyDocxFont(zip, "simsun")).toThrow(/解压.*上限/);
+		const central = zip.readUInt32LE(zip.length - 6);
+		zip.writeUInt32LE(1, central + 24);
+		expect(() => retargetPolicyDocxFont(zip, "simsun")).toThrow(/解压.*上限/);
+	});
+
+	it("存储条目与压缩条目共用累计解压预算", () => {
+		const data = Buffer.alloc(16 * 1024 * 1024);
+		const zip = buildZipBuffer([
+			{ name: "extra.bin", data: Buffer.from("x") },
+			{ name: "one.bin", data },
+			{ name: "two.bin", data },
+		]);
+		const central = zip.readUInt32LE(zip.length - 6);
+		zip.writeUInt16LE(0, 8);
+		zip.writeUInt16LE(0, central + 10);
+		zip.writeUInt32LE(1, 18);
+		zip.writeUInt32LE(1, central + 20);
+		zip.write("x", 30 + "extra.bin".length);
+		expect(() => retargetPolicyDocxFont(zip, "simsun")).toThrow(/解压.*上限/);
+	});
+
 	it("正式国策 Word 包的正文、标题和元数据不携带明确标注的 QQ 号", async () => {
 		const cwd = await mkdtemp(join(tmpdir(), "wenyou-docx-privacy-"));
 		try {
@@ -140,8 +176,12 @@ describe("纯 Node 原生 .docx 生成器", () => {
 
 		// 每条有序列表均为独立 <w:p> 且保留原始序号，不粘连成同一段
 		const paragraphs = [...doc.matchAll(/<w:p>[\s\S]*?<\/w:p>/g)].map((m) => m[0]);
-		expect(paragraphs.some((p) => p.includes("今春防务以稳守清源为主。") && !p.includes("1. 河阳镇"))).toBe(true);
-		expect(paragraphs.some((p) => p.includes("1. 河阳镇收拢三县常平仓春粮八万石。") && !p.includes("2. 临河渡"))).toBe(true);
+		expect(paragraphs.some((p) => p.includes("今春防务以稳守清源为主。") && !p.includes("1. 河阳镇"))).toBe(
+			true,
+		);
+		expect(
+			paragraphs.some((p) => p.includes("1. 河阳镇收拢三县常平仓春粮八万石。") && !p.includes("2. 临河渡")),
+		).toBe(true);
 		expect(paragraphs.some((p) => p.includes("2. 临河渡北岸增筑烽燧三座。"))).toBe(true);
 		expect(paragraphs.some((p) => p.includes("一、官盐三万引按约发往凉州。"))).toBe(true);
 	});
@@ -187,7 +227,9 @@ describe("纯 Node 原生 .docx 生成器", () => {
 		// 无空格顿号/括号条陈独立分段，绝不粘连
 		expect(paragraphs.some((p) => p.includes("一、整军备战") && !p.includes("二、理财开源"))).toBe(true);
 		expect(paragraphs.some((p) => p.includes("二、理财开源") && !p.includes("（一）清点"))).toBe(true);
-		expect(paragraphs.some((p) => p.includes("（一）清点三县库粮。") && !p.includes("（二）核减"))).toBe(true);
+		expect(paragraphs.some((p) => p.includes("（一）清点三县库粮。") && !p.includes("（二）核减"))).toBe(
+			true,
+		);
 		expect(paragraphs.some((p) => p.includes("1、核发步卒冬衣。") && !p.includes("2、修缮"))).toBe(true);
 
 		// 算式星号 2 * 3 * 4 完整保留，而 *重点* 正常转为斜体

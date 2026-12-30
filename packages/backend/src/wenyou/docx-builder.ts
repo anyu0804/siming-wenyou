@@ -419,6 +419,11 @@ export function buildPolicyDocx(input: PolicyDocxInput): Buffer {
 	return buildZipBuffer(entries, Number.isNaN(createdDate.getTime()) ? new Date() : createdDate);
 }
 
+const MAX_ZIP_ENTRIES = 1000;
+const MAX_ENTRY_BYTES = 16 * 1024 * 1024;
+const MAX_TOTAL_BYTES = 32 * 1024 * 1024;
+const ZIP_SIZE_ERROR = "Word (.docx) 解压大小超过上限（单项 16 MiB，合计 32 MiB）";
+
 function readZipEntries(buf: Buffer): ZipEntry[] {
 	// 从末尾定位 EOCD（0x06054b50），通过中央目录读取每项精确尺寸与偏移，兼容含数据描述符的第三方 .docx
 	let eocdOffset = -1;
@@ -433,6 +438,7 @@ function readZipEntries(buf: Buffer): ZipEntry[] {
 		throw new Error("无效的 Word (.docx) 压缩包：缺少中央目录结束标记");
 	}
 	const entryCount = buf.readUInt16LE(eocdOffset + 10);
+	if (entryCount > MAX_ZIP_ENTRIES) throw new Error(`Word (.docx) 条目数超过上限 ${MAX_ZIP_ENTRIES}`);
 	const centralSize = buf.readUInt32LE(eocdOffset + 12);
 	const centralOffset = buf.readUInt32LE(eocdOffset + 16);
 	if (centralOffset + centralSize > buf.length) {
@@ -440,6 +446,7 @@ function readZipEntries(buf: Buffer): ZipEntry[] {
 	}
 
 	const entries: ZipEntry[] = [];
+	let remaining = MAX_TOTAL_BYTES;
 	let cursor = centralOffset;
 	for (let i = 0; i < entryCount; i += 1) {
 		if (cursor + 46 > buf.length || buf.readUInt32LE(cursor) !== 0x02014b50) {
@@ -449,6 +456,8 @@ function readZipEntries(buf: Buffer): ZipEntry[] {
 		const crc = buf.readUInt32LE(cursor + 16);
 		const compSize = buf.readUInt32LE(cursor + 20);
 		const uncompSize = buf.readUInt32LE(cursor + 24);
+		const budget = Math.min(MAX_ENTRY_BYTES, remaining);
+		if (uncompSize > budget || (method === 0 && compSize > budget)) throw new Error(ZIP_SIZE_ERROR);
 		const nameLen = buf.readUInt16LE(cursor + 28);
 		const extraLen = buf.readUInt16LE(cursor + 30);
 		const commentLen = buf.readUInt16LE(cursor + 32);
@@ -468,12 +477,19 @@ function readZipEntries(buf: Buffer): ZipEntry[] {
 		const compData = buf.subarray(dataStart, dataStart + compSize);
 		let raw: Buffer;
 		if (method === 0) {
-			raw = Buffer.from(compData);
+			raw = compData;
 		} else if (method === 8) {
-			raw = inflateRawSync(compData);
+			try {
+				raw = inflateRawSync(compData, { maxOutputLength: Math.max(1, budget) });
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code === "ERR_BUFFER_TOO_LARGE") throw new Error(ZIP_SIZE_ERROR);
+				throw error;
+			}
 		} else {
 			throw new Error(`不支持的 Word (.docx) 压缩方式：${method}`);
 		}
+		if (raw.length > budget) throw new Error(ZIP_SIZE_ERROR);
+		remaining -= raw.length;
 		if (raw.length !== uncompSize || computeCrc32(raw) !== crc) {
 			throw new Error(`Word (.docx) 条目校验失败（${name}）`);
 		}

@@ -2,6 +2,7 @@ import { type ChatRow, previewExcerpt, type SessionNavigationEntry } from "@perc
 import { describe, expect, it, vi } from "vitest";
 
 import {
+	createTurnRail,
 	NEAR_RANGE,
 	nearDistance,
 	RAIL_EXCERPT_CHARS,
@@ -44,6 +45,32 @@ const nav = (entryId: string, excerpt = entryId): SessionNavigationEntry => ({
 });
 
 describe("railNodes", () => {
+	it("updates only the last preview and reuses the array beyond the excerpt limit", () => {
+		const history = Array.from({ length: 1000 }, (_, index) => user(`u${index}`, "q", `e${index}`));
+		const prepare = createTurnRail(history, [nav("old"), nav("e0")]);
+		const question = user("live", "latest", "new");
+		const first = prepare([question, assistant("stream", "a")]);
+		const reply = "b".repeat(RAIL_EXCERPT_CHARS);
+		const next = prepare([question, assistant("stream", reply)]);
+		expect(next[0]?.key).toBe("nav:old");
+		expect(next[1000]).toBe(first[1000]);
+		expect(first.at(-1)?.reply).toBe("a");
+		expect(next.at(-1)).toMatchObject({ index: 1000, reply });
+		expect(next.slice(-1)[0]).toBe(next.at(-1));
+		expect(sameMarkers(first, next)).toBe(true);
+		expect(prepare([question, assistant("stream", `${reply}more`)])).toBe(next);
+		expect(prepare([user("new-key", "new question")]).at(-1)?.key).toBe("new-key");
+	});
+
+	it("uses the active turn's entry to cut unloaded navigation when history has no user", () => {
+		const navigation = [nav("old"), nav("current")];
+		const history = [meta("tools")];
+		const current = [user("current", "hello", "current"), assistant("reply")];
+		const prepare = createTurnRail(history, navigation);
+		expect(prepare(current)).toEqual(railNodes([...history, ...current], navigation));
+		expect(prepare([])).toEqual([]);
+	});
+
 	it("一条用户消息一个节点；助手回复、工具组不产生节点", () => {
 		const nodes = railNodes(
 			[

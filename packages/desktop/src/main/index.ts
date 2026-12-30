@@ -22,7 +22,7 @@ import {
 	wenyouNtqqAssetsDir,
 	wenyouSkillsDir,
 } from "./wenyou-protocol";
-import { applyChromeTheme, createWindow, markQuitting, resolveTheme } from "./window";
+import { applyChromeTheme, createWindow, markQuitting, resolveTheme, setInitialWindowZoom } from "./window";
 import { sanitizeWindowBounds } from "./window-bounds";
 
 const log = createLogger("main");
@@ -97,6 +97,7 @@ if (hasSingleInstanceLock) {
 
 		if (releaseChannel === "dev") app.dock?.setIcon(join(__dirname, "../../build/icon-dev.png"));
 		const uiState = await loadUiState();
+		setInitialWindowZoom(uiState?.windowZoomFactor ?? 1);
 		nativeTheme.themeSource = uiState?.theme ?? "system";
 		const initialBounds = sanitizeWindowBounds(
 			uiState?.windowBounds ?? null,

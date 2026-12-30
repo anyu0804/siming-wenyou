@@ -17,17 +17,23 @@ vi.mock("@percho/shared", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("@percho/shared")>();
 	return {
 		...actual,
-		buildChatRows: ({ messages }: any) =>
-			messages.map((message: any) => ({ kind: "message", key: message.id, message })),
+		buildChatRows: ({ messages, streaming }: any) =>
+			(streaming ? [...messages, streaming] : messages).map((message: any) => ({
+				kind: "message",
+				key: message.id,
+				message,
+			})),
 		deriveTurnChanges: () => [],
 		deriveTurnTimings: () => [],
 		isAgentWorking: () => false,
 	};
 });
 vi.mock("../../stores/sessions", () => ({
-	useSessionsStore: Object.assign((select: any) => select({ activeSessionId: fixture.active }), {
-		getState: () => ({ activeSessionId: fixture.active, sessions: [] }),
-	}),
+	useSessionsStore: Object.assign(
+		(select: any) =>
+			select({ activeSessionId: fixture.active, sessions: [{ sessionId: "A", name: "Test A" }] }),
+		{ getState: () => ({ activeSessionId: fixture.active, sessions: [] }) },
+	),
 }));
 vi.mock("../../stores/transcript", () => ({
 	selectTranscript: (state: any, id: string) => state.bySession[id],
@@ -62,7 +68,7 @@ vi.mock("../ui/DeferredDetails", async () => {
 	return { SessionViewContext: React.createContext(null) };
 });
 vi.mock("./MessageItem", () => ({
-	MessageItem: ({ message }: any) => <div data-target={message.id}>{message.id}</div>,
+	MessageItem: ({ message }: any) => <div data-target={message.id}>{message.text ?? message.id}</div>,
 }));
 vi.mock("./MessageRail", () => ({
 	MessageRail: ({ onJump }: any) => (
@@ -77,7 +83,7 @@ vi.mock("./MessageRail", () => ({
 	),
 }));
 vi.mock("./message-rail", () => ({
-	railNodes: () => (fixture.rail ? [{ index: 0 }, { index: 1 }] : []),
+	createTurnRail: () => () => (fixture.rail ? [{ index: 0 }, { index: 1 }] : []),
 	turnsInView: () => (fixture.rail ? { from: 1, to: 1 } : null),
 }));
 vi.mock("./virtual-window", () => ({
@@ -227,6 +233,31 @@ afterEach(async () => {
 });
 
 describe("MessageList scroll regressions", () => {
+	it("keeps the session heading and keyboard listeners while the mounted reply streams", async () => {
+		const messages = [message("earlier"), message("latest")];
+		const stream = async (text: string) => {
+			fixture.transcripts.A = {
+				...fixture.transcripts.A,
+				messages,
+				streaming: { kind: "assistant", id: "reply", text },
+			};
+			await render();
+		};
+		await stream("first");
+		expect(host.querySelectorAll("h1")).toHaveLength(1);
+		expect(host.querySelector("h1")?.textContent).toBe("Test A");
+		const added = vi.spyOn(document, "addEventListener");
+		const removed = vi.spyOn(document, "removeEventListener");
+		const column = host.querySelector("[data-chat-column]")!;
+		const scans = vi.spyOn(column, "querySelectorAll");
+		await stream("first second");
+		await stream("first second third");
+		expect(host.querySelector('[data-target="reply"]')?.textContent).toBe("first second third");
+		expect(scans).not.toHaveBeenCalled();
+		expect(added.mock.calls.filter(([type]) => type === "keydown")).toHaveLength(0);
+		expect(removed.mock.calls.filter(([type]) => type === "keydown")).toHaveLength(0);
+	});
+
 	it.each([
 		{ deltaY: 1, deltaX: 0 },
 		{ deltaY: 0, deltaX: 20 },

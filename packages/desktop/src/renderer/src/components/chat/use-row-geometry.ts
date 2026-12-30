@@ -20,9 +20,7 @@ export function useRowGeometry(
 	scrollRef: RefObject<HTMLDivElement | null>,
 	positions: RowPositions,
 	version: string,
-	rows: unknown,
-	start: number,
-	end: number,
+	rendered: readonly { key: string }[],
 	layoutTick: number,
 	following: boolean,
 	onChange: () => void,
@@ -33,6 +31,8 @@ export function useRowGeometry(
 	const callbacks = useRef({ onChange, onResize, following, pinAnchor, canAnchor });
 	callbacks.current = { onChange, onResize, following, pinAnchor, canAnchor };
 	const observerRef = useRef<ResizeObserver | null>(null);
+	const observedKeys = useRef<string | null>(null);
+	const wasFollowing = useRef(following);
 	const targets = useRef(new Set<Element>());
 	const anchor = useRef<{ key: string; top: number } | null>(null);
 	const pendingScrollTop = useRef<number | null>(null);
@@ -156,6 +156,7 @@ export function useRowGeometry(
 			resizeObserver.disconnect();
 			targets.current.clear();
 			observerRef.current = null;
+			observedKeys.current = null;
 			invalidateRef.current = null;
 			snapshotRef.current = null;
 			clearAnchor(false);
@@ -163,21 +164,27 @@ export function useRowGeometry(
 		};
 	}, [contentRef, scrollRef, positions]);
 
-	// Reconcile targets after a window or row change, and restore a pending layout anchor.
+	const mountedKeys = JSON.stringify(rendered.map((row) => row.key));
 	// biome-ignore lint/correctness/useExhaustiveDependencies: rows and window identify the rendered DOM
 	useLayoutEffect(() => {
 		const observer = observerRef.current;
 		const content = contentRef.current;
 		if (!observer || !content) return;
-		const next = new Set(
-			Array.from(
-				content.querySelectorAll(":scope > [data-chat-row-key]"),
-				(wrapper) => wrapper.firstElementChild,
-			).filter((child): child is Element => child !== null),
-		);
-		for (const target of targets.current) if (!next.has(target)) observer.unobserve(target);
-		for (const target of next) if (!targets.current.has(target)) observer.observe(target);
-		targets.current = next;
+		const changed = observedKeys.current !== mountedKeys;
+		if (changed) {
+			const next = new Set(
+				Array.from(
+					content.querySelectorAll(":scope > [data-chat-row-key]"),
+					(wrapper) => wrapper.firstElementChild,
+				).filter((child): child is Element => child !== null),
+			);
+			for (const target of targets.current) if (!next.has(target)) observer.unobserve(target);
+			for (const target of next) if (!targets.current.has(target)) observer.observe(target);
+			targets.current = next;
+			observedKeys.current = mountedKeys;
+		}
+		const followChanged = wasFollowing.current !== following;
+		wasFollowing.current = following;
 		if (versionRef.current !== version) {
 			versionRef.current = version;
 			invalidateRef.current?.();
@@ -192,6 +199,6 @@ export function useRowGeometry(
 			callbacks.current.pinAnchor?.(null);
 			callbacks.current.onChange();
 		}
-		snapshotRef.current?.();
-	}, [contentRef, scrollRef, positions, version, rows, start, end, layoutTick, following]);
+		if (changed || followChanged || saved || !stable.current) snapshotRef.current?.();
+	}, [contentRef, scrollRef, positions, version, mountedKeys, layoutTick, following]);
 }

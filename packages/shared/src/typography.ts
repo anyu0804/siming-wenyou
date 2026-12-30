@@ -14,17 +14,17 @@
  * - 脏值（非有限数、越界、缺字段）一律回落基准值 —— 手改 ui-state.json 也不会把界面搞坏。
  */
 
-/** 界面字号：基准 = 迁移前现状 13px（乘数 1）；四档 小 / 默认 / 大 / 更大 */
+/** 界面字号：基准 = 迁移前现状 13px（乘数 1） */
 export const UI_FONT_SIZE_BASE = 13;
-export const UI_FONT_SIZE_PRESETS = [12, 13, 15, 17] as const;
+export const UI_FONT_SIZE_PRESETS = [12, 13, 15, 17, 20, 26] as const;
 export const UI_FONT_SIZE_MIN = 11;
-export const UI_FONT_SIZE_MAX = 19;
+export const UI_FONT_SIZE_MAX = 26;
 
-/** 代码字号：基准 = 迁移前现状 12.5px（乘数 1）；四档 小 / 默认 / 大 / 更大 */
+/** 代码字号：基准 = 迁移前现状 12.5px（乘数 1） */
 export const CODE_FONT_SIZE_BASE = 12.5;
-export const CODE_FONT_SIZE_PRESETS = [11, 12.5, 14, 16] as const;
+export const CODE_FONT_SIZE_PRESETS = [11, 12.5, 14, 16, 20, 25] as const;
 export const CODE_FONT_SIZE_MIN = 9;
-export const CODE_FONT_SIZE_MAX = 20;
+export const CODE_FONT_SIZE_MAX = 25;
 
 /**
  * token 表里允许出现的 px 取值（= `styles/typography.css` 里的全部 `.text-ui-*`）。

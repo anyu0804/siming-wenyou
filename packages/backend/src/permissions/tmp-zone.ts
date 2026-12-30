@@ -61,26 +61,38 @@ interface SegmentToken {
 	text: string;
 	/** 是否曾加引号（引号内 * / ? 是字面字符，不算 glob——bash 语义） */
 	quoted: boolean;
+	expands: boolean;
+	glob: boolean;
 }
 
 /**
  * 引号感知 tokenize：引号外空白切分，剥配对引号并记录 quoted 标志。
- * 简化点（与 fail-safe 方向一致，宁可多弹不误放）：不处理反斜杠转义（\ 空格、\" 等）——
- * 含反斜杠的 token 按字面路径判定，resolve 后通常不在临时区 → 不豁免。
+ * 对非单引号上下文中可能改变引号/展开边界的反斜杠转义（如 `\'$(id)\'`、`\"`、`\\`、尾反斜杠等）
+ * 一律 fail-safe 返回空列表拒绝豁免，同时保留 Windows 常规路径分隔符（`\` 后接普通文件名字符）。
  */
 function tokenizeSegment(segment: string): SegmentToken[] {
 	const tokens: SegmentToken[] = [];
 	let current = "";
 	let quoted = false;
+	let expands = false;
+	let glob = false;
 	let quote: string | null = null;
 	const push = () => {
 		if (current.length > 0 || quoted) {
-			tokens.push({ text: current, quoted });
+			tokens.push({ text: current, quoted, expands, glob });
 			current = "";
 			quoted = false;
+			expands = false;
+			glob = false;
 		}
 	};
-	for (const ch of segment) {
+	for (let i = 0; i < segment.length; i++) {
+		const ch = segment.charAt(i);
+		if (quote !== "'" && ch === "\\") {
+			const next = segment[i + 1];
+			if (next === undefined || next === "\\" || /['"$`~{}*?[\s]/.test(next)) return [];
+		}
+		if (quote !== "'" && (ch === "$" || ch === "`")) expands = true;
 		if (quote) {
 			if (ch === quote) quote = null;
 			else current += ch;
@@ -95,8 +107,11 @@ function tokenizeSegment(segment: string): SegmentToken[] {
 			push();
 			continue;
 		}
+		if ("{}~".includes(ch)) expands = true;
+		if ("*?[".includes(ch)) glob = true;
 		current += ch;
 	}
+	if (quote) return [];
 	push();
 	return tokens;
 }
@@ -104,16 +119,10 @@ function tokenizeSegment(segment: string): SegmentToken[] {
 /** env 赋值前缀形态：VAR=val（shell 前缀赋值，rm 段内出现时跳过、不当路径） */
 const ASSIGNMENT_PREFIX = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
-/** 未加引号的 glob 字符（* 或 ?） */
-function isGlobToken(token: SegmentToken): boolean {
-	return !token.quoted && /[*?]/.test(token.text);
-}
-
 /**
  * rm 段豁免判定：引号感知 tokenize → 跳过 flag / `--` 前的赋值前缀 → 剩余 token 全部视为
  * 路径参数 → 绝对路径直接判、相对路径按 cwd resolve → 存在路径参数且全部落在临时区才豁免。
  * 任一 token 判不中（变量、~、相对路径落界外、混合目标）→ false（fail-safe：宁可多弹，不可误放）。
- * glob token（未加引号且含 * / ?）取 dirname 判定；加引号的按字面路径判定。
  * cwd 缺省时相对路径无从证明 → 仅全绝对路径目标可判（fail-safe）。
  */
 export function rmSegmentExempt(segment: string, cwd?: string): boolean {
@@ -122,6 +131,7 @@ export function rmSegmentExempt(segment: string, cwd?: string): boolean {
 	const paths: SegmentToken[] = [];
 	let endOfFlags = false;
 	for (const token of tokens.slice(1)) {
+		if (token.expands) return false;
 		if (!endOfFlags && !token.quoted && token.text === "--") {
 			endOfFlags = true;
 			continue;
@@ -141,9 +151,8 @@ export function rmSegmentExempt(segment: string, cwd?: string): boolean {
 	if (paths.some((p) => p.text.includes("{}"))) return false;
 	if (cwd === undefined && paths.some((p) => !isAbsolute(p.text))) return false;
 	return paths.every((token) => {
-		const literal = isGlobToken(token) ? dirname(token.text) : token.text;
-		return isAbsolute(literal)
-			? isTemporaryPath(literal)
-			: cwd !== undefined && isTemporaryPath(resolve(cwd, literal));
+		if (token.glob && /(?:^|[\\/])\.\.(?:$|[\\/])/.test(token.text)) return false;
+		const target = resolve(cwd ?? "", token.text);
+		return isTemporaryPath(target) && isTemporaryPath(dirname(target));
 	});
 }

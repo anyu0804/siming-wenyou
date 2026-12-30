@@ -134,15 +134,20 @@ nav.tabs .glyph { font-size: 17px; line-height: 1; }
 .mapwrap img { display: block; width: 100%; height: auto; transition: width .15s ease; }
 .empty { color: var(--ink-dim); font-size: 13px; padding: 10px 0; }
 .hint { color: var(--ink-dim); font-size: 12px; }
+.sr-only {
+	position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+	overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
 .drawer {
 	position: fixed; inset: auto 0 0 0; z-index: 20; max-height: 72vh; overflow: auto;
+	width: 100%; max-width: none; margin: 0; border: 0; color: var(--ink);
 	background: var(--surface); border-top: 1px solid var(--line);
 	border-radius: 16px 16px 0 0; padding: 14px 16px calc(16px + env(safe-area-inset-bottom));
 	box-shadow: 0 -12px 40px rgba(0, 0, 0, .28);
 }
-.drawer[hidden] { display: none; }
-.scrim { position: fixed; inset: 0; z-index: 15; background: rgba(0, 0, 0, .45); }
-.scrim[hidden] { display: none; }
+.drawer:not([open]) { display: none; }
+.drawer::backdrop { background: rgba(0, 0, 0, .45); }
+.drawer.fallback[open] { display: block; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .45); }
 .msg { border-bottom: 1px dashed var(--line); padding: 6px 0; font-size: 13px; }
 .msg b { color: var(--accent); font-weight: 600; }
 .pill { font-size: 11px; border-radius: 999px; padding: 2px 8px; background: var(--surface-2); color: var(--ink-dim); }
@@ -166,6 +171,7 @@ const MOBILE_JS = `
 		ledgerFilter: "all", mapIndex: 0, mapZoom: 0
 	};
 	var chatCards = new Map();
+	var drawerTrigger = null;
 
 	function el(id) { return document.getElementById(id); }
 	function text(node, value) { node.textContent = value == null ? "" : String(value); }
@@ -248,7 +254,9 @@ const MOBILE_JS = `
 		var tabs = document.querySelectorAll("nav.tabs button");
 		for (var index = 0; index < tabs.length; index++) {
 			var button = tabs[index];
-			button.setAttribute("aria-selected", button.getAttribute("data-tab") === tab ? "true" : "false");
+			var selected = button.getAttribute("data-tab") === tab;
+			button.setAttribute("aria-selected", String(selected));
+			button.tabIndex = selected ? 0 : -1;
 		}
 		["briefing", "ledger", "atlas", "chat"].forEach(function (name) {
 			el("panel-" + name).hidden = name !== tab;
@@ -288,12 +296,19 @@ const MOBILE_JS = `
 		var drawer = el("drawer");
 		var body = el("drawer-body");
 		clear(body);
-		body.appendChild(make("p", "empty", "正在读取原话上下文…"));
-		drawer.hidden = false;
-		el("scrim").hidden = false;
+		var loading = body.appendChild(make("p", "empty", "正在读取原话上下文…"));
+		drawerTrigger = document.activeElement;
+		if (typeof drawer.showModal === "function") {
+			if (!drawer.open) drawer.showModal();
+		} else {
+			drawer.classList.add("fallback");
+			drawer.setAttribute("open", "");
+		}
+		el("drawer-close").focus();
 		api("/api/wenyou/source?world=" + encodeURIComponent(state.world || "") +
 			"&sourceId=" + encodeURIComponent(sourceId) + "&window=" + WINDOW)
 			.then(function (context) {
+				if (body.firstChild !== loading) return;
 				clear(body);
 				body.appendChild(make("h2", null, "原话回溯 · " + (context.groupName || "")));
 				body.appendChild(make("p", "hint", "共 " + (context.totalGroupMessages || context.messages.length) +
@@ -307,9 +322,27 @@ const MOBILE_JS = `
 				});
 			})
 			.catch(function () {
+				if (body.firstChild !== loading) return;
 				clear(body);
 				body.appendChild(make("p", "error", "读取失败：链接可能已过期，请回到桌面端重新开启互联。"));
 			});
+	}
+
+	function restoreDrawerFocus() {
+		if (el("drawer").hasAttribute("open")) return;
+		var trigger = drawerTrigger;
+		drawerTrigger = null;
+		if (trigger && document.contains(trigger)) trigger.focus();
+	}
+
+	function closeDrawer() {
+		var drawer = el("drawer");
+		if (typeof drawer.close === "function") {
+			drawer.close();
+		} else {
+			drawer.removeAttribute("open");
+			restoreDrawerFocus();
+		}
 	}
 
 	function renderBriefing() {
@@ -431,11 +464,15 @@ const MOBILE_JS = `
 	}
 
 	function renderAtlas() {
-		var panel = el("panel-atlas");
-		clear(panel);
+		var stateCard = el("atlas-state");
+		var mapCard = el("atlas-map");
+		var docCard = el("atlas-docs");
+		clear(stateCard);
+		clear(mapCard);
+		clear(docCard);
+		clear(el("doc-view"));
 		var overview = state.overview;
 		if (!overview) return;
-		var stateCard = make("section", "card");
 		var world = overview.worldState;
 		if (world) {
 			stateCard.appendChild(make("h2", null, "核心状态"));
@@ -455,33 +492,51 @@ const MOBILE_JS = `
 			(world.entities || []).forEach(function (entity) {
 				stateCard.appendChild(make("h3", null, entity.name + (entity.status ? "（" + entity.status + "）" : "")));
 				var table = make("table", "metrics");
+				var head = table.createTHead().insertRow();
+				["指标", "数值"].forEach(function (label) {
+					var header = make("th", null, label);
+					header.setAttribute("scope", "col");
+					head.appendChild(header);
+				});
+				var body = table.createTBody();
 				(entity.metrics || []).forEach(function (metric) {
-					var row = document.createElement("tr");
-					row.appendChild(make("td", null, metric.label || metric.key));
+					var row = body.insertRow();
+					var label = make("th", null, metric.label || metric.key);
+					label.setAttribute("scope", "row");
+					row.appendChild(label);
 					row.appendChild(make("td", null, String(metric.value) + (metric.unit || "")));
-					table.appendChild(row);
 				});
 				stateCard.appendChild(table);
 			});
 		} else {
 			stateCard.appendChild(make("p", "empty", "该世界还没有 world-state.json。"));
 		}
-		panel.appendChild(stateCard);
 
 		var maps = overview.maps || [];
-		var mapCard = make("section", "card");
 		mapCard.appendChild(make("h2", null, "态势图（" + maps.length + "）"));
 		if (!maps.length) {
 			mapCard.appendChild(make("p", "empty", "还没有登记地图。"));
 		} else {
-			state.mapIndex = Math.min(state.mapIndex, maps.length - 1);
-			var current = maps[state.mapIndex];
-			mapCard.appendChild(make("p", "hint", current.name + (current.yearLabel ? " · " + current.yearLabel : "")));
+			var caption = mapCard.appendChild(make("p", "hint"));
 			var wrap = make("div", "mapwrap");
 			var image = document.createElement("img");
-			image.alt = current.name || "态势图";
-			image.style.width = (100 + state.mapZoom * 40) + "%";
-			image.src = scrubUrl(current.mobileUrl);
+			var updateAtlasMap = function (zoomDelta) {
+				if (zoomDelta) {
+					var zoom = Math.max(0, Math.min(4, state.mapZoom + zoomDelta));
+					if (state.mapZoom === zoom) return;
+					state.mapZoom = zoom;
+				} else {
+					var current = maps[state.mapIndex];
+					state.mapZoom = 0;
+					text(caption, current.name + (current.yearLabel ? " · " + current.yearLabel : ""));
+					image.alt = current.name || "态势图";
+					image.src = scrubUrl(current.mobileUrl);
+					wrap.scrollLeft = 0;
+					wrap.scrollTop = 0;
+				}
+				image.style.width = (100 + state.mapZoom * 40) + "%";
+			};
+			updateAtlasMap();
 			wrap.appendChild(image);
 			mapCard.appendChild(wrap);
 			var zoomRow = make("div", "row");
@@ -489,14 +544,8 @@ const MOBILE_JS = `
 			var zoomIn = make("button", null, "放大");
 			zoomOut.type = "button";
 			zoomIn.type = "button";
-			zoomOut.addEventListener("click", function () {
-				state.mapZoom = Math.max(0, state.mapZoom - 1);
-				renderAtlas();
-			});
-			zoomIn.addEventListener("click", function () {
-				state.mapZoom = Math.min(4, state.mapZoom + 1);
-				renderAtlas();
-			});
+			zoomOut.addEventListener("click", function () { updateAtlasMap(-1); });
+			zoomIn.addEventListener("click", function () { updateAtlasMap(1); });
 			zoomRow.appendChild(zoomOut);
 			zoomRow.appendChild(zoomIn);
 			if (maps.length > 1) {
@@ -504,50 +553,43 @@ const MOBILE_JS = `
 				next.type = "button";
 				next.addEventListener("click", function () {
 					state.mapIndex = (state.mapIndex + 1) % maps.length;
-					state.mapZoom = 0;
-					renderAtlas();
+					updateAtlasMap();
 				});
 				zoomRow.appendChild(next);
 			}
 			mapCard.appendChild(zoomRow);
 		}
-		panel.appendChild(mapCard);
 
 		var docs = overview.canonDocs || [];
-		var docCard = make("section", "card");
 		docCard.appendChild(make("h2", null, "设定与编年史（" + docs.length + "）"));
 		if (!docs.length) docCard.appendChild(make("p", "empty", "还没有定稿文档。"));
 		docs.forEach(function (doc) {
 			var button = make("button", null, (doc.kind === "chronicle" ? "编年" : "设定") + " · " + doc.title);
 			button.type = "button";
+			button.setAttribute("aria-controls", "doc-view");
+			button.setAttribute("aria-expanded", "false");
 			button.style.display = "block";
 			button.style.width = "100%";
 			button.style.margin = "6px 0";
 			button.addEventListener("click", function () { openDoc(doc.relPath, button); });
 			docCard.appendChild(button);
 		});
-		panel.appendChild(docCard);
-		var docView = document.createElement("div");
-		docView.id = "doc-view";
-		panel.appendChild(docView);
 	}
 
 	function openDoc(relPath, button) {
 		var holder = el("doc-view");
-		if (!holder) return;
-		if (button.getAttribute("data-open") === "1") {
-			button.setAttribute("data-open", "0");
-			clear(holder);
-			return;
+		var expand = button.getAttribute("aria-expanded") !== "true";
+		var buttons = el("atlas-docs").querySelectorAll("button");
+		for (var index = 0; index < buttons.length; index++) {
+			buttons[index].setAttribute("aria-expanded", String(expand && buttons[index] === button));
 		}
-		var opened = document.querySelectorAll("#panel-atlas button[data-open='1']");
-		for (var idx = 0; idx < opened.length; idx++) opened[idx].setAttribute("data-open", "0");
-		button.setAttribute("data-open", "1");
 		clear(holder);
-		holder.appendChild(make("p", "empty", "正在读取定稿文档…"));
+		if (!expand) return;
+		var loading = holder.appendChild(make("p", "empty", "正在读取定稿文档…"));
 		api("/api/wenyou/canon?world=" + encodeURIComponent(state.world || "") +
 			"&path=" + encodeURIComponent(relPath))
 			.then(function (doc) {
+				if (holder.firstChild !== loading) return;
 				clear(holder);
 				var card = make("section", "card");
 				card.appendChild(make("h2", null, relPath.split("/").pop()));
@@ -556,6 +598,7 @@ const MOBILE_JS = `
 				holder.scrollIntoView({ behavior: "smooth", block: "start" });
 			})
 			.catch(function () {
+				if (holder.firstChild !== loading) return;
 				clear(holder);
 				holder.appendChild(make("p", "error", "读取失败或该文档不在允许范围内。"));
 			});
@@ -839,6 +882,17 @@ const MOBILE_JS = `
 			tabs[index].addEventListener("click", function (event) {
 				setTab(event.currentTarget.getAttribute("data-tab"));
 			});
+			tabs[index].addEventListener("keydown", function (event) {
+				var position = Array.prototype.indexOf.call(tabs, event.currentTarget);
+				if (event.key === "ArrowLeft") position = (position + tabs.length - 1) % tabs.length;
+				else if (event.key === "ArrowRight") position = (position + 1) % tabs.length;
+				else if (event.key === "Home") position = 0;
+				else if (event.key === "End") position = tabs.length - 1;
+				else return;
+				event.preventDefault();
+				setTab(tabs[position].getAttribute("data-tab"));
+				tabs[position].focus();
+			});
 		}
 		el("world-select").addEventListener("change", function (event) {
 			state.world = event.target.value;
@@ -857,14 +911,34 @@ const MOBILE_JS = `
 		el("token-input").addEventListener("keydown", function (event) {
 			if (event.key === "Enter") submitTokenForm();
 		});
-		el("scrim").addEventListener("click", function () {
-			el("drawer").hidden = true;
-			el("scrim").hidden = true;
+		var drawer = el("drawer");
+		el("drawer-close").addEventListener("click", closeDrawer);
+		drawer.addEventListener("close", restoreDrawerFocus);
+		drawer.addEventListener("cancel", function (event) {
+			event.preventDefault();
+			closeDrawer();
 		});
-		el("drawer-close").addEventListener("click", function () {
-			el("drawer").hidden = true;
-			el("scrim").hidden = true;
+		drawer.addEventListener("keydown", function (event) {
+			if (event.key === "Escape") {
+				event.preventDefault();
+				closeDrawer();
+			} else if (event.key === "Tab" && typeof drawer.showModal !== "function") {
+				event.preventDefault();
+				el("drawer-close").focus();
+			}
 		});
+		drawer.addEventListener("click", function (event) {
+			if (event.target !== drawer) return;
+			var rect = drawer.getBoundingClientRect();
+			if (event.clientX < rect.left || event.clientX >= rect.right ||
+				event.clientY < rect.top || event.clientY >= rect.bottom) closeDrawer();
+		});
+		document.addEventListener("click", function (event) {
+			if (!drawer.hasAttribute("open") || typeof drawer.showModal === "function" || drawer.contains(event.target)) return;
+			event.preventDefault();
+			event.stopPropagation();
+			closeDrawer();
+		}, true);
 		window.addEventListener("visibilitychange", function () {
 			if (document.visibilityState === "visible" && state.tab === "chat") loadSnapshot();
 		});
@@ -899,6 +973,7 @@ export function renderMobileObserverHtml(): string {
 		<section class="card">
 			<h1>需要访问链接</h1>
 			<p>请粘贴桌面端「设置 → 跨设备互联」里复制的完整链接（含 <code>?t=</code> 令牌），或直接粘贴令牌本身。</p>
+			<label for="token-input">访问链接或令牌</label>
 			<input id="token-input" type="text" inputmode="text" autocomplete="off" placeholder="http://192.168.x.x:7331/?t=… 或 令牌" />
 			<p id="token-error" class="error"></p>
 			<button id="token-submit" class="primary" type="button">打开观察页</button>
@@ -915,16 +990,19 @@ export function renderMobileObserverHtml(): string {
 		<select id="world-select" aria-label="切换文游世界" style="width:auto;max-width:42%"></select>
 	</header>
 	<main>
-		<section id="panel-briefing"></section>
-		<section id="panel-ledger" hidden>
+		<section id="panel-briefing" role="tabpanel" aria-labelledby="tab-briefing"></section>
+		<section id="panel-ledger" role="tabpanel" aria-labelledby="tab-ledger" hidden>
 			<div id="ledger-filters" class="row"></div>
 			<div id="ledger-list"></div>
 			<div id="ledger-policies"></div>
 		</section>
-		<section id="panel-atlas" hidden>
+		<section id="panel-atlas" role="tabpanel" aria-labelledby="tab-atlas" hidden>
+			<section id="atlas-state" class="card"></section>
+			<section id="atlas-map" class="card"></section>
+			<section id="atlas-docs" class="card"></section>
 			<div id="doc-view"></div>
 		</section>
-		<section id="panel-chat" hidden>
+		<section id="panel-chat" role="tabpanel" aria-labelledby="tab-chat" hidden>
 			<p id="chat-loading" class="empty">正在连接司命会话…</p>
 			<div class="row"><select id="chat-session" aria-label="切换会话" hidden></select></div>
 			<div id="chat-messages"></div>
@@ -932,6 +1010,7 @@ export function renderMobileObserverHtml(): string {
 			<section id="chat-composer" class="card" hidden>
 				<p id="chat-readonly" class="hint">只读模式：桌面端开启「允许远程控制」后可在这里发消息与中止。</p>
 				<div id="chat-controls" hidden>
+					<label for="composer-input" class="sr-only">给司命发消息</label>
 					<textarea id="composer-input" placeholder="给司命发消息…"></textarea>
 					<div class="row">
 						<button id="composer-send" type="button" class="primary">发送</button>
@@ -942,19 +1021,22 @@ export function renderMobileObserverHtml(): string {
 		</section>
 	</main>
 	<nav class="tabs" role="tablist">
-		<button type="button" data-tab="briefing" role="tab" aria-selected="true"><span class="glyph">◆</span>局势</button>
-		<button type="button" data-tab="ledger" role="tab" aria-selected="false"><span class="glyph">▤</span>台账</button>
-		<button type="button" data-tab="atlas" role="tab" aria-selected="false"><span class="glyph">◎</span>设定</button>
-		<button type="button" data-tab="chat" role="tab" aria-selected="false"><span class="glyph">▷</span>对话</button>
+		<button id="tab-briefing" type="button" data-tab="briefing" role="tab" aria-selected="true"
+			aria-controls="panel-briefing" tabindex="0"><span class="glyph" aria-hidden="true">◆</span>局势</button>
+		<button id="tab-ledger" type="button" data-tab="ledger" role="tab" aria-selected="false"
+			aria-controls="panel-ledger" tabindex="-1"><span class="glyph" aria-hidden="true">▤</span>台账</button>
+		<button id="tab-atlas" type="button" data-tab="atlas" role="tab" aria-selected="false"
+			aria-controls="panel-atlas" tabindex="-1"><span class="glyph" aria-hidden="true">◎</span>设定</button>
+		<button id="tab-chat" type="button" data-tab="chat" role="tab" aria-selected="false"
+			aria-controls="panel-chat" tabindex="-1"><span class="glyph" aria-hidden="true">▷</span>对话</button>
 	</nav>
-	<div id="scrim" class="scrim" hidden></div>
-	<aside id="drawer" class="drawer" hidden aria-label="原话上下文">
+	<dialog id="drawer" class="drawer" aria-label="原话上下文">
 		<div class="row">
 			<div style="flex:1"></div>
 			<button id="drawer-close" type="button">关闭</button>
 		</div>
 		<div id="drawer-body"></div>
-	</aside>
+	</dialog>
 </div>
 <script>${MOBILE_JS}</script>
 </body>

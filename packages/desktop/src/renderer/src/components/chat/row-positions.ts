@@ -26,6 +26,7 @@ export class RowPositions {
 	private readonly gap: number;
 	private readonly estimates: Record<RowKind, number>;
 	private rows: RowShape[] = [];
+	private history: readonly RowShape[] | null = null;
 	private heights: number[] = [];
 	private tree: number[] = [0];
 	private indices = new Map<string, number>();
@@ -52,21 +53,35 @@ export class RowPositions {
 
 	/** Replace row order, retaining each known key's frozen estimate or measurement. */
 	sync(rows: readonly RowShape[]): void {
-		if (rows.length === this.rows.length) {
-			let identical = true;
-			for (let i = 0; i < rows.length; i++) {
-				if (rows[i]!.key !== this.rows[i]!.key || rows[i]!.kind !== this.rows[i]!.kind) {
-					identical = false;
-					break;
-				}
-			}
-			if (identical) return;
+		this.history = null;
+		this.syncSuffix(0, rows);
+	}
+
+	syncSegments(history: readonly RowShape[], current: readonly RowShape[]): void {
+		if (history !== this.history) {
+			this.syncSuffix(0, [...history, ...current]);
+			this.history = history;
+		} else {
+			this.syncSuffix(history.length, current);
 		}
-		const nextRows = rows.map(({ key, kind }) => ({ key, kind }));
-		const nextHeights = new Array<number>(nextRows.length);
-		const nextIndices = new Map<string, number>();
-		for (let i = 0; i < nextRows.length; i++) {
-			const row = nextRows[i]!;
+	}
+
+	private syncSuffix(base: number, rows: readonly RowShape[]): void {
+		let offset = 0;
+		while (offset < rows.length) {
+			const previous = this.rows[base + offset];
+			const next = rows[offset]!;
+			if (previous?.key !== next.key || previous.kind !== next.kind) break;
+			offset++;
+		}
+		const start = base + offset;
+		if (start === this.rows.length && offset === rows.length) return;
+		const removed = this.rows.splice(start);
+		for (const row of removed) this.indices.delete(row.key);
+		this.heights.length = start;
+		this.tree.length = start + 1;
+		for (; offset < rows.length; offset++) {
+			const row = rows[offset]!;
 			let cached = this.cache.get(row.key);
 			if (!cached) {
 				const count = this.measuredCounts[row.kind];
@@ -88,21 +103,25 @@ export class RowPositions {
 				cached.height = cached.estimate;
 				cached.measured = false;
 			}
-			nextHeights[i] = cached.height;
-			nextIndices.set(row.key, i);
+			this.indices.set(row.key, this.rows.length);
+			this.rows.push({ key: row.key, kind: row.kind });
+			this.heights.push(cached.height);
+			const index = this.tree.length;
+			const boundary = index - (index & -index);
+			let sum = Math.max(0, cached.height + this.gap);
+			for (let child = index - 1; child > boundary; child -= child & -child) sum += this.tree[child]!;
+			this.tree.push(sum);
 		}
-		for (const [key, cached] of this.cache) {
-			if (nextIndices.has(key)) continue;
+		for (const { key } of removed) {
+			if (this.indices.has(key)) continue;
+			const cached = this.cache.get(key);
+			if (!cached) continue;
 			if (cached.measured) {
 				this.measuredSums[cached.kind] -= cached.height;
 				this.measuredCounts[cached.kind]--;
 			}
 			this.cache.delete(key);
 		}
-		this.rows = nextRows;
-		this.heights = nextHeights;
-		this.indices = nextIndices;
-		this.rebuildTree();
 	}
 
 	/** Record a measured margin-box height and return its change from before. */

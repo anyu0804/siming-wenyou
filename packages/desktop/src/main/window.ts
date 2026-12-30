@@ -34,6 +34,11 @@ let quitAckTimer: NodeJS.Timeout | undefined;
 let boundsTimer: NodeJS.Timeout | undefined;
 /** 最后一次动过的窗口（退出兕底用；多窗口场景取最后一个即可，本应用实际只会开一个） */
 let boundsWindow: BrowserWindow | null = null;
+let windowZoomFactor = 1;
+
+export function setInitialWindowZoom(factor: number): void {
+	windowZoomFactor = factor;
+}
 
 /** 真正落盘：**必须 `getNormalBounds()`** —— `getBounds()` 在最大化/全屏时返回的是最大化尺寸，
  *  写进文件后下次启动会还愿成「超出屏幕的普通窗口」（spec §8 事实 1） */
@@ -166,6 +171,7 @@ export function createWindow(
 			: { width: WINDOW_DEFAULT_WIDTH, height: WINDOW_DEFAULT_HEIGHT }),
 		minWidth: WINDOW_MIN_WIDTH,
 		minHeight: WINDOW_MIN_HEIGHT,
+		autoHideMenuBar: true,
 		show: false,
 		...(windowIcon ? { icon: windowIcon } : {}),
 		// macOS：hiddenInset 红绿灯嵌入顶栏；Windows：frameless + 右上角系统按钮覆盖层；
@@ -188,7 +194,10 @@ export function createWindow(
 		},
 	});
 
-	lockWindowZoom(window);
+	lockWindowZoom(window, windowZoomFactor, (factor) => {
+		windowZoomFactor = factor;
+		void saveUiState({ windowZoomFactor: factor }).catch(() => {});
+	});
 	attachComposerEditMenu(window);
 	window.on("ready-to-show", () => {
 		if (window.isDestroyed()) return;

@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { createServer, get, request as requestRaw } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -8,11 +9,22 @@ import { LanObserverServer } from "../src/lan/server";
 import { createLanWenyouProvider } from "../src/lan/wenyou-adapter";
 import { WenyouService } from "../src/wenyou/service";
 
+vi.mock("node:fs", async (importOriginal) => {
+	const fs = await importOriginal<typeof import("node:fs")>();
+	return { ...fs, createReadStream: vi.fn(fs.createReadStream) };
+});
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+	const fs = await importOriginal<typeof import("node:fs/promises")>();
+	return { ...fs, readFile: vi.fn(fs.readFile) };
+});
+
 const token = Buffer.from("0123456789ab").toString("base64url");
 const servers: LanObserverServer[] = [];
 const dirs: string[] = [];
 
 afterEach(async () => {
+	vi.restoreAllMocks();
 	await Promise.all(servers.splice(0).map((server) => server.stop()));
 	await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
@@ -87,9 +99,12 @@ async function start(
 	return server;
 }
 
-function request(url: string): Promise<{ status: number; text: string; headers: Record<string, string | string[] | undefined> }> {
+function request(
+	url: string,
+	headers: Record<string, string | string[]> = {},
+): Promise<{ status: number; text: string; headers: Record<string, string | string[] | undefined> }> {
 	return new Promise((resolve, reject) => {
-		get(url, (res) => {
+		get(url, { headers }, (res) => {
 			let text = "";
 			res.setEncoding("utf8");
 			res.on("data", (chunk) => (text += chunk));
@@ -683,7 +698,9 @@ function wenyouStub(assetAbsPath: string): LanWenyouProvider & { windows: Array<
 				currentEra: "景平六年春",
 				totalEvidenceCount: 42,
 				unreportedCount: 3,
-				cursors: [{ groupId: "g1", groupName: "主线群", role: "main", totalIngested: 42, unreportedCount: 3 }],
+				cursors: [
+					{ groupId: "g1", groupName: "主线群", role: "main", totalIngested: 42, unreportedCount: 3 },
+				],
 				pendingRulings: [
 					{
 						id: "briefing:b1:0",
@@ -738,6 +755,153 @@ async function tempDir(): Promise<string> {
 }
 
 describe("LanObserverServer 文游工作台只读面", () => {
+	it("八个世界只读清单，打开选中世界才构建一次总览和待裁定", async () => {
+		const root = await tempDir();
+		const paths = Array.from({ length: 8 }, (_, index) => join(root, `world-${index}`));
+		for (const [index, cwd] of paths.entries()) {
+			const docs = join(cwd, "01-设定与国力实册");
+			await mkdir(docs, { recursive: true });
+			await writeFile(join(docs, "设定.md"), "# 国力\n" + "国力记录\n".repeat(100));
+			await writeFile(
+				join(cwd, "manifest.json"),
+				JSON.stringify({ title: `世界${index}`, branches: [{ currentEra: `第${index + 1}回合` }] }),
+			);
+		}
+		const wenyou = new WenyouService();
+		const manifests = vi.spyOn(wenyou, "readManifest");
+		const overviews = vi.spyOn(wenyou, "getOverview");
+		const rulings = vi.spyOn(wenyou, "buildPendingRulings");
+		const provider = createLanWenyouProvider({
+			backend: { wenyou, getLoadedSessions: () => paths.map((cwd) => ({ meta: { cwd } })) } as never,
+		});
+		const server = await start(0, backend(), { wenyou: provider });
+		const base = `http://127.0.0.1:${server.status().port}/api/wenyou`;
+		vi.mocked(readFile).mockClear();
+		const response = await request(`${base}/worlds?t=${token}`);
+		const files = vi
+			.mocked(readFile)
+			.mock.calls.map(([path]) => String(path))
+			.filter((path) => path.startsWith(root));
+		expect(response.status).toBe(200);
+		expect(overviews).not.toHaveBeenCalled();
+		expect(rulings).not.toHaveBeenCalled();
+		expect(manifests.mock.calls.map(([cwd]) => cwd)).toEqual(paths);
+		expect(files.sort()).toEqual(paths.map((cwd) => join(cwd, "manifest.json")).sort());
+		const { worlds } = JSON.parse(response.text);
+		expect(worlds).toHaveLength(8);
+		expect(worlds[0]).toEqual({
+			worldKey: expect.stringMatching(/^[a-f0-9]{12}$/),
+			cwd: "world-0",
+			worldTitle: "世界0",
+			currentEra: "第1回合",
+		});
+		const selected = await request(`${base}/overview?world=${worlds[0].worldKey}&t=${token}`);
+		expect(selected.status).toBe(200);
+		expect(overviews).toHaveBeenCalledExactlyOnceWith(paths[0]);
+		expect(rulings).toHaveBeenCalledOnce();
+	});
+
+	it("清单缺失或损坏时回退到目录基名，标题和时代不泄露本地路径", async () => {
+		const root = await tempDir();
+		for (const name of ["缺失", "损坏", "异常", "正常"]) {
+			await mkdir(join(root, name, ".wenyou"), { recursive: true });
+		}
+		await writeFile(join(root, "损坏", "manifest.json"), "{");
+		await writeFile(join(root, "异常", "manifest.json"), JSON.stringify({ title: {}, currentEra: 123 }));
+		await writeFile(
+			join(root, "正常", "manifest.json"),
+			JSON.stringify({ title: "世界 /tmp/hidden", currentEra: "春 /var/hidden" }),
+		);
+		const provider = createLanWenyouProvider({
+			backend: { wenyou: new WenyouService(), getLoadedSessions: () => [] } as never,
+			extraWorldRoots: async () => [root],
+		});
+		const worlds = await provider.listWorlds();
+		expect(worlds).toHaveLength(4);
+		for (const name of ["缺失", "损坏", "异常"]) {
+			const world = worlds.find((entry) => entry.cwd === name);
+			expect(world?.worldTitle).toBe(name);
+			expect(world).not.toHaveProperty("currentEra");
+		}
+		expect(worlds.find((entry) => entry.cwd === "正常")).toMatchObject({
+			worldTitle: "世界 …",
+			currentEra: "春 …",
+		});
+	});
+
+	it("世界索引缓存 30 秒，只有 refresh=1 提前重扫", async () => {
+		const first = await tempDir();
+		const second = await tempDir();
+		const candidates = [first];
+		await mkdir(join(second, ".wenyou"));
+		const wenyou = new WenyouService();
+		const isCampaignWorkspace = vi.spyOn(wenyou, "isCampaignWorkspace");
+		const provider = createLanWenyouProvider({
+			backend: {
+				getLoadedSessions: () => candidates.map((cwd) => ({ meta: { cwd } })),
+				wenyou,
+			} as never,
+		});
+		const server = await start(0, backend(), { wenyou: provider });
+		const url = `http://127.0.0.1:${server.status().port}/api/wenyou/worlds?t=${token}`;
+		const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
+		expect(await provider.listWorlds()).toEqual([]);
+		await mkdir(join(first, ".wenyou"));
+		expect(await provider.listWorlds()).toEqual([]);
+		expect(isCampaignWorkspace).toHaveBeenCalledOnce();
+		isCampaignWorkspace.mockClear();
+		clock.mockReturnValue(130_000);
+		expect(JSON.parse((await request(url)).text).worlds).toHaveLength(1);
+		candidates.push(second);
+		clock.mockReturnValue(159_999);
+		expect(JSON.parse((await request(`${url}&refresh=0`)).text).worlds).toHaveLength(1);
+		expect(isCampaignWorkspace).toHaveBeenCalledOnce();
+		expect(JSON.parse((await request(`${url}&refresh=1`)).text).worlds).toHaveLength(2);
+		expect(isCampaignWorkspace).toHaveBeenCalledTimes(3);
+		clock.mockReturnValue(189_999);
+		expect(JSON.parse((await request(url)).text).worlds).toHaveLength(2);
+		expect(isCampaignWorkspace).toHaveBeenCalledTimes(5);
+	});
+
+	it("地图鉴权后按弱 ETag 复验，多值命中不打开流，修改后重新下发", async () => {
+		const png = join(await tempDir(), "map.png");
+		await writeFile(png, "first");
+		const server = await start(0, backend(), { wenyou: wenyouStub(png) });
+		const base = `http://127.0.0.1:${server.status().port}/api/wenyou/asset?world=w1`;
+		const url = `${base}&path=${encodeURIComponent("03-地图与图集/北线.png")}&t=`;
+		const streams = vi.mocked(createReadStream).mockClear();
+		const initial = await request(url + token);
+		expect(initial).toMatchObject({ status: 200, text: "first" });
+		expect(streams).toHaveBeenCalledExactlyOnceWith(png);
+		const tag = String(initial.headers.etag);
+		expect(tag).toMatch(/^W\/"[^"]+"$/);
+		const headers = {
+			etag: tag,
+			"cache-control": "private, no-cache",
+			"x-content-type-options": "nosniff",
+			"content-security-policy": "default-src 'none'; sandbox",
+		};
+		expect(initial.headers).toMatchObject(headers);
+		for (const match of [tag, `"old,tag", ${tag.slice(2)}`, ['W/"old"', tag], "*"]) {
+			const hit = await request(url + token, { "If-None-Match": match });
+			expect(hit).toMatchObject({ status: 304, text: "", headers });
+		}
+		const denied = await request(`${url}wrong`, { "If-None-Match": tag });
+		expect(denied.status).toBe(401);
+		expect(denied.headers.etag).toBeUndefined();
+		expect(streams).toHaveBeenCalledOnce();
+		await writeFile(png, "other");
+		await utimes(png, 1, 1);
+		const changed = await request(url + token, { "If-None-Match": tag });
+		expect(changed).toMatchObject({ status: 200, text: "other" });
+		expect(changed.headers.etag).not.toBe(tag);
+		await writeFile(png, "longer");
+		await utimes(png, 1, 1);
+		const resized = await request(url + token, { "If-None-Match": String(changed.headers.etag) });
+		expect(resized).toMatchObject({ status: 200, text: "longer" });
+		expect(resized.headers.etag).not.toBe(changed.headers.etag);
+	});
+
 	it("对全部 /api/wenyou/* 强制 token 鉴权，未配置 provider 时 404", async () => {
 		const dir = await tempDir();
 		const png = join(dir, "map.png");
@@ -756,9 +920,9 @@ describe("LanObserverServer 文游工作台只读面", () => {
 			expect((await request(`${base}${path}${path.includes("?") ? "&" : "?"}t=wrong`)).status).toBe(401);
 		}
 		const bare = await start(0, backend());
-		expect((await request(`http://127.0.0.1:${bare.status().port}/api/wenyou/worlds?t=${token}`)).status).toBe(
-			404,
-		);
+		expect(
+			(await request(`http://127.0.0.1:${bare.status().port}/api/wenyou/worlds?t=${token}`)).status,
+		).toBe(404);
 	});
 
 	it("鉴权后返回世界/总览/定稿/原文与地图位图，且不泄漏本机绝对路径", async () => {
@@ -776,7 +940,11 @@ describe("LanObserverServer 文游工作台只读面", () => {
 
 		const overview = await request(`${base}/api/wenyou/overview?world=w1&${auth}`);
 		expect(overview.status).toBe(200);
-		expect(JSON.parse(overview.text)).toMatchObject({ worldKey: "w1", worldId: "jingping", totalEvidenceCount: 42 });
+		expect(JSON.parse(overview.text)).toMatchObject({
+			worldKey: "w1",
+			worldId: "jingping",
+			totalEvidenceCount: 42,
+		});
 		expect(overview.text).not.toContain(dir);
 		expect(overview.text).not.toContain("Users");
 
@@ -788,7 +956,13 @@ describe("LanObserverServer 文游工作台只读面", () => {
 		);
 		expect(canon.status).toBe(200);
 		expect(JSON.parse(canon.text)).toMatchObject({ relPath: "04-编年史与条约/乙.md" });
-		expect((await request(`${base}/api/wenyou/canon?world=ghost&path=${encodeURIComponent("01-设定与国力实册/甲.md")}&${auth}`)).status).toBe(404);
+		expect(
+			(
+				await request(
+					`${base}/api/wenyou/canon?world=ghost&path=${encodeURIComponent("01-设定与国力实册/甲.md")}&${auth}`,
+				)
+			).status,
+		).toBe(404);
 
 		const source = await request(`${base}/api/wenyou/source?world=w1&sourceId=qq-1&window=999&${auth}`);
 		expect(source.status).toBe(200);
@@ -832,7 +1006,9 @@ describe("LanObserverServer 文游工作台只读面", () => {
 			"05-沙盘与图集/未登记.svg",
 		];
 		for (const path of assetPaths) {
-			const response = await request(`${base}/api/wenyou/asset?world=w1&path=${encodeURIComponent(path)}&${auth}`);
+			const response = await request(
+				`${base}/api/wenyou/asset?world=w1&path=${encodeURIComponent(path)}&${auth}`,
+			);
 			expect(response.status, path).toBe(403);
 		}
 		const canonPaths = [
@@ -843,7 +1019,9 @@ describe("LanObserverServer 文游工作台只读面", () => {
 			"01-设定与国力实册/a.txt",
 		];
 		for (const path of canonPaths) {
-			const response = await request(`${base}/api/wenyou/canon?world=w1&path=${encodeURIComponent(path)}&${auth}`);
+			const response = await request(
+				`${base}/api/wenyou/canon?world=w1&path=${encodeURIComponent(path)}&${auth}`,
+			);
 			expect(response.status, path).toBe(403);
 		}
 	});
@@ -875,12 +1053,16 @@ describe("LanObserverServer 文游工作台只读面", () => {
 			querySessionCatalog: async () => ({ sessions: [], revision: "1", complete: true, errors: 0 }),
 			wenyou,
 		};
-		const provider = createLanWenyouProvider({ backend: fakeBackend as never, extraWorldRoots: async () => [] });
+		const provider = createLanWenyouProvider({
+			backend: fakeBackend as never,
+			extraWorldRoots: async () => [],
+		});
 		const worlds = await provider.listWorlds();
 		expect(worlds).toHaveLength(1);
-		expect(worlds[0]?.pendingRulingCount).toBe(0);
+		expect(worlds[0]).not.toHaveProperty("pendingRulingCount");
 
 		const lanOverview = await provider.getOverview(worlds[0]!.worldKey);
+		expect(lanOverview?.pendingRulings.filter((item) => item.status === "pending")).toHaveLength(0);
 		expect(lanOverview?.pendingRulings).toHaveLength(1);
 		expect(lanOverview?.pendingRulings[0]).toMatchObject({
 			id: target!.id,
