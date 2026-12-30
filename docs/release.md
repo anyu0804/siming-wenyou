@@ -114,3 +114,22 @@ gh release view "${release_tag}" --repo anyu0804/siming-wenyou --json tagName,is
 | `stage-release-assets.mjs` 报错阻断发布 | 检查上游 `upload-artifact` 产物日志与 `release-staging/` 目录内容，严禁绕过非空门禁发布 0 附件空 Release。 |
 | 仅需补充或修正 Release 说明 | 使用 `gh release edit "${release_tag}" --repo anyu0804/siming-wenyou --notes-file <notes.md>`，无需重跑构建。 |
 | 需同步 GitHub 仓库防锁死配置 | 先运行 `node scripts/wenyou-release/configure-github-repo.mjs --dry-run` 预览载荷，确认无误再执行 `--apply`。 |
+
+---
+
+## 5. 同步独立官网下载页（可选，`website:sync`）
+
+当 `wenyou-vX.Y.Z` 正式 Release 发布完成且 8 个跨平台附件核验无误后，维护者可在本仓库直接调用独立官网目录（默认同级 `../anyu0804.cv`，或通过 `--site-dir` / `SIMING_WEBSITE_DIR` 指定）中的 `sync-release.ps1`，同步更新官网静态兜底版本号、下载直链、文件体积并发布上线：
+
+```bash
+# 预演核验（默认读取 packages/desktop/package.json 中的版本号，不改文件、不部署）
+npm run website:sync -- --dry-run
+
+# 正式同步并部署
+npm run website:sync
+
+# 若 GitHub Actions 仍在打包，可等待轮询至 Release 附件全部就绪（示例：最多等 30 分钟）
+npm run website:sync -- --wait 1800
+```
+
+> 说明：官网静态页与部署凭据均保存在独立站点目录，不进入本公开仓库；访客直连 `api.github.com` 畅通时页面也会自动拉取最新 Release，执行 `website:sync` 用于同步静态兜底链接与 SEO 元数据。

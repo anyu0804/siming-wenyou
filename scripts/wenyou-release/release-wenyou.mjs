@@ -185,6 +185,7 @@ Automated Siming (司命) release pipeline:
   3) Build & verify local installer/portable package (fail-closed BEFORE any Git push)
   4) Commit, push branch, and push wenyou-v<version> tag to trigger cross-platform GitHub Release
   5) Sync Windows desktop shortcut (司命.lnk) to the newly built Siming.exe
+  (After GitHub Release finishes publishing macOS + Windows assets, run: npm run website:sync)
 
 Options:
   --bump <patch|minor|major>   Auto-increment version from packages/desktop/package.json (default: patch)
@@ -401,6 +402,7 @@ export function buildReleasePlan(options, currentVersion, targetVersion) {
 					"scripts/wenyou-release/generate-wenyou-icons.test.mjs",
 					"scripts/wenyou-release/stage-release-assets.test.mjs",
 					"scripts/wenyou-release/sync-shortcut.test.mjs",
+					"scripts/wenyou-release/sync-website.test.mjs",
 					"scripts/wenyou-release/release-wenyou.test.mjs",
 				],
 			});

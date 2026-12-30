@@ -11,7 +11,7 @@
   <a href="https://github.com/anyu0804/siming-wenyou/releases"><img src="https://img.shields.io/github/v/release/anyu0804/siming-wenyou?style=flat-square" alt="Release"></a>
   <a href="https://github.com/anyu0804/siming-wenyou/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/siming-wenyou/ci.yml?label=CI&style=flat-square" alt="CI"></a>
   <a href="https://github.com/anyu0804/siming-wenyou/actions/workflows/wenyou-release.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/siming-wenyou/wenyou-release.yml?label=Release%20Build&style=flat-square" alt="Release Build"></a>
-  <img src="https://img.shields.io/badge/version-v0.5.8-C83E37?style=flat-square" alt="Version v0.5.8">
+  <img src="https://img.shields.io/badge/version-v0.5.9-C83E37?style=flat-square" alt="Version v0.5.9">
   <img src="https://img.shields.io/badge/node-%3E%3D22.19-339933?logo=nodedotjs&style=flat-square" alt="Node >=22.19">
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue?style=flat-square" alt="Windows | macOS | Linux">
 </p>
@@ -30,6 +30,12 @@
 司命把每局推演的记录存成本地文件。设定实册、沙盘态势和国策文书共用同一个世界目录。看到关键史实，点出处就能回到群聊原文。
 
 官网：<https://anyu0804.cv/>
+
+## 0.5.9 · 安全收紧、性能提速与手机伴侣页修复
+
+- **聊天文件链接与网页抓取更安全。** 在对话里点击本地文件链接时，只允许打开当前工作目录内的文档或文件夹，自动拦截远程网络共享路径与 Windows 数据流绕过，脚本和可执行文件改为在文件管理器中定位而不直接运行。内置网页抓取改在建立连接时校验解析后的地址，防止 DNS 重绑定，同时保留代理环境兼容。
+- **日常交互更顺手。** 拖动侧栏、输入搜索和启动校验不再反复触发整库状态序列化与重复读盘；本地会话目录 SQLite 改用 WAL 模式与分批事务提交；开启局域网跨设备互联后，流式消息不再每条事件全量扫描已加载会话。
+- **手机伴侣页不再丢草稿。** 局域网手机端收到流式回复时改为原地更新正文，不再打断输入焦点或清空尚未发出的草稿；弱网发送期间防重复提交，解除横屏限制，并提升浅色模式下主按钮对比度。
 
 ## 0.5.8 · 直接读取 Word、Excel、PDF 和 PowerPoint
 

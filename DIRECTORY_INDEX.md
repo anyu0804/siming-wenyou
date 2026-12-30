@@ -1,6 +1,6 @@
 # 司命（Siming）全仓目录索引
 
-> 目标版本：**`v0.5.8`**｜公开仓库：`https://github.com/anyu0804/siming-wenyou`｜整理与维护：**安钰**（基于 [`Jaxton07/percho`](https://github.com/Jaxton07/percho) MIT 开源底座深度定制）
+> 目标版本：**`v0.5.9`**｜公开仓库：`https://github.com/anyu0804/siming-wenyou`｜整理与维护：**安钰**（基于 [`Jaxton07/percho`](https://github.com/Jaxton07/percho) MIT 开源底座深度定制）
 >
 > 本文件提供全仓库的权威目录映射、四大核心工程包源码索引、发布与云端防锁死工具链清单，以及文游世界存档（Vault）的标准目录结构。如需按研发专题与底座子系统深入定位，请配合阅读 [docs/INDEX.md](docs/INDEX.md) 与 [ACCEPTANCE.md](ACCEPTANCE.md)。
 
@@ -192,6 +192,7 @@ packages/
 | [scripts/wenyou-release/build-installer.mjs](scripts/wenyou-release/build-installer.mjs)（单测：[build-installer.test.mjs](scripts/wenyou-release/build-installer.test.mjs)） | **跨平台打包与归档器**（`npm run package:wenyou` / `npm run package:wenyou:mac`）：统筹内置沙盘编译、Electron 打包（Windows NSIS/Portable、macOS arm64/x64 DMG/ZIP、Linux AppImage），自动生成 `SHA256SUMS.txt` 与对应平台 `使用说明.txt` |
 | [scripts/wenyou-release/verify-package.mjs](scripts/wenyou-release/verify-package.mjs)（单测：[verify-package.test.mjs](scripts/wenyou-release/verify-package.test.mjs)） | **产物闭包与签名验包器**（`npm run package:wenyou:verify` / `package:wenyou:verify:mac`）：校验 `app.asar` 精简依赖边界（拦截测试/已移除前端重依赖）、`locales/` 仅留 `zh-CN.pak` + `en-US.pak`、移除残留 `resources/ui-plugins` 拦截、macOS ad-hoc `codesign` 与 `hdiutil` 挂载、Windows 便携版解压闭包、SHA256 哈希及包内路径脱敏 |
 | [scripts/wenyou-release/sync-shortcut.mjs](scripts/wenyou-release/sync-shortcut.mjs) & [sync-shortcut.ps1](scripts/wenyou-release/sync-shortcut.ps1)（单测：[sync-shortcut.test.mjs](scripts/wenyou-release/sync-shortcut.test.mjs)） | **Windows 桌面快捷方式原子同步器**（`npm run shortcut:sync`）：将桌面「司命.lnk」安全指向最新打包产物 `Siming.exe`，并自动备份清理旧版快捷方式，支持 fail-closed 目标核验、字节级备份、回读校验与异常回滚 |
+| [scripts/wenyou-release/sync-website.mjs](scripts/wenyou-release/sync-website.mjs)（单测：[sync-website.test.mjs](scripts/wenyou-release/sync-website.test.mjs)） | **官网静态兜底页联动同步器**（`npm run website:sync`）：在 GitHub Release 正式发布后定位独立官网目录（`--site-dir` / `SIMING_WEBSITE_DIR` / 同级 `../anyu0804.cv`）并调用其 `sync-release.ps1`，核验 8 个安装包附件、更新静态兜底链接与体积、执行部署与线上抽查（支持 `--dry-run` / `--wait` / `--latest`） |
 | [scripts/wenyou-release/release-wenyou.mjs](scripts/wenyou-release/release-wenyou.mjs)（单测：[release-wenyou.test.mjs](scripts/wenyou-release/release-wenyou.test.mjs)） | **一键小/中/大版本固化发版编排器**（`npm run release:wenyou -- --bump patch`）：自动原子同步全仓版本号与文档徽章 → 跑安全与测试门禁 → 先本地重打安装包并 `--extract-check` 闭环验包 → 再提交推送分支与 `wenyou-v*` 标签触发跨平台 Release → Windows 自动同步桌面快捷方式 |
 
 ### 3.2 `.github/` 云端工作流与治理配置
@@ -222,6 +223,7 @@ packages/
 | `npm run package:wenyou:verify` / `npm run package:wenyou:verify:mac` | 对打包产物执行闭包、签名与脱敏验包 |
 | `npm run release:wenyou -- --bump patch` | 一键升小版本、跑门禁、本地重打验包、推送 GitHub 与打标签发版（支持 `--dry-run` / `--bump-only` / `--no-package` / `--no-push`） |
 | `npm run shortcut:sync` | （Windows）原子同步桌面快捷方式至最新打包可执行文件 |
+| `npm run website:sync` | 在 GitHub Release 正式发布后同步更新并部署独立官网（`anyu0804.cv`）兜底版本与下载链接（支持 `-- --dry-run` / `-- --wait 1800` / `-- --version 0.5.9`） |
 
 ---
 

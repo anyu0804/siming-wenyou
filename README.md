@@ -11,7 +11,7 @@
   <a href="https://github.com/anyu0804/siming-wenyou/releases"><img src="https://img.shields.io/github/v/release/anyu0804/siming-wenyou?style=flat-square" alt="Release"></a>
   <a href="https://github.com/anyu0804/siming-wenyou/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/siming-wenyou/ci.yml?label=CI&style=flat-square" alt="CI"></a>
   <a href="https://github.com/anyu0804/siming-wenyou/actions/workflows/wenyou-release.yml"><img src="https://img.shields.io/github/actions/workflow/status/anyu0804/siming-wenyou/wenyou-release.yml?label=Release%20Build&style=flat-square" alt="Release Build"></a>
-  <img src="https://img.shields.io/badge/version-v0.5.8-C83E37?style=flat-square" alt="Version v0.5.8">
+  <img src="https://img.shields.io/badge/version-v0.5.9-C83E37?style=flat-square" alt="Version v0.5.9">
   <img src="https://img.shields.io/badge/node-%3E%3D22.19-339933?logo=nodedotjs&style=flat-square" alt="Node >=22.19">
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue?style=flat-square" alt="Windows | macOS | Linux">
 </p>
@@ -30,6 +30,12 @@ Forty turns in, nobody remembers which policy took effect or which battle report
 Siming keeps each campaign as local files. The setting dossier, the map state and the policy documents all live in one world folder. When you see a key fact, click its source and you're back at the original chat message.
 
 Website (Chinese): <https://anyu0804.cv/>
+
+## 0.5.9 · Security hardening, performance and mobile companion fixes
+
+- **Safer chat file links and web fetching.** Local file links clicked inside chat now stay within the active working directory, block remote network shares and Windows alternate data streams, and reveal scripts or executables in the file manager instead of launching them. Built-in `webfetch` now validates resolved addresses at connection time to prevent DNS rebinding while keeping proxy compatibility.
+- **Smoother daily use.** Sidebar resizing, search typing and startup verification no longer trigger redundant state writes; the SQLite session catalog now writes in WAL mode with batched transactions; and LAN streaming avoids rescanning every loaded session on each event.
+- **Mobile companion draft retention.** Incoming streaming updates on the LAN mobile page now update message text in place without clearing your draft or stealing focus, prevent duplicate sends on slow networks, allow landscape orientation, and improve light-mode button contrast.
 
 ## 0.5.8 · Read Word, Excel, PDF and PowerPoint files
 
