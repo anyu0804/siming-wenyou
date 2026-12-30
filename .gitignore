@@ -13,6 +13,7 @@
 .env.local
 .stitch.json
 .stitch/
+packages/backend/test/.wenyou-perf-*
 worlds/
 
 # 依赖

@@ -17,7 +17,6 @@ export function renderMobileManifest(): string {
 		start_url: "/",
 		scope: "/",
 		display: "standalone",
-		orientation: "portrait",
 		background_color: "#0b0d10",
 		theme_color: "#0b0d10",
 		icons: [{ src: "/icon.png", sizes: "1024x1024", type: "image/png", purpose: "any" }],
@@ -35,6 +34,7 @@ const MOBILE_CSS = `
 	--ink-dim: #61656e;
 	--line: #dcd8d0;
 	--accent: #8a5a12;
+	--on-accent: #ffffff;
 	--amber-bg: #fff4d6;
 	--amber-line: #d9a53a;
 	--amber-ink: #6b4406;
@@ -52,6 +52,7 @@ const MOBILE_CSS = `
 		--ink-dim: #949aa4;
 		--line: #2a2f38;
 		--accent: #f0c060;
+		--on-accent: #14161a;
 		--amber-bg: #2b2113;
 		--amber-line: #a8792a;
 		--amber-ink: #f6d992;
@@ -98,7 +99,7 @@ button {
 	background: var(--surface-2); border: 1px solid var(--line); border-radius: 9px;
 	padding: 8px 12px; min-height: 38px;
 }
-button.primary { background: var(--accent); border-color: var(--accent); color: #14161a; font-weight: 600; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 button.danger { color: var(--warn); border-color: var(--warn); }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .row > * { min-width: 0; }
@@ -161,8 +162,10 @@ const MOBILE_JS = `
 	var state = {
 		token: null, worlds: [], world: null, overview: null, tab: "briefing",
 		snapshot: null, stream: null, streamFailures: 0, lastPing: 0, watchdog: null,
-		selectedSession: null, live: {}, ledgerFilter: "all", mapIndex: 0, mapZoom: 0
+		selectedSession: null, drafts: Object.create(null), sending: Object.create(null), live: Object.create(null),
+		ledgerFilter: "all", mapIndex: 0, mapZoom: 0
 	};
+	var chatCards = new Map();
 
 	function el(id) { return document.getElementById(id); }
 	function text(node, value) { node.textContent = value == null ? "" : String(value); }
@@ -237,7 +240,6 @@ const MOBILE_JS = `
 		var match = value.match(/[?&]t=([^&\\s]+)/);
 		if (match) token = decodeURIComponent(match[1]);
 		saveToken(token);
-		hideTokenScreen();
 		start();
 	}
 
@@ -370,24 +372,30 @@ const MOBILE_JS = `
 		});
 	}
 
-	function renderLedger() {
-		var panel = el("panel-ledger");
-		clear(panel);
-		var overview = state.overview;
-		if (!overview) return;
+	function wireLedgerFilters() {
 		var filters = [["all", "全部"], ["unconfirmed_draft", "未定案草案"], ["settlement", "数值结算"], ["treaty", "条约"], ["military", "军事"], ["economy", "经济"], ["fact", "事实"]];
-		var bar = make("div", "row");
+		var bar = el("ledger-filters");
 		filters.forEach(function (entry) {
-			var button = make("button", entry[0] === state.ledgerFilter ? "primary" : null, entry[1]);
+			var button = make("button", null, entry[1]);
 			button.type = "button";
+			button.value = entry[0];
 			button.addEventListener("click", function () {
 				state.ledgerFilter = entry[0];
-				renderLedger();
+				renderLedgerEntries();
 			});
 			bar.appendChild(button);
 		});
-		panel.appendChild(bar);
-		var entries = (overview.rollingLedger || []).filter(function (entry) {
+	}
+
+	function renderLedgerEntries() {
+		el("ledger-filters").querySelectorAll("button").forEach(function (button) {
+			var active = button.value === state.ledgerFilter;
+			button.classList.toggle("primary", active);
+			button.setAttribute("aria-pressed", String(active));
+		});
+		var panel = el("ledger-list");
+		clear(panel);
+		var entries = (state.overview.rollingLedger || []).filter(function (entry) {
 			return state.ledgerFilter === "all" || entry.category === state.ledgerFilter;
 		});
 		if (!entries.length) panel.appendChild(make("p", "empty", "该分类没有台账记录。"));
@@ -401,7 +409,15 @@ const MOBILE_JS = `
 			card.appendChild(sourceChips(entry.sourceRefs));
 			panel.appendChild(card);
 		});
-		var policies = overview.policies || [];
+	}
+
+	function renderLedger() {
+		if (!state.overview) return;
+		if (!el("ledger-filters").firstChild) wireLedgerFilters();
+		renderLedgerEntries();
+		var panel = el("ledger-policies");
+		clear(panel);
+		var policies = state.overview.policies || [];
 		panel.appendChild(make("h2", null, "国策书案（" + policies.length + "）"));
 		if (!policies.length) panel.appendChild(make("p", "empty", "还没有国策文书。"));
 		policies.forEach(function (policy) {
@@ -545,58 +561,86 @@ const MOBILE_JS = `
 			});
 	}
 
-	function renderChat() {
-		var panel = el("panel-chat");
-		var snapshot = state.snapshot;
-		clear(panel);
-		if (!snapshot) {
-			panel.appendChild(make("p", "empty", "正在连接司命会话…"));
-			return;
-		}
-		var list = snapshot.list || [];
-		var views = snapshot.views || [];
-		var bar = make("div", "row");
-		var select = document.createElement("select");
-		if (!list.length) {
-			var empty = document.createElement("option");
-			empty.textContent = "暂无会话";
-			select.appendChild(empty);
-		}
-		list.forEach(function (brief) {
-			var option = document.createElement("option");
-			option.value = brief.sessionId;
-			option.textContent = (brief.name || "会话") + (brief.readOnly ? "（只读）" : "");
-			if (brief.sessionId === state.selectedSession) option.selected = true;
-			select.appendChild(option);
-		});
-		select.addEventListener("change", function () {
-			state.selectedSession = select.value;
-			renderChat();
-		});
-		if (list.length && !state.selectedSession) state.selectedSession = list[0].sessionId;
-		bar.appendChild(select);
-		panel.appendChild(bar);
+	function syncComposerState() {
+		var remote = !!(state.snapshot && state.snapshot.remoteControl);
+		var disabled = !remote || !state.selectedSession;
+		var sending = !!(state.selectedSession && state.sending[state.selectedSession]);
+		el("composer-input").disabled = disabled;
+		el("composer-send").disabled = disabled || sending;
+		el("composer-abort").disabled = disabled;
+	}
 
-		views.forEach(function (view) {
-			var card = make("section", "card");
-			var head = make("div", "row");
+	function selectSession(sessionId) {
+		// 即便赋回相同的文字也可能打断输入法，只有切换会话时才恢复草稿。
+		if (state.selectedSession === sessionId) return;
+		state.selectedSession = sessionId;
+		el("composer-input").value = sessionId ? state.drafts[sessionId] || "" : "";
+		syncComposerState();
+	}
+
+	function renderSessions(list) {
+		var select = el("chat-session");
+		select.hidden = false;
+		if (!list.some(function (brief) { return brief.sessionId === state.selectedSession; })) {
+			selectSession(list.length ? list[0].sessionId : null);
+		}
+		var options = list.length ? list : [{ sessionId: "", name: "暂无会话" }];
+		while (select.options.length > options.length) select.remove(select.options.length - 1);
+		options.forEach(function (brief, index) {
+			var option = select.options[index] || select.appendChild(make("option"));
+			var label = (brief.name || "会话") + (brief.readOnly ? "（只读）" : "");
+			if (option.value !== brief.sessionId) option.value = brief.sessionId;
+			if (option.textContent !== label) text(option, label);
+		});
+		select.value = state.selectedSession || "";
+	}
+
+	function createChatCard() {
+		var card = make("section", "card");
+		var head = card.appendChild(make("div", "row"));
+		var error = card.appendChild(make("p", "error"));
+		var body = card.appendChild(make("p")).appendChild(document.createTextNode(""));
+		var todos = card.appendChild(make("div"));
+		return { card: card, head: head, error: error, body: body, todos: todos };
+	}
+
+	function renderMessages(views) {
+		var panel = el("chat-messages");
+		var next = new Map();
+		views.forEach(function (view, index) {
+			var item = chatCards.get(view.sessionId) || createChatCard();
+			next.set(view.sessionId, item);
+			if (panel.children[index] !== item.card) panel.insertBefore(item.card, panel.children[index] || null);
+			var head = item.head;
+			clear(head);
 			head.appendChild(make("h2", null, view.name || "会话"));
 			if (view.agentActive) head.appendChild(make("span", "pill live", "运行中"));
 			if (view.currentTool) head.appendChild(make("span", "pill", view.currentTool));
 			if (view.queued) head.appendChild(make("span", "pill", "排队"));
-			card.appendChild(head);
-			if (view.lastError) card.appendChild(make("p", "error", view.lastError));
-			var body = state.live[view.sessionId] || view.assistantTail || "";
-			card.appendChild(make("p", null, body || "（暂无输出）"));
+			item.error.hidden = !view.lastError;
+			text(item.error, view.lastError);
+			item.body.data = state.live[view.sessionId] || view.assistantTail || "（暂无输出）";
+			clear(item.todos);
 			if (view.todos && view.todos.length) {
-				card.appendChild(make("h3", null, "待办"));
+				item.todos.appendChild(make("h3", null, "待办"));
 				view.todos.forEach(function (todo) {
-					card.appendChild(make("p", "hint", "[" + todo.status + "] " + todo.content));
+					item.todos.appendChild(make("p", "hint", "[" + todo.status + "] " + todo.content));
 				});
 			}
-			panel.appendChild(card);
 		});
+		chatCards.forEach(function (item, id) {
+			if (!next.has(id)) item.card.remove();
+		});
+		chatCards = next;
+	}
 
+	function renderChat() {
+		var snapshot = state.snapshot;
+		el("chat-loading").hidden = true;
+		renderSessions(snapshot.list || []);
+		renderMessages(snapshot.views || []);
+		var panel = el("chat-permissions");
+		clear(panel);
 		var permissions = snapshot.pendingPermissions || [];
 		permissions.forEach(function (request) {
 			var card = make("section", "card amber");
@@ -619,41 +663,34 @@ const MOBILE_JS = `
 			panel.appendChild(card);
 		});
 
-		var composer = make("section", "card");
-		if (!snapshot.remoteControl) {
-			composer.appendChild(make("p", "hint", "只读模式：桌面端开启「允许远程控制」后可在这里发消息与中止。"));
-		} else {
-			var input = document.createElement("textarea");
-			input.placeholder = "给司命发消息…";
-			input.id = "composer-input";
-			composer.appendChild(input);
-			var actions = make("div", "row");
-			var send = make("button", "primary", "发送");
-			var abort = make("button", "danger", "中止");
-			send.type = "button";
-			abort.type = "button";
-			send.addEventListener("click", function () { sendPrompt(input.value); });
-			abort.addEventListener("click", function () { abortRun(); });
-			actions.appendChild(send);
-			actions.appendChild(abort);
-			composer.appendChild(actions);
-		}
-		panel.appendChild(composer);
+		el("chat-composer").hidden = false;
+		el("chat-readonly").hidden = !!snapshot.remoteControl;
+		el("chat-controls").hidden = !snapshot.remoteControl;
+		syncComposerState();
 	}
 
 	function sendPrompt(value) {
 		var sessionId = state.selectedSession;
 		var prompt = (value || "").trim();
-		if (!sessionId || !prompt) return;
+		if (!sessionId || !prompt || state.sending[sessionId]) return;
+		state.sending[sessionId] = true;
+		syncComposerState();
 		api("/api/sessions/" + encodeURIComponent(sessionId) + "/prompt", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ text: prompt })
 		}).then(function () {
+			delete state.sending[sessionId];
 			var input = el("composer-input");
-			if (input) input.value = "";
+			if (state.drafts[sessionId] === value) delete state.drafts[sessionId];
+			if (state.selectedSession === sessionId && input.value === value) input.value = "";
+			syncComposerState();
 			loadSnapshot();
-		}).catch(function () { alert("发送失败：会话可能已只读或已结束。"); });
+		}).catch(function () {
+			delete state.sending[sessionId];
+			syncComposerState();
+			alert("发送失败：会话可能已只读或已结束。");
+		});
 	}
 
 	function abortRun() {
@@ -678,9 +715,6 @@ const MOBILE_JS = `
 		if (!state.token) return;
 		return api("/api/snapshot").then(function (snapshot) {
 			state.snapshot = snapshot;
-			if (!state.selectedSession && snapshot.list && snapshot.list.length) {
-				state.selectedSession = snapshot.list[0].sessionId;
-			}
 			if (state.tab === "chat") renderChat();
 		}).catch(function (error) {
 			if (error.code === 401) showTokenScreen("访问令牌已失效，请回到桌面端重新开启跨设备互联。");
@@ -720,7 +754,8 @@ const MOBILE_JS = `
 					event.assistantMessageEvent.type === "text_delta") {
 					var sessionId = data.sessionId;
 					state.live[sessionId] = ((state.live[sessionId] || "") + (event.assistantMessageEvent.delta || "")).slice(-4000);
-					if (state.tab === "chat") renderChat();
+					var item = chatCards.get(sessionId);
+					if (item) item.body.data = state.live[sessionId];
 				}
 			} catch (error) {}
 		});
@@ -790,6 +825,7 @@ const MOBILE_JS = `
 			showTokenScreen(null);
 			return;
 		}
+		hideTokenScreen();
 		loadWorlds();
 		if (state.tab === "chat") {
 			loadSnapshot();
@@ -808,6 +844,15 @@ const MOBILE_JS = `
 			state.world = event.target.value;
 			loadOverview();
 		});
+		el("chat-session").addEventListener("change", function (event) {
+			selectSession(event.target.value);
+		});
+		var input = el("composer-input");
+		input.addEventListener("input", function () {
+			if (state.selectedSession) state.drafts[state.selectedSession] = input.value;
+		});
+		el("composer-send").addEventListener("click", function () { sendPrompt(input.value); });
+		el("composer-abort").addEventListener("click", abortRun);
 		el("token-submit").addEventListener("click", submitTokenForm);
 		el("token-input").addEventListener("keydown", function (event) {
 			if (event.key === "Enter") submitTokenForm();
@@ -831,7 +876,7 @@ const MOBILE_JS = `
 })();
 `;
 
-/** 手机观察页 HTML（深/浅色自适应、竖屏 + 安全区、零外部资源）。 */
+/** 手机观察页 HTML（深/浅色自适应、横竖屏 + 安全区、零外部资源）。 */
 export function renderMobileObserverHtml(): string {
 	return `<!doctype html>
 <html lang="zh-CN">
@@ -871,11 +916,30 @@ export function renderMobileObserverHtml(): string {
 	</header>
 	<main>
 		<section id="panel-briefing"></section>
-		<section id="panel-ledger" hidden></section>
+		<section id="panel-ledger" hidden>
+			<div id="ledger-filters" class="row"></div>
+			<div id="ledger-list"></div>
+			<div id="ledger-policies"></div>
+		</section>
 		<section id="panel-atlas" hidden>
 			<div id="doc-view"></div>
 		</section>
-		<section id="panel-chat" hidden></section>
+		<section id="panel-chat" hidden>
+			<p id="chat-loading" class="empty">正在连接司命会话…</p>
+			<div class="row"><select id="chat-session" aria-label="切换会话" hidden></select></div>
+			<div id="chat-messages"></div>
+			<div id="chat-permissions"></div>
+			<section id="chat-composer" class="card" hidden>
+				<p id="chat-readonly" class="hint">只读模式：桌面端开启「允许远程控制」后可在这里发消息与中止。</p>
+				<div id="chat-controls" hidden>
+					<textarea id="composer-input" placeholder="给司命发消息…"></textarea>
+					<div class="row">
+						<button id="composer-send" type="button" class="primary">发送</button>
+						<button id="composer-abort" type="button" class="danger">中止</button>
+					</div>
+				</div>
+			</section>
+		</section>
 	</main>
 	<nav class="tabs" role="tablist">
 		<button type="button" data-tab="briefing" role="tab" aria-selected="true"><span class="glyph">◆</span>局势</button>

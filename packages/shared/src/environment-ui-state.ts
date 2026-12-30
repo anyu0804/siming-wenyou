@@ -25,11 +25,16 @@ function record(value: unknown): Record<string, unknown> {
 		throw new Error("Invalid navigation record");
 	return value as Record<string, unknown>;
 }
-function identity(value: unknown): string {
+// Members and catalog entries decode this key once when comparing environments.
+function identityText(value: unknown): string {
 	if (typeof value !== "string" || !value || value.length > 32768)
 		throw new Error("Invalid navigation identity");
-	environmentEntityRef(value);
 	return value;
+}
+function identity(value: unknown): string {
+	const key = identityText(value);
+	environmentEntityRef(key);
+	return key;
 }
 function identities(value: unknown): string[] {
 	if (!Array.isArray(value) || value.length > 10000) throw new Error("Invalid navigation list");
@@ -54,8 +59,8 @@ export function parseEnvironmentUiState(value: unknown): EnvironmentUiState | nu
 			ids = new Set<string>();
 		const members = workspace.members.map((item) => {
 			const member = record(item),
-				file = identity(member.file),
-				sessionId = identity(member.sessionId);
+				file = identityText(member.file),
+				sessionId = identityText(member.sessionId);
 			if (
 				!sameEnvironment(
 					environmentEntityRef(file).environment,
@@ -71,9 +76,9 @@ export function parseEnvironmentUiState(value: unknown): EnvironmentUiState | nu
 		});
 		const catalog = raw.catalog.map((item): SessionMeta => {
 			const meta = record(item),
-				sessionId = identity(meta.sessionId),
-				cwd = identity(meta.cwd);
-			const sessionFile = meta.sessionFile === undefined ? undefined : identity(meta.sessionFile);
+				sessionId = identityText(meta.sessionId),
+				cwd = identityText(meta.cwd);
+			const sessionFile = meta.sessionFile === undefined ? undefined : identityText(meta.sessionFile);
 			const env = environmentEntityRef(sessionId).environment;
 			if (
 				!sameEnvironment(env, environmentEntityRef(cwd).environment) ||

@@ -170,6 +170,7 @@ export interface LanObserverBackend {
 	querySessionCatalog(query: SessionCatalogQuery): Promise<SessionCatalogPage>;
 	verifySessionCatalog(references: SessionCatalogReference[]): Promise<SessionCatalogVerification[]>;
 	getLoadedSessions(): LoadedSessionSummary[];
+	hasLoadedSession?(sessionId: string): boolean;
 	getSessionMessages(sessionId: string): Promise<SessionMessage[]>;
 	/** 历史会话只读透视（未打开的会话纯解析文件）；不存在返回 null。 */
 	peekSessionMessages(sessionId: string): Promise<SessionMessage[] | null>;
@@ -632,19 +633,24 @@ export class LanObserverServer {
 		res.on("drain", () => this.flushClient(client));
 	}
 
+	private hasLoadedSession(sessionId: string): boolean {
+		return (
+			this.backend.hasLoadedSession?.(sessionId) ??
+			this.backend.getLoadedSessions().some((item) => item.meta.sessionId === sessionId)
+		);
+	}
+
 	private handleEvent(sessionId: string, event: SessionEvent): void {
-		if (
-			this.projections.has(sessionId) &&
-			!this.backend.getLoadedSessions().some((item) => item.meta.sessionId === sessionId)
-		) {
+		if (this.projections.has(sessionId)) {
+			if (this.hasLoadedSession(sessionId)) {
+				// 投影与广播同链：sanitize → delta 微批 → projectEvent（reduce + 帧广播一次完成，
+				// 客户端收到的每一帧都已同步进服务端投影，重连快照无缝续接）
+				this.relayEvent(sessionId, event);
+				return;
+			}
 			this.projections.delete(sessionId);
 		}
-		if (this.projections.has(sessionId)) {
-			// 投影与广播同链：sanitize → delta 微批 → projectEvent（reduce + 帧广播一次完成，
-			// 客户端收到的每一帧都已同步进服务端投影，重连快照无缝续接）
-			this.relayEvent(sessionId, event);
-			return;
-		} // 子代理子会话也会转发原生事件，却不在本机会话目录（物理隔离）中；
+		// 子代理子会话也会转发原生事件，却不在本机会话目录（物理隔离）中；
 		// 对已知不可种子的 id 直接丢弃，避免每个 delta 都触发磁盘扫描。
 		// 未知会话的事件绝不转发为 event 帧（R1 防护不退化）。
 		if (this.unseedableSessions.has(sessionId)) return;
@@ -761,10 +767,12 @@ export class LanObserverServer {
 	}
 
 	private async pruneProjections(): Promise<void> {
-		const loaded = new Set(this.backend.getLoadedSessions().map((item) => item.meta.sessionId));
+		const loaded = this.backend.hasLoadedSession
+			? undefined
+			: new Set(this.backend.getLoadedSessions().map((item) => item.meta.sessionId));
 		await Promise.all(
 			[...this.projections.keys()].map(async (id) => {
-				if (!loaded.has(id)) {
+				if (!(loaded?.has(id) ?? this.hasLoadedSession(id))) {
 					this.projections.delete(id);
 					return;
 				}
@@ -790,7 +798,7 @@ export class LanObserverServer {
 	private async seedSessionImpl(sessionId: string): Promise<void> {
 		if (this.projections.has(sessionId)) return;
 		const meta = await this.verifyPresent(sessionId);
-		if (!meta || !this.backend.getLoadedSessions().some((session) => session.meta.sessionId === sessionId)) {
+		if (!meta || !this.hasLoadedSession(sessionId)) {
 			this.pendingEvents.delete(sessionId);
 			this.markUnseedable(sessionId);
 			return;
@@ -802,11 +810,7 @@ export class LanObserverServer {
 			this.backend.getStats(sessionId).catch(() => null),
 			this.backend.getSessionMessages(sessionId).catch(() => []),
 		]);
-		if (
-			!this.server ||
-			!this.backend.getLoadedSessions().some((item) => item.meta.sessionId === sessionId) ||
-			!(await this.verifyPresent(sessionId))
-		) {
+		if (!this.server || !this.hasLoadedSession(sessionId) || !(await this.verifyPresent(sessionId))) {
 			this.pendingEvents.delete(sessionId);
 			return;
 		}

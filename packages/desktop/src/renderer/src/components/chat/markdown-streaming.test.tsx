@@ -193,7 +193,7 @@ describe("无 Monaco/Shiki 依赖下的表格与纯文本代码块回退", () =>
 		expect(copyBtn?.textContent).toBe("已复制");
 	});
 
-	it("无活跃 cwd 时点击 Windows 盘符路径与 file:// 绝对链接仍可打开，仅相对路径拒绝提示", async () => {
+	it("无活跃 cwd 时拒绝盘符、file:// 绝对链接与相对文件链接", async () => {
 		piMock.openPath.mockClear();
 		toastMock.pushToast.mockClear();
 		const md = [
@@ -206,30 +206,44 @@ describe("无 Monaco/Shiki 依赖下的表格与纯文本代码块回退", () =>
 		});
 
 		const links = [...container.querySelectorAll<HTMLAnchorElement>("a[href]")];
-		expect(links.length).toBeGreaterThanOrEqual(3);
+		expect(links).toHaveLength(3);
 
 		await act(async () => {
-			links[0]?.click();
-			await Promise.resolve();
+			for (const link of links) link.click();
 		});
-		expect(piMock.openPath).toHaveBeenCalledWith({ target: "D:/vault/doc.md", cwd: null });
-
-		await act(async () => {
-			links[1]?.click();
-			await Promise.resolve();
-		});
-		expect(piMock.openPath).toHaveBeenCalledWith({ target: "file:///D:/vault/brief.md", cwd: null });
-
-		await act(async () => {
-			links[2]?.click();
-			await Promise.resolve();
-		});
-		expect(piMock.openPath).toHaveBeenCalledTimes(2);
+		expect(piMock.openPath).not.toHaveBeenCalled();
+		expect(toastMock.pushToast).toHaveBeenCalledTimes(3);
 		expect(toastMock.pushToast).toHaveBeenCalledWith(
 			"error",
 			"toast.pathOpenFailed",
 			expect.stringContaining("No session working directory"),
 		);
+	});
+
+	it("本机会话点击文档显式传递 chat 来源，远程文件链接不调用桌面打开操作", async () => {
+		piMock.openPath.mockClear();
+		piMock.openExternal.mockClear();
+		await act(async () => {
+			root.render(<Markdown text="[文档](docs/readme.md)" cwd="D:/vault" />);
+		});
+		const link = container.querySelector<HTMLAnchorElement>("a[href]")!;
+		expect(link.getAttribute("href")).toBe("docs/readme.md");
+		await act(async () => {
+			link.click();
+			// 解析库可能提前滤掉远程链接，直接在实际锚点上验证委托点击的拦截。
+			for (const href of ["file://host/share/a.md", "//host/share/a.md", "\\\\host\\share\\a.md"]) {
+				link.setAttribute("href", href);
+				const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+				link.dispatchEvent(event);
+				expect(event.defaultPrevented).toBe(true);
+			}
+		});
+		expect(piMock.openPath).toHaveBeenCalledExactlyOnceWith({
+			target: "docs/readme.md",
+			cwd: "D:/vault",
+			source: "chat",
+		});
+		expect(piMock.openExternal).not.toHaveBeenCalled();
 	});
 
 	it("长下划线/波浪线/星号段落在线性时间内解析不卡顿且正文完整（stream-markdown-parser 补丁回归）", async () => {

@@ -594,6 +594,9 @@ export class PiBackend {
 		if (!entry) throw new Error(`Session not found: ${sessionId}`);
 		return this.catalogMeta(this.registry.toMeta(entry));
 	}
+	hasLoadedSession(sessionId: string): boolean {
+		return this.registry.has(sessionId);
+	}
 	getLoadedSessions(): import("@percho/shared").LoadedSessionSummary[] {
 		return this.registry.list().map((entry) => ({
 			meta: this.catalogMeta(this.registry.toMeta(entry)),

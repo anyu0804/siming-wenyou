@@ -59,7 +59,10 @@ export const APP_CHANNELS = {
 		"read",
 	)<{ target: string; cwd: string | null }, string>({ target: input.text, cwd: input.nullable(input.id) }),
 	/** 用系统默认应用打开文件（路径解析同上；打开失败把系统报错抛给渲染端） */
-	openPath: ch("app:openPath", "desktop")<{ target: string; cwd: string | null }, void>(),
+	openPath: ch("app:openPath", "desktop")<
+		{ target: string; cwd: string | null; source?: "chat" | "user" },
+		void
+	>(),
 	/** 在系统文件管理器中显示该文件（macOS = 访达；路径解析同上） */
 	revealPath: ch("app:revealPath", "desktop")<{ target: string; cwd: string | null }, void>(),
 	/** 应用信息（版本/运行时版本/仓库地址，设置关于页用） */

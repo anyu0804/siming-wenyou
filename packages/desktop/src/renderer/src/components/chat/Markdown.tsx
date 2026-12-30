@@ -13,7 +13,7 @@ import { useThemeStore } from "../../stores/theme";
 import { pushToast } from "../../stores/toasts";
 import { FilePathMenu } from "../ui/FilePathMenu";
 import { anchorOfElement, type MenuAnchor } from "../ui/place-menu";
-import { classifyMarkdownLink, isAbsoluteMarkdownFileTarget } from "./markdown-link";
+import { classifyMarkdownLink, isLocalMarkdownCwd } from "./markdown-link";
 import { markdownParseOptions } from "./markdown-parse-options";
 import { plainParagraphNodes } from "./plain-paragraph";
 
@@ -214,16 +214,17 @@ export function Markdown({
 		event.preventDefault();
 		if (link.kind === "unsupported") return;
 		const activeCwd = cwd?.trim() ? cwd : null;
-		if (link.kind === "file" && activeCwd && environmentEntityRef(activeCwd).environment.kind === "ssh") {
+		const directory = link.kind === "file" && activeCwd ? environmentEntityRef(activeCwd) : null;
+		if (link.kind === "file" && activeCwd && directory?.environment.kind === "ssh") {
 			setMenu({ target: link.target, cwd: activeCwd, anchor: anchorOfElement(anchor) });
 			return;
 		}
 		const operation =
 			link.kind === "external"
 				? getPi().openExternal({ url: link.url })
-				: activeCwd || isAbsoluteMarkdownFileTarget(link.target)
-					? getPi().openPath({ target: link.target, cwd: activeCwd })
-					: Promise.reject(new Error("No session working directory for relative link"));
+				: directory && isLocalMarkdownCwd(directory.id)
+					? getPi().openPath({ target: link.target, cwd: activeCwd, source: "chat" })
+					: Promise.reject(new Error("No session working directory for local link"));
 		void operation.catch((error: unknown) => {
 			pushToast("error", "toast.pathOpenFailed", errText(error));
 		});

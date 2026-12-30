@@ -42,7 +42,11 @@ type ReadManager = Pick<
 
 export class ReadOnlySessionView {
 	private closed = false;
-	private cached?: { snapshot: SourceSnapshot; manager: SessionManager };
+	private cached?: {
+		snapshot: SourceSnapshot;
+		manager: SessionManager;
+		context?: ReturnType<SessionManager["buildSessionContext"]>;
+	};
 	constructor(
 		readonly sessionId: string,
 		readonly sessionFile: string,
@@ -60,7 +64,7 @@ export class ReadOnlySessionView {
 	private live(): RunningSessionSource | undefined {
 		return this.closed ? undefined : this.options.running();
 	}
-	private manager(): SessionManager {
+	private snapshotState() {
 		const snapshot = this.snapshot;
 		if (!snapshot.header) throw new Error("Read-only source has no header");
 		if (this.cached?.snapshot !== snapshot)
@@ -71,29 +75,33 @@ export class ReadOnlySessionView {
 					...snapshot.entries,
 				]),
 			};
-		return this.cached.manager;
+		return this.cached;
+	}
+	private context() {
+		const state = this.snapshotState();
+		return (state.context ??= state.manager.buildSessionContext());
 	}
 	get sessionManager(): ReadManager {
-		return this.live()?.sessionManager ?? this.manager();
+		return this.live()?.sessionManager ?? this.snapshotState().manager;
 	}
 	get cwd(): string {
 		return this.sessionManager.getCwd();
 	}
 	get sessionName(): string | undefined {
 		const live = this.live();
-		return live ? live.sessionName : this.manager().getSessionName();
+		return live ? live.sessionName : this.snapshotState().manager.getSessionName();
 	}
 	get model(): Pick<NonNullable<AgentSession["model"]>, "id" | "provider" | "name"> | undefined {
 		const live = this.live();
 		if (live) return live.model;
-		const model = this.manager().buildSessionContext().model;
+		const model = this.context().model;
 		return model ? { id: model.modelId, provider: model.provider, name: model.modelId } : undefined;
 	}
 	get thinkingLevel(): string {
-		return this.live()?.thinkingLevel ?? this.manager().buildSessionContext().thinkingLevel;
+		return this.live()?.thinkingLevel ?? this.context().thinkingLevel;
 	}
 	get messages() {
-		return this.live()?.messages ?? this.manager().buildSessionContext().messages;
+		return this.live()?.messages ?? this.context().messages;
 	}
 	get isStreaming(): boolean {
 		return this.live()?.isStreaming ?? false;

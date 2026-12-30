@@ -1,5 +1,5 @@
 import dns from "node:dns";
-import { isIP } from "node:net";
+import { isIP, type LookupFunction } from "node:net";
 
 /** 已解析的 IPv4 CIDR（base 为 32 位大整数） */
 export interface Cidr {
@@ -11,20 +11,12 @@ export function v4ToInt(ip: string): bigint {
 	return ip.split(".").reduce((acc, part) => (acc << 8n) | BigInt(Number(part)), 0n);
 }
 
-/** 从 v4-mapped/v4-translated IPv6（::ffff: 前缀）提取低 32 位对应的 IPv4；非该形式返回 undefined。
- *  同时支持点分（::ffff:198.18.0.45）与十六进制（::ffff:0:c612:2d）两种系统解析器输出。 */
-function v4FromMappedV6(ip6: string): string | undefined {
-	const lower = ip6.toLowerCase();
-	if (!lower.startsWith("::ffff:")) return undefined;
-	const rest = lower.slice(7);
-	if (rest.includes(".")) return rest;
-	const groups = rest
-		.split(":")
-		.slice(-2)
-		.map((group) => group.padStart(4, "0"));
-	const hex = groups.join("");
-	if (hex.length !== 8) return undefined;
-	return [0, 2, 4, 6].map((offset) => parseInt(hex.slice(offset, offset + 2), 16)).join(".");
+/** 统一识别展开、压缩和点分写法的 v4-mapped / v4-translated 地址。 */
+function isMappedV6(groups: string[]): boolean {
+	return (
+		groups.slice(0, 4).every((g) => g === "0000") &&
+		((groups[4] === "0000" && groups[5] === "ffff") || (groups[4] === "ffff" && groups[5] === "0000"))
+	);
 }
 
 /** 把（可能压缩的）IPv6 展开成 8 个四位十六进制组；尾部点分 v4（64:ff9b::127.0.0.1）一并转换。无法展开返回 undefined */
@@ -83,9 +75,8 @@ export function isPublicIp(ip: string): boolean {
 		if ((first & 0xffc0) === 0xfe80) return false; // fe80::/10 链路本地
 		if ((first & 0xfe00) === 0xfc00) return false; // fc00::/7 ULA
 		if ((first & 0xffc0) === 0xfec0) return false; // fec0::/10 废弃站点本地
-		const firstFiveZero = groups.slice(0, 5).every((g) => g === "0000");
-		if (firstFiveZero && (groups[5] === "0000" || groups[5] === "ffff")) {
-			// ::/96 v4-compatible（含 ::、::1，内嵌 0.x/127.x 由 v4 规则拦）与 ::ffff:/96 v4-mapped
+		if (isMappedV6(groups) || groups.slice(0, 6).every((g) => g === "0000")) {
+			// ::/96 v4-compatible（含 ::、::1）和映射地址都要验证内嵌 IPv4。
 			return isPublicIp(v4FromLastGroups(groups[6] ?? "0", groups[7] ?? "0"));
 		}
 		if (groups[0] === "0064" && groups[1] === "ff9b") {
@@ -113,7 +104,8 @@ export function ipInCidr(ip: string, cidr: Cidr): boolean {
 	if (isIP(ip) === 4) {
 		v4 = ip;
 	} else if (isIP(ip) === 6) {
-		v4 = v4FromMappedV6(ip);
+		const groups = expandV6(ip);
+		if (groups && isMappedV6(groups)) v4 = v4FromLastGroups(groups[6] ?? "0", groups[7] ?? "0");
 	}
 	if (!v4 || isIP(v4) !== 4) return false;
 	const mask = cidr.bits === 0 ? 0n : (~0n << BigInt(32 - cidr.bits)) & 0xffffffffn;
@@ -124,12 +116,44 @@ export function ipInCidr(ip: string, cidr: Cidr): boolean {
  *  该段不可路由、无真实服务，拦它只会在代理环境下让 webfetch 全挂，故默认放行。 */
 export const FAKE_IP_CIDR: Cidr = { base: 0xc6120000n, bits: 15 };
 
-/** 校验 URL 只允许公开 http(s) 目标；host 解析后任一地址非公网且不在 allowRanges 即拦截。
- *  注意：这是 best-effort 预检 —— fetch 内部会自行再做一次 DNS 解析，与本次校验存在 TOCTOU 窗口
- * （DNS rebinding 可让两次解析结果不同）。完备防护需在连接层钉住已验证 IP；
- * 目前与 pi-web-access 等同类实现水位一致。 */
-export async function assertPublicUrl(rawUrl: string, allowRanges: Cidr[] = []): Promise<URL> {
-	const isAllowed = (addr: string) => isPublicIp(addr) || allowRanges.some((cidr) => ipInCidr(addr, cidr));
+function isAllowed(addr: string, allowRanges: Cidr[]): boolean {
+	return isPublicIp(addr) || allowRanges.some((cidr) => ipInCidr(addr, cidr));
+}
+
+async function resolvePublicAddresses(host: string, allowRanges: Cidr[]) {
+	let addresses: dns.LookupAddress[];
+	try {
+		addresses = await dns.promises.lookup(host, { all: true });
+	} catch {
+		throw new Error(`Could not resolve host: ${host}`);
+	}
+	const first = addresses[0];
+	if (!first || addresses.some(({ address }) => !isAllowed(address, allowRanges))) {
+		throw new Error(`Blocked URL: ${host} resolves to a non-public address`);
+	}
+	return { addresses, first };
+}
+
+/** socket 建连时重新校验整组解析结果，直接把这批地址交给 Node，避免校验后再次解析。 */
+export function pinnedLookup(allowRanges: Cidr[]): LookupFunction {
+	return (host, options, callback) => {
+		void resolvePublicAddresses(host, allowRanges).then(
+			({ addresses, first }) => {
+				if (options.all === true) callback(null, addresses);
+				else callback(null, first.address, first.family);
+			},
+			(error: NodeJS.ErrnoException) => callback(error, ""),
+		);
+	};
+}
+
+/** 每跳预检 URL 和 DNS；IP 字面量不会经过 socket 的 lookup，必须在这里校验。 */
+export async function assertPublicUrl(
+	rawUrl: string,
+	allowRanges: Cidr[] = [],
+	signal?: AbortSignal,
+): Promise<URL> {
+	signal?.throwIfAborted();
 	const url = new URL(rawUrl);
 	if (url.protocol !== "http:" && url.protocol !== "https:") {
 		throw new Error(`webfetch only supports http:// and https:// URLs (got ${url.protocol})`);
@@ -139,17 +163,16 @@ export async function assertPublicUrl(rawUrl: string, allowRanges: Cidr[] = []):
 	}
 	const host = url.hostname.startsWith("[") ? url.hostname.slice(1, -1) : url.hostname;
 	if (isIP(host)) {
-		if (!isAllowed(host)) throw new Error(`Blocked URL: private address ${host}`);
+		if (!isAllowed(host, allowRanges)) throw new Error(`Blocked URL: private address ${host}`);
 		return url;
 	}
-	let addresses: string[];
-	try {
-		addresses = (await dns.promises.lookup(host, { all: true })).map((entry) => entry.address);
-	} catch {
-		throw new Error(`Could not resolve host: ${url.hostname}`);
-	}
-	if (addresses.length === 0 || addresses.some((addr) => !isAllowed(addr))) {
-		throw new Error(`Blocked URL: ${url.hostname} resolves to a non-public address`);
-	}
+	// 系统 DNS 查询本身不可取消，但不应让预检阻塞取消或超时。
+	await new Promise<void>((resolve, reject) => {
+		const abort = () => reject(signal?.reason);
+		signal?.addEventListener("abort", abort, { once: true });
+		void resolvePublicAddresses(host, allowRanges)
+			.then(() => resolve(), reject)
+			.finally(() => signal?.removeEventListener("abort", abort));
+	});
 	return url;
 }

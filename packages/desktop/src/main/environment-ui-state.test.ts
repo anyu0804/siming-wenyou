@@ -4,6 +4,7 @@ import { environmentEntityKey } from "@percho/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const fixture = vi.hoisted(() => ({ root: "" }));
+vi.mock("node:fs/promises", { spy: true });
 vi.mock("electron", () => ({ app: { getPath: () => fixture.root } }));
 vi.mock("@percho/backend", async () => ({
 	JsonStore: (await import("../../../backend/src/json-store")).JsonStore,
@@ -37,6 +38,31 @@ afterEach(async () => {
 	await rm(fixture.root, { recursive: true, force: true });
 });
 describe("remote navigation data exposure", () => {
+	it("reads the previous record once for both authorization and replacement", async () => {
+		const path = join(fixture.root, "environment-ui-state.json");
+		await writeFile(path, JSON.stringify(state()));
+		const authorize = vi.fn(async () => {});
+		setEnvironmentUiAuthorization(authorize);
+		vi.mocked(readFile).mockClear();
+		await saveEnvironmentUiState({ ...state(), projects: ["/local"] });
+		expect(vi.mocked(readFile).mock.calls.filter(([file]) => file === path)).toHaveLength(1);
+		expect(authorize).toHaveBeenCalledOnce();
+		expect(JSON.parse(await readFile(path, "utf8")).projects).toEqual(["/local"]);
+	});
+	it("checks a queued local replacement against the preceding remote write", async () => {
+		const authorize = vi
+			.fn<() => Promise<void>>()
+			.mockResolvedValueOnce(undefined)
+			.mockRejectedValue(new Error("declined"));
+		setEnvironmentUiAuthorization(authorize);
+		const remote = saveEnvironmentUiState(state());
+		const local = saveEnvironmentUiState({ ...state(), projects: ["/local"] });
+		await Promise.all([expect(remote).resolves.toBeUndefined(), expect(local).rejects.toThrow("declined")]);
+		expect(authorize).toHaveBeenCalledTimes(2);
+		const saved = await readFile(join(fixture.root, "environment-ui-state.json"), "utf8");
+		expect(JSON.parse(saved).projects).toEqual(state().projects);
+	});
+
 	it("requires authorization for a record containing only a hidden remote identity, without overwriting it on refusal", async () => {
 		const path = join(fixture.root, "environment-ui-state.json");
 		const hidden = {

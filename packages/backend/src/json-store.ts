@@ -321,6 +321,14 @@ export class JsonStore<T> {
 		return enqueue(this.path, () => this.writeInternal(value));
 	}
 
+	/** 在同一路径队列内严格读取一次，异步检查通过后才允许整文件替换。 */
+	async writeChecked(value: T, check: (previous: T) => Promise<void>): Promise<void> {
+		return enqueue(this.path, async () => {
+			await check(await this.readStrict());
+			await this.writeInternal(value);
+		});
+	}
+
 	writeSync(value: T): void {
 		this.writeInternalSync(value);
 	}

@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, get, request as requestRaw } from "node:http";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { LanConfigService } from "../src/lan/config";
 import type { LanObserverBackend, LanWenyouProvider } from "../src/lan/server";
 import { LanObserverServer } from "../src/lan/server";
@@ -173,6 +173,44 @@ function sseCollect(url: string, predicate: (text: string) => boolean, timeoutMs
 }
 
 describe("LanObserverServer", () => {
+	it("checks only the emitting session during a burst and drops its projection on unload", async () => {
+		const base = backend();
+		const list = vi.fn(base.getLoadedSessions);
+		const has = vi.fn((id: string) => id === "session-1");
+		let emit!: Parameters<LanObserverBackend["onEvent"]>[0];
+		const server = await start(0, {
+			...base,
+			getLoadedSessions: list,
+			hasLoadedSession: has,
+			onEvent: (handler) => {
+				emit = handler;
+				return () => {};
+			},
+		});
+		expect(list).toHaveBeenCalledOnce(); // 启动对账仍需枚举
+		const url = `http://127.0.0.1:${server.status().port}/api/snapshot?t=${token}`;
+		const before = JSON.parse((await request(url)).text);
+		list.mockClear();
+		has.mockClear();
+		for (let i = 0; i < 200; i++) {
+			emit("session-1", {
+				type: "message_update",
+				message: { role: "assistant", content: [] },
+				assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "x" },
+			} as never);
+		}
+		expect(has).toHaveBeenCalledTimes(200);
+		expect(has).toHaveBeenCalledWith("session-1");
+		expect(list).not.toHaveBeenCalled();
+		const snapshot = JSON.parse((await request(url)).text);
+		expect(snapshot.views).toHaveLength(1);
+		expect(snapshot.snapshotSeq).toBeGreaterThan(before.snapshotSeq);
+		has.mockReturnValue(false);
+		emit("session-1", { type: "agent_start" });
+		expect(JSON.parse((await request(url)).text).views).toHaveLength(0);
+		expect(list).not.toHaveBeenCalled();
+	});
+
 	it("retains active projections when catalog verification is uncertain", async () => {
 		const base = backend();
 		let mode = "present";

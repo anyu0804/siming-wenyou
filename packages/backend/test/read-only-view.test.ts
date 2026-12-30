@@ -14,6 +14,7 @@ import {
 	REMOTE_PROTOCOL_VERSION,
 	type RuntimeRequest,
 	type SessionBaseline,
+	type SessionEvent,
 } from "@percho/shared";
 import { Type } from "typebox";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -24,10 +25,15 @@ import { RuntimeWriter, readRuntimeFrames } from "../src/runtime/frames";
 import { SessionMediaStore } from "../src/session/media-store";
 import { ReadOnlySessionView } from "../src/session/read-only-view";
 import type { SessionRegistry } from "../src/session/registry";
+import { SessionSourceSnapshots } from "../src/session/source-snapshot";
 import type { SubagentRunHandle } from "../src/tools/subagent/runner";
 import { runtimeLoopback } from "./helpers/runtime-loopback";
 
 let directory: string, file: string;
+type SubagentTestBackend = {
+	runningSubagents: Map<string, SubagentRunHandle>;
+	emitSubagentEvent(sessionId: string, event: SessionEvent, abort: () => Promise<void>): void;
+};
 const backends = new Set<PiBackend>();
 const model: Model<"openai-completions"> = {
 	id: "synthetic",
@@ -121,7 +127,8 @@ beforeEach(async () => {
 	await writeFile(file, `${rows.map((row) => JSON.stringify(row)).join("\n")}\n`, { mode: 0o600 });
 });
 afterEach(async () => {
-	for (const backend of backends) backend.dispose();
+	// Windows 删除 SQLite 文件前需要等目录 worker 彻底退出。
+	for (const backend of backends) await backend.shutdown();
 	backends.clear();
 	vi.restoreAllMocks();
 	vi.unstubAllEnvs();
@@ -129,6 +136,38 @@ afterEach(async () => {
 });
 
 describe("只读检视不是第二个SDK会话", () => {
+	it("同一快照只构建一次上下文，换快照后模型、思考等级和消息一起刷新", () => {
+		const sources = new SessionSourceSnapshots();
+		const owner = {};
+		let snapshot = sources.openReadOnly(owner, file);
+		const view = new ReadOnlySessionView("child", file, owner, {
+			snapshot: () => snapshot,
+			running: () => undefined,
+			exportHtml: async () => {
+				throw new Error("Unexpected export");
+			},
+		});
+		const build = vi.spyOn(SessionManager.prototype, "buildSessionContext");
+		for (let i = 0; i < 3; i++) {
+			expect(view.model?.id).toBe(model.id);
+			expect(view.thinkingLevel).toBe("off");
+			expect(view.messages).toHaveLength(3);
+		}
+		expect(build).toHaveBeenCalledOnce();
+
+		const writer = SessionManager.open(file);
+		writer.appendModelChange("synthetic", "updated");
+		writer.appendThinkingLevelChange("high");
+		writer.appendMessage({ role: "user", content: "new turn", timestamp: 5 });
+		snapshot = sources.openReadOnly(owner, file);
+		expect(view.messages.at(-1)).toMatchObject({ role: "user", content: "new turn" });
+		expect(view.thinkingLevel).toBe("high");
+		expect(view.model?.id).toBe("updated");
+		expect(build).toHaveBeenCalledTimes(2);
+		view.dispose();
+		expect(() => view.messages).toThrow(/disposed/);
+	});
+
 	it("分页不隐式协商引用图片，旧页沿用首屏选择的图片模式", async () => {
 		const small = { mimeType: "image/png", data: Buffer.from("small legacy fixture").toString("base64") };
 		const paired = (await readFile(file, "utf8"))
@@ -256,10 +295,11 @@ describe("只读检视不是第二个SDK会话", () => {
 					}
 					if (request.type !== "invoke") return;
 					try {
+						const handler = handlers[request.method] as (args: unknown) => unknown;
 						writer.write({
 							type: "result",
 							id: request.id,
-							result: await handlers[request.method](request.args),
+							result: await handler(request.args),
 						});
 					} catch (error) {
 						writer.write({
@@ -389,7 +429,6 @@ describe("只读检视不是第二个SDK会话", () => {
 		const { session } = await createAgentSession({
 			cwd: directory,
 			agentDir: directory,
-			mode: "rpc",
 			model,
 			modelRuntime: runtime,
 			settingsManager: settings,
@@ -414,7 +453,7 @@ describe("只读检视不是第二个SDK会话", () => {
 		session.setActiveToolsByName(["synthetic_wait"]);
 		expect(session.getActiveToolNames()).toContain("synthetic_wait");
 		const { backend: b, modelRuntimeFactory } = backend(),
-			internal = b as unknown as { runningSubagents: Map<string, SubagentRunHandle> };
+			internal = b as unknown as SubagentTestBackend;
 		let settle!: () => void, entered!: () => void;
 		const completion = new Promise<void>((resolve) => {
 				settle = resolve;
@@ -440,7 +479,7 @@ describe("只读检视不是第二个SDK会话", () => {
 			final.push({ type: "done", reason: "stop", message: assistant() });
 			return final;
 		};
-		const off = session.subscribe((event) => b.emitSubagentEvent("child", event, () => session.abort())),
+		const off = session.subscribe((event) => internal.emitSubagentEvent("child", event, () => session.abort())),
 			run = session.prompt("current prompt, exactly once"),
 			bridge = runtimeLoopback(b, directory);
 		const text = "Live source, not historical page. ".repeat(50000),
@@ -559,20 +598,18 @@ describe("只读检视不是第二个SDK会话", () => {
 		const { session } = await createAgentSession({
 			cwd: directory,
 			agentDir: directory,
-			mode: "rpc",
 			model,
 			modelRuntime: runtime,
 			settingsManager: settings,
 			sessionManager: manager,
 			resourceLoader: loader,
-			noTools: true,
+			noTools: "all",
 			tools: [],
 		});
 		const { backend: b, modelRuntimeFactory } = backend(),
 			abort = vi.fn(() => session.abort()),
 			dispose = vi.fn(() => session.dispose());
-		const internal = b as unknown as {
-			runningSubagents: Map<string, SubagentRunHandle>;
+		const internal = b as unknown as SubagentTestBackend & {
 			registry: SessionRegistry;
 			media: SessionMediaStore;
 		};
@@ -604,7 +641,7 @@ describe("只读检视不是第二个SDK会话", () => {
 				};
 			});
 		};
-		const off = session.subscribe((event) => b.emitSubagentEvent("child", event, () => session.abort()));
+		const off = session.subscribe((event) => internal.emitSubagentEvent("child", event, () => session.abort()));
 		const run = session.prompt("still running");
 		try {
 			await entered;
@@ -614,10 +651,15 @@ describe("只读检视不是第二个SDK会话", () => {
 			expect(baseline.transcript.agentActive).toBe(true);
 			const entry = internal.registry.get("child");
 			if (!(entry?.session instanceof ReadOnlySessionView)) throw new Error("Missing inspector");
+			expect(b.hasLoadedSession("child")).toBe(true);
 			expect(entry.session.sessionManager).toBe(manager);
+			expect(entry.session.model).toBe(session.model);
+			expect(entry.session.thinkingLevel).toBe(session.thinkingLevel);
+			expect(entry.session.messages).toBe(session.messages);
 			expect(entry.session.snapshot.entries[0]).toBe(manager.getEntries()[0]);
 			expect(b.getSessionSourceStats().parses).toBe(0);
 			expect(await b.closeSession("child", "gc")).toEqual({ closed: true });
+			expect(b.hasLoadedSession("child")).toBe(false);
 			expect(session.isStreaming).toBe(true);
 			expect(manager.getLeafId()).toBe(leaf);
 			expect(abort).not.toHaveBeenCalled();

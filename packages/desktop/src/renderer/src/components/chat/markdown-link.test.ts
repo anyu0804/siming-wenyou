@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { classifyMarkdownLink, isAbsoluteMarkdownFileTarget } from "./markdown-link";
+import { classifyMarkdownLink, isAbsoluteMarkdownFileTarget, isLocalMarkdownCwd } from "./markdown-link";
 
 describe("classifyMarkdownLink", () => {
-	it("会话相对文件、POSIX/Windows 绝对路径与 UNC 路径交给文件桥，而非 app 页面导航", () => {
+	it("会话相对文件、POSIX/Windows 绝对路径与本机文件 URL 交给文件桥", () => {
 		for (const target of [
 			".local/docs/html/tenant-isolation-architecture.html",
 			"../notes/a%20b.html",
@@ -13,7 +13,7 @@ describe("classifyMarkdownLink", () => {
 			"file:///D:/vault/doc.md",
 			"D:/vault/doc.md",
 			"C:\\tools\\readme.md",
-			"\\\\fileserver\\share\\briefing.md",
+			"file://localhost/D:/vault/doc.md",
 		]) {
 			expect(classifyMarkdownLink(target)).toEqual({ kind: "file", target });
 		}
@@ -30,11 +30,29 @@ describe("classifyMarkdownLink", () => {
 			expect(classifyMarkdownLink(url)).toEqual({ kind: "unsupported" });
 		}
 	});
-	it("准确区分绝对本地目标与相对路径（供无 cwd 时决定是否放行）", () => {
+	it.each([
+		"\\\\fileserver\\share\\doc.md",
+		"//fileserver/share/doc.md",
+		"/\\fileserver/share/doc.md",
+		"%5C%5Cfileserver%5Cshare%5Cdoc.md",
+		"file://fileserver/share/doc.md",
+		"FILE://localhost.example/share/doc.md",
+		"file:////fileserver/share/doc.md",
+		"file://localhost//fileserver/share/doc.md",
+		"file:///%5Cfileserver/share/doc.md",
+	])("拒绝远程文件目标 %s", (target) => {
+		expect(classifyMarkdownLink(target)).toEqual({ kind: "unsupported" });
+	});
+	it("工作目录只接受本地绝对路径", () => {
+		for (const cwd of ["/workspace", "D:/vault", "D:\\vault"]) expect(isLocalMarkdownCwd(cwd)).toBe(true);
+		for (const cwd of ["", "docs", "~", "file:///D:/vault", "//host/docs", "\\\\host\\docs"]) {
+			expect(isLocalMarkdownCwd(cwd)).toBe(false);
+		}
+	});
+	it("准确区分绝对本地目标与相对或远程路径", () => {
 		for (const abs of [
 			"D:/vault/doc.md",
 			"C:\\tools\\readme.md",
-			"\\\\fileserver\\share\\doc.md",
 			"/etc/hosts",
 			"~",
 			"~/notes/a.md",
@@ -43,7 +61,7 @@ describe("classifyMarkdownLink", () => {
 		]) {
 			expect(isAbsoluteMarkdownFileTarget(abs)).toBe(true);
 		}
-		for (const rel of ["docs/a.md", "./a.md", "../b.md", "//example.com"]) {
+		for (const rel of ["docs/a.md", "./a.md", "../b.md", "//example.com", "\\\\host\\share", "file://host/a"]) {
 			expect(isAbsoluteMarkdownFileTarget(rel)).toBe(false);
 		}
 	});

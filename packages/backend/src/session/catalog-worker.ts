@@ -1,8 +1,8 @@
 // Standalone Node worker: no SDK runtime dependencies.
 import { randomUUID } from "node:crypto";
-import { mkdir, readdir, realpath, rename, stat } from "node:fs/promises";
+import { mkdir, readdir, realpath, rename, rm, stat } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { parentPort, workerData } from "node:worker_threads";
 import type { SessionCatalogQuery, SessionCatalogReference, SessionMeta } from "@percho/shared";
 // Node executes the source worker directly; the workspace compiler does not enable TS extensions.
@@ -41,9 +41,14 @@ type Row = {
 	archiveRevision: number | null;
 	archiveCleanupPending: number | null;
 };
+const BATCH_SIZE = 64;
+type PendingUpdate = { path: string; meta: SessionMeta; fingerprint: string; old?: Row };
 const overlay = new Map<string, Archive>();
+// Explicit invalidations/removals win over summaries still being collected by the scan.
+const scanOverrides = new Set<string>();
 let hasSnapshot = false;
 let db: DatabaseSync;
+let selectPath: StatementSync, upsert: StatementSync, deletePath: StatementSync, mirror: StatementSync;
 let complete = false,
 	errors = 0,
 	disposed = false;
@@ -93,7 +98,21 @@ function rows(): Row[] {
 	return db.prepare("SELECT * FROM sessions").all() as unknown as Row[];
 }
 function byPath(path: string): Row | undefined {
-	return db.prepare("SELECT * FROM sessions WHERE path = ?").get(path) as unknown as Row | undefined;
+	return selectPath.get(path) as unknown as Row | undefined;
+}
+function transaction(write: () => void) {
+	db.exec("BEGIN IMMEDIATE");
+	try {
+		write();
+		db.exec("COMMIT");
+	} catch (error) {
+		try {
+			db.exec("ROLLBACK");
+		} catch {
+			// SQLite may already have rolled back on I/O or full-disk errors; preserve the original error.
+		}
+		throw error;
+	}
 }
 function meta(row: Row): SessionMeta {
 	return {
@@ -140,16 +159,29 @@ async function initialize() {
 		)
 			throw error;
 		await rename(indexPath, `${indexPath}.corrupt-${Date.now()}`);
+		await Promise.all([
+			rm(`${indexPath}-wal`, { force: true }),
+			rm(`${indexPath}-shm`, { force: true }),
+		]);
 		db = open();
+	}
+	try {
+		db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;");
+	} catch (error) {
+		// Some filesystems do not support WAL. Keep the usable index in its current mode.
+		console.warn("Catalog WAL configuration unavailable", error);
 	}
 	db.exec(
 		"CREATE INDEX IF NOT EXISTS sessions_project_activity ON sessions(cwd,readOnly,archivedAt,modified DESC,id,path); CREATE INDEX IF NOT EXISTS sessions_project_name ON sessions(cwd,readOnly,name,id,path)",
 	);
+	selectPath = db.prepare("SELECT * FROM sessions WHERE path = ?");
+	upsert = db.prepare("INSERT OR REPLACE INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+	deletePath = db.prepare("DELETE FROM sessions WHERE path = ?");
+	mirror = db.prepare(
+		"UPDATE sessions SET archivedAt = ?, archiveRevision = ?, archiveCleanupPending = ? WHERE path = ?",
+	);
 	if (archiveSnapshotKnown) replaceArchives(archives);
 	else {
-		const mirror = db.prepare(
-			"UPDATE sessions SET archivedAt = ?, archiveRevision = ?, archiveCleanupPending = ? WHERE path = ?",
-		);
 		for (const { path, ...archive } of archives) {
 			overlay.set(path, archive);
 			mirror.run(
@@ -190,12 +222,15 @@ function keys(value: Record<string, unknown>, allowedKeys: string[]) {
 	if (Object.keys(value).some((key) => !allowedKeys.includes(key)))
 		throw new Error("Invalid catalog parameters");
 }
-async function update(path: string, force = false): Promise<"valid" | "unknown" | "ambiguous"> {
+async function prepareUpdate(
+	path: string,
+	force = false,
+): Promise<PendingUpdate | "unchanged" | "unknown" | "ambiguous"> {
 	if (excluded(path)) return "unknown";
 	const old = byPath(path);
 	if (!force && old) {
 		try {
-			if (catalogFingerprint(await stat(path)) === old.fingerprint) return "valid";
+			if (catalogFingerprint(await stat(path)) === old.fingerprint) return "unchanged";
 		} catch {
 			/* summarize reports the error */
 		}
@@ -204,18 +239,12 @@ async function update(path: string, force = false): Promise<"valid" | "unknown" 
 	if (disposed) return "unknown";
 	if (result.status !== "valid") return result.status;
 	if (!result.meta.cwd.trim()) return "ambiguous";
-	const m = result.meta,
-		a =
-			overlay.get(path) ??
-			(!hasSnapshot && old
-				? {
-						archivedAt: old.archivedAt ?? undefined,
-						archiveRevision: old.archiveRevision ?? undefined,
-						archiveCleanupPending:
-							old.archiveCleanupPending == null ? undefined : !!old.archiveCleanupPending,
-					}
-				: undefined);
-	db.prepare("INSERT OR REPLACE INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
+	return { path, meta: result.meta, fingerprint: result.fingerprint, old };
+}
+function writeUpdate({ path, meta: m, fingerprint, old }: PendingUpdate) {
+	// Archive messages can arrive while the rest of the batch is being read.
+	const a = overlay.get(path) ?? (hasSnapshot ? undefined : old);
+	upsert.run(
 		path,
 		m.sessionId,
 		m.cwd,
@@ -223,14 +252,32 @@ async function update(path: string, force = false): Promise<"valid" | "unknown" 
 		m.createdAt ?? 0,
 		m.modifiedAt ?? 0,
 		m.messageCount ?? 0,
-		result.fingerprint,
+		fingerprint,
 		m.readOnly ? 1 : 0,
 		a?.archivedAt ?? null,
 		a?.archiveRevision ?? null,
 		a?.archiveCleanupPending == null ? null : Number(a.archiveCleanupPending),
 	);
+}
+function commitUpdates(batch: PendingUpdate[]) {
+	const updates = batch.filter(({ path }) => !scanOverrides.has(path));
+	if (!updates.length) return;
+	transaction(() => {
+		for (const update of updates) writeUpdate(update);
+	});
 	changed();
-	return "valid";
+}
+function commitDeletes(paths: string[]) {
+	const stale = paths.filter((path) => {
+		if (scanOverrides.has(path) || overlay.get(path)?.archivedAt != null) return false;
+		const row = byPath(path);
+		return row && row.archivedAt == null;
+	});
+	if (!stale.length) return;
+	transaction(() => {
+		for (const path of stale) deletePath.run(path);
+	});
+	changed();
 }
 async function reconcile() {
 	const nextIssues: Array<{ cwd?: string; reason: string }> = [];
@@ -260,27 +307,43 @@ async function reconcile() {
 		}
 	};
 	await inspect(sessionsDir, false);
+	const batch: PendingUpdate[] = [];
 	let n = 0;
 	for (const path of found) {
 		if (disposed) return;
-		const status = await update(path);
-		if (status !== "valid") {
+		const result = await prepareUpdate(path);
+		if (disposed) return;
+		if (typeof result !== "string") batch.push(result);
+		else if (result !== "unchanged") {
 			const old = byPath(path);
 			const header = old ? undefined : await readSessionHeader(path);
+			if (disposed) return;
 			const cwd =
 				old?.cwd ?? (header?.status === "valid" && header.meta.cwd.trim() ? header.meta.cwd : undefined);
-			nextIssues.push({ cwd, reason: status === "unknown" ? "unreadable" : "invalid" });
+			nextIssues.push({ cwd, reason: result === "unknown" ? "unreadable" : "invalid" });
 		}
-		if (++n % 4 === 0) await tick();
+		if (++n % BATCH_SIZE === 0) {
+			commitUpdates(batch);
+			batch.length = 0;
+			await tick();
+		}
 	}
 	if (disposed) return;
-	if (!discoveryFailed)
-		for (const row of rows())
-			if (existing.has(row.path) && belongs(row.path, sessionsDir) && !found.has(row.path)) {
-				if (row.archivedAt != null || overlay.get(row.path)?.archivedAt != null) continue;
-				db.prepare("DELETE FROM sessions WHERE path = ?").run(row.path);
-				changed();
+	commitUpdates(batch);
+	if (!discoveryFailed) {
+		const stale: string[] = [];
+		for (const path of existing) {
+			if (found.has(path) || !belongs(path, sessionsDir)) continue;
+			stale.push(path);
+			if (stale.length === BATCH_SIZE) {
+				commitDeletes(stale);
+				stale.length = 0;
+				await tick();
+				if (disposed) return;
 			}
+		}
+		commitDeletes(stale);
+	}
 	setIssues(nextIssues);
 	complete = !discoveryFailed && errors === 0;
 	confirmedMissing.clear();
@@ -299,6 +362,7 @@ function refresh() {
 				throw error;
 			})
 			.finally(() => {
+				scanOverrides.clear();
 				scan = undefined;
 				scanActivity = null;
 				notifyStatus();
@@ -561,13 +625,9 @@ function replaceArchives(projections: Array<Archive & { path: string }>) {
 		const { path, ...state } = projection;
 		next.set(path, state);
 	}
-	db.exec("BEGIN IMMEDIATE");
-	try {
+	transaction(() => {
 		db.exec(
 			"UPDATE sessions SET archivedAt = NULL, archiveRevision = NULL, archiveCleanupPending = NULL WHERE archivedAt IS NOT NULL OR archiveRevision IS NOT NULL OR archiveCleanupPending IS NOT NULL",
-		);
-		const mirror = db.prepare(
-			"UPDATE sessions SET archivedAt = ?, archiveRevision = ?, archiveCleanupPending = ? WHERE path = ?",
 		);
 		for (const [path, archive] of next)
 			mirror.run(
@@ -576,11 +636,7 @@ function replaceArchives(projections: Array<Archive & { path: string }>) {
 				archive.archiveCleanupPending == null ? null : Number(archive.archiveCleanupPending),
 				path,
 			);
-		db.exec("COMMIT");
-	} catch (error) {
-		db.exec("ROLLBACK");
-		throw error;
-	}
+	});
 	hasSnapshot = true;
 	overlay.clear();
 	for (const [path, archive] of next) overlay.set(path, archive);
@@ -617,15 +673,19 @@ async function run(method: string, params: any) {
 			if (!object(params) || !validString(params.path)) throw new Error("Invalid path");
 			keys(params, ["path"]);
 			if (!(await allowed(params.path))) throw new Error("Path outside catalog");
-			const status = await update(params.path, true);
-			if (status !== "valid") throw new Error(`Catalog invalidation failed: ${status}`);
+			const result = await prepareUpdate(params.path, true);
+			if (typeof result === "string") throw new Error(`Catalog invalidation failed: ${result}`);
+			writeUpdate(result);
+			if (scan) scanOverrides.add(params.path);
+			changed();
 			return undefined;
 		}
 		case "remove": {
 			if (!object(params) || !validString(params.path)) throw new Error("Invalid path");
 			keys(params, ["path"]);
 			overlay.delete(params.path);
-			const result = db.prepare("DELETE FROM sessions WHERE path = ?").run(params.path);
+			const result = deletePath.run(params.path);
+			if (scan) scanOverrides.add(params.path);
 			if (result.changes) changed();
 			return undefined;
 		}
@@ -660,9 +720,7 @@ async function run(method: string, params: any) {
 			)
 				return undefined;
 			overlay.set(params.path, a);
-			db.prepare(
-				"UPDATE sessions SET archivedAt = ?, archiveRevision = ?, archiveCleanupPending = ? WHERE path = ?",
-			).run(
+			mirror.run(
 				a.archivedAt ?? null,
 				a.archiveRevision,
 				a.archiveCleanupPending == null ? null : Number(a.archiveCleanupPending),

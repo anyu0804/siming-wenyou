@@ -3,6 +3,14 @@ import { getExecutionApi } from "../environment-api";
 
 // Paths are renderer identities, not paths to use for local IO.
 const dailyDirs = new Map<string, string>();
+const dailyDirListeners = new Set<() => void>();
+
+export function subscribeDailyDirs(listener: () => void): () => void {
+	dailyDirListeners.add(listener);
+	return () => {
+		dailyDirListeners.delete(listener);
+	};
+}
 
 export async function initDailyDir(environment: EnvironmentRef = LOCAL_ENVIRONMENT): Promise<string | null> {
 	const key = environmentKey(environment);
@@ -10,7 +18,10 @@ export async function initDailyDir(environment: EnvironmentRef = LOCAL_ENVIRONME
 	if (cached) return cached;
 	try {
 		const dir = await getExecutionApi(environment).getDailyDir();
-		if (dir) dailyDirs.set(key, dir);
+		if (dir && dailyDirs.get(key) !== dir) {
+			dailyDirs.set(key, dir);
+			for (const listener of dailyDirListeners) listener();
+		}
 	} catch (error) {
 		console.error("日常空间目录获取失败", error);
 	}

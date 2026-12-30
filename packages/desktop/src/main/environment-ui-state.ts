@@ -29,22 +29,22 @@ function hasRemote(state: EnvironmentUiState | null): boolean {
 		...state.catalog.map((meta) => meta.sessionId),
 	].some((key) => environmentEntityRef(key).environment.kind === "ssh");
 }
-async function readNavigation(): Promise<EnvironmentUiState | null> {
-	const raw = await store().readStrict();
+function parseNavigation(raw: unknown): EnvironmentUiState | null {
 	if (raw === missing) return null;
 	const state = parseEnvironmentUiState(raw);
 	if (!state) throw new Error("Invalid environment navigation preferences");
 	return state;
 }
 export async function loadEnvironmentUiState(): Promise<EnvironmentUiState | null> {
-	const state = await readNavigation();
+	const state = parseNavigation(await store().readStrict());
 	if (hasRemote(state)) await authorizeRemote();
 	return state;
 }
 export async function saveEnvironmentUiState(value: unknown): Promise<void> {
 	const state = parseEnvironmentUiState(value);
 	if (!state) throw new Error("Invalid environment navigation preferences");
-	const previous = await readNavigation();
-	if (hasRemote(state) || hasRemote(previous)) await authorizeRemote();
-	await store().update(() => state);
+	await store().writeChecked(state, async (raw) => {
+		const previous = parseNavigation(raw);
+		if (hasRemote(state) || hasRemote(previous)) await authorizeRemote();
+	});
 }
